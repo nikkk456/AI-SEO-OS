@@ -1,0 +1,329 @@
+import heapq
+import time
+from urllib.parse import urljoin, urlparse
+
+from sqlalchemy import create_engine, update
+from sqlalchemy.orm import Session
+
+from core.config import settings
+from core.database.base import Base
+from core.database.models import CrawlJob, CrawlStatus, Page, PageStatus, CrawlError
+from core.logging import get_logger
+from modules.crawling.robots import RobotsParser
+from modules.crawling.sitemap import SitemapParser
+from modules.crawling.fetcher import PageFetcher
+from modules.crawling.url_utils import normalize_url, should_skip_url
+from modules.classification.classifier import PageClassifier
+from modules.extraction.content_extractor import ContentExtractor
+
+logger = get_logger(__name__)
+
+
+# Priority weights (lower = higher priority)
+PRIORITY_ROOT = 0
+PRIORITY_SITEMAP = 10
+PRIORITY_NAV_LINK = 20
+PRIORITY_DEPTH_BASE = 30  # + depth * 10
+
+
+def compute_url_priority(url: str, depth: int, from_sitemap: bool = False) -> int:
+    """
+    Compute crawl priority for a URL.
+    Lower number = higher priority.
+    
+    Factors:
+    - Root page: highest priority
+    - Sitemap URLs: high priority
+    - Shallow depth: higher priority than deep pages
+    - Key paths (/about, /services, /pricing): boosted
+    """
+    if depth == 0:
+        return PRIORITY_ROOT
+
+    if from_sitemap:
+        base = PRIORITY_SITEMAP
+    else:
+        base = PRIORITY_DEPTH_BASE + (depth * 10)
+
+    # Boost important page types
+    path = urlparse(url).path.lower()
+    important_patterns = [
+        "/about", "/services", "/pricing", "/contact",
+        "/product", "/solution", "/case-stud", "/portfolio",
+    ]
+    for pattern in important_patterns:
+        if pattern in path:
+            base = max(base - 15, 1)
+            break
+
+    # Penalize very long URLs (often low-value pages)
+    if len(path) > 100:
+        base += 20
+
+    return base
+
+
+class CrawlOrchestrator:
+    """
+    Priority-based crawl orchestrator.
+
+    Workflow:
+    1. Parse robots.txt
+    2. Discover URLs from sitemap.xml
+    3. Priority-based crawl from root URL
+    4. Normalize and deduplicate URLs (including canonical)
+    5. Respect crawl delay and max page limits
+    6. Track errors in crawl_errors table
+    """
+
+    def __init__(self, crawl_job_id: str, website_id: str, root_url: str):
+        self.crawl_job_id = crawl_job_id
+        self.website_id = website_id
+        self.root_url = root_url
+        self.domain = urlparse(root_url).netloc
+        self.max_pages = settings.max_pages_per_site
+        self.crawl_delay = settings.crawl_delay_seconds
+
+        # Sync engine for Celery tasks
+        self.engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
+
+    def run(self) -> dict:
+        """Execute the crawl pipeline."""
+        with Session(self.engine) as session:
+            session.execute(
+                update(CrawlJob)
+                .where(CrawlJob.id == self.crawl_job_id)
+                .values(status=CrawlStatus.IN_PROGRESS)
+            )
+            session.commit()
+
+        try:
+            result = self._crawl()
+
+            with Session(self.engine) as session:
+                session.execute(
+                    update(CrawlJob)
+                    .where(CrawlJob.id == self.crawl_job_id)
+                    .values(
+                        status=CrawlStatus.COMPLETED,
+                        total_pages_found=result["total_found"],
+                        total_pages_crawled=result["total_crawled"],
+                    )
+                )
+                session.commit()
+
+            return result
+
+        except Exception as e:
+            with Session(self.engine) as session:
+                session.execute(
+                    update(CrawlJob)
+                    .where(CrawlJob.id == self.crawl_job_id)
+                    .values(status=CrawlStatus.FAILED, error_message=str(e)[:2000])
+                )
+                session.commit()
+            raise
+
+    def _crawl(self) -> dict:
+        """Priority-based crawl implementation."""
+        # Step 1: Parse robots.txt
+        robots = RobotsParser(self.root_url)
+        robots.fetch()
+
+        # Step 2: Discover sitemap URLs
+        sitemap_parser = SitemapParser(self.root_url)
+        sitemap_urls = sitemap_parser.discover()
+        logger.info("Sitemap discovery complete", url_count=len(sitemap_urls))
+
+        # Step 3: Initialize priority queue
+        visited: set[str] = set()
+        canonical_seen: set[str] = set()  # Track canonical URLs to avoid dups
+        # Priority queue: (priority, counter, url, depth, from_sitemap)
+        pq: list[tuple[int, int, str, int, bool]] = []
+        counter = 0  # Tiebreaker for equal priorities
+
+        # Seed with root URL
+        root_normalized = normalize_url(self.root_url)
+        if root_normalized:
+            visited.add(root_normalized)
+            heapq.heappush(pq, (PRIORITY_ROOT, counter, root_normalized, 0, False))
+            counter += 1
+
+        # Add sitemap URLs with sitemap priority
+        for url in sitemap_urls:
+            normalized = normalize_url(url)
+            if normalized and normalized not in visited:
+                visited.add(normalized)
+                priority = compute_url_priority(normalized, 1, from_sitemap=True)
+                heapq.heappush(pq, (priority, counter, normalized, 1, True))
+                counter += 1
+
+        fetcher = PageFetcher(timeout=settings.request_timeout_seconds)
+        classifier = PageClassifier()
+        extractor = ContentExtractor()
+        crawled_count = 0
+        error_count = 0
+
+        # Step 4: Priority-based crawl
+        while pq and crawled_count < self.max_pages:
+            priority, _, url, depth, from_sitemap = heapq.heappop(pq)
+
+            # Check robots.txt
+            if not robots.can_fetch(url):
+                logger.debug("Blocked by robots.txt", url=url)
+                continue
+
+            # Skip unwanted URLs
+            if should_skip_url(url):
+                continue
+
+            # Fetch page
+            page_data = fetcher.fetch(url)
+            if page_data is None:
+                # Non-HTML content, skip silently
+                continue
+            if page_data.get("_error"):
+                self._record_error(
+                    url, "fetch",
+                    page_data.get("_error_type", "Unknown"),
+                    page_data.get("_error_message", "Fetch failed"),
+                )
+                error_count += 1
+                continue
+
+            # Check if final URL (after redirects) was already crawled
+            final_url = page_data["url"]
+            final_normalized = normalize_url(final_url)
+            if final_normalized != url and final_normalized in visited:
+                logger.debug("Skipping redirect duplicate", requested=url, final=final_url)
+                continue
+            visited.add(final_normalized)
+
+            # Check canonical — skip if we've already crawled the canonical version
+            canonical_url = page_data.get("canonical_url")
+            if canonical_url:
+                canonical_normalized = normalize_url(canonical_url)
+                if canonical_normalized and canonical_normalized in canonical_seen:
+                    logger.debug("Skipping duplicate via canonical", url=url, canonical=canonical_url)
+                    continue
+                canonical_seen.add(canonical_normalized)
+
+            # Store URL variants
+            page_data["normalized_url"] = url
+            page_data["final_url"] = final_url  # After redirects
+
+            # Classify page
+            try:
+                page_data["page_classification"] = classifier.classify_page_data(page_data)
+            except Exception as e:
+                logger.warning("Classification failed", url=url, error=str(e))
+                page_data["page_classification"] = None
+
+            # Extract clean content
+            try:
+                page_data["extracted_text"] = extractor.extract(
+                    page_data.get("raw_html", ""), url=url
+                )
+                if page_data["extracted_text"]:
+                    page_data["word_count"] = len(page_data["extracted_text"].split())
+                else:
+                    page_data["word_count"] = 0
+            except Exception as e:
+                self._record_error(url, "extraction", type(e).__name__, str(e)[:2000])
+                page_data["extracted_text"] = None
+                page_data["word_count"] = 0
+                page_data["_extract_failed"] = True
+                error_count += 1
+
+            # Determine processing status
+            if page_data.get("_extract_failed"):
+                page_data["processing_status"] = PageStatus.EXTRACT_FAILED.value
+            elif page_data.get("page_classification"):
+                page_data["processing_status"] = PageStatus.COMPLETED.value
+            else:
+                page_data["processing_status"] = PageStatus.CLASSIFIED.value
+
+            # Persist page
+            self._save_page(page_data, depth)
+            crawled_count += 1
+
+            if crawled_count % 10 == 0:
+                logger.info("Crawl progress", crawled=crawled_count, queue_size=len(pq), errors=error_count)
+                with Session(self.engine) as session:
+                    session.execute(
+                        update(CrawlJob)
+                        .where(CrawlJob.id == self.crawl_job_id)
+                        .values(
+                            total_pages_found=len(visited),
+                            total_pages_crawled=crawled_count,
+                        )
+                    )
+                    session.commit()
+
+            # Extract internal links and add to priority queue
+            for link in page_data.get("internal_links", []):
+                absolute_url = urljoin(url, link)
+                normalized = normalize_url(absolute_url)
+                if (
+                    normalized
+                    and normalized not in visited
+                    and urlparse(normalized).netloc == self.domain
+                ):
+                    visited.add(normalized)
+                    new_depth = depth + 1
+                    link_priority = compute_url_priority(normalized, new_depth, from_sitemap=False)
+                    heapq.heappush(pq, (link_priority, counter, normalized, new_depth, False))
+                    counter += 1
+
+            # Respect crawl delay
+            time.sleep(self.crawl_delay)
+
+        return {
+            "total_found": len(visited),
+            "total_crawled": crawled_count,
+            "total_errors": error_count,
+        }
+
+    def _save_page(self, page_data: dict, depth: int) -> None:
+        """Persist a crawled page to the database."""
+        with Session(self.engine) as session:
+            page = Page(
+                website_id=self.website_id,
+                url=page_data.get("final_url") or page_data["url"],
+                normalized_url=page_data.get("normalized_url"),
+                canonical_url=page_data.get("canonical_url"),
+                final_url=page_data.get("final_url"),
+                path=urlparse(page_data["url"]).path or "/",
+                title=page_data.get("title"),
+                meta_description=page_data.get("meta_description"),
+                status_code=page_data.get("status_code"),
+                content_type=page_data.get("content_type"),
+                processing_status=page_data.get("processing_status", PageStatus.COMPLETED.value),
+                raw_html=page_data.get("raw_html"),
+                extracted_text=page_data.get("extracted_text"),
+                word_count=page_data.get("word_count"),
+                page_classification=page_data.get("page_classification"),
+                internal_links=page_data.get("internal_links"),
+                external_links=page_data.get("external_links"),
+                headings=page_data.get("headings"),
+                depth=depth,
+            )
+            session.add(page)
+            session.commit()
+
+    def _record_error(self, url: str, stage: str, error_type: str, error_message: str) -> None:
+        """Record a crawl error to the crawl_errors table."""
+        try:
+            with Session(self.engine) as session:
+                error = CrawlError(
+                    crawl_job_id=self.crawl_job_id,
+                    url=url,
+                    stage=stage,
+                    error_type=error_type,
+                    error_message=error_message[:2000] if error_message else None,
+                    retry_count=0,
+                )
+                session.add(error)
+                session.commit()
+        except Exception as e:
+            logger.warning("Failed to record crawl error", url=url, error=str(e))
