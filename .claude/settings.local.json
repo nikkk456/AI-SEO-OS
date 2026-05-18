@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(docker exec aiseo-api-1 alembic revision --autogenerate -m \"phase3_tables\" 2>&1)",
+      "PowerShell(docker exec aiseo-postgres-1 psql -U seo_user -d seo_os -c \"\\\\dt\" 2>&1)"
+    ]
+  }
+}

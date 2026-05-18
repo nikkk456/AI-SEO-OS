@@ -27,6 +27,14 @@ dependencies = [
     "structlog>=24.4.0",
     "tenacity>=9.0.0",
     "python-dotenv>=1.0.0",
+    # Phase 3
+    "networkx>=3.3",
+    "langgraph>=0.2.0",
+    # Keyword research (free tier)
+    "pytrends>=4.9.2",
+    # Auth
+    "python-jose[cryptography]>=3.3.0",
+    "bcrypt>=4.0.0",
 ]
 
 [project.optional-dependencies]

@@ -1,4 +1,96 @@
 const API_BASE = '/api/v1/websites';
+const AUTH_BASE = '/api/v1/auth';
+
+// ---------------------------------------------------------------------------
+// Auth helpers
+// ---------------------------------------------------------------------------
+
+export function getToken(): string | null {
+  return localStorage.getItem('aiseo_token');
+}
+
+function authHeaders(): Record<string, string> {
+  const token = getToken();
+  return token
+    ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+    : { 'Content-Type': 'application/json' };
+}
+
+// ---------------------------------------------------------------------------
+// Auth interfaces
+// ---------------------------------------------------------------------------
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  company_name: string;
+}
+
+export interface RegisterRequest {
+  company_name: string;
+  email: string;
+  password: string;
+  website_url: string;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: AuthUser;
+  website_id: string | null;
+  crawl_job_id?: string;
+  already_crawled?: boolean;
+  message?: string;
+}
+
+export interface MeResponse {
+  user: AuthUser;
+  website_id: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Auth API functions
+// ---------------------------------------------------------------------------
+
+export async function registerUser(data: RegisterRequest): Promise<AuthResponse> {
+  const res = await fetch(`${AUTH_BASE}/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Registration failed: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function loginUser(data: LoginRequest): Promise<AuthResponse> {
+  const res = await fetch(`${AUTH_BASE}/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Login failed: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function getMe(): Promise<MeResponse> {
+  const res = await fetch(`${AUTH_BASE}/me`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Not authenticated');
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Phase 1 & 2 interfaces
+// ---------------------------------------------------------------------------
 
 export interface WebsiteInfo {
   id: string;
@@ -152,6 +244,114 @@ export interface ResumeResponse {
   message: string;
 }
 
+// ---------------------------------------------------------------------------
+// Phase 3 interfaces
+// ---------------------------------------------------------------------------
+
+export interface AuthorityScore {
+  topic_id: string | null;
+  topic_name: string;
+  coverage_score: number;
+  depth_score: number;
+  overall_score: number;
+  page_count: number;
+  avg_word_count: number;
+  funnel_balance: { tofu: number; mofu: number; bofu: number };
+  expected_subtopics: string[];
+  found_subtopics: string[];
+  missing_subtopics: string[];
+  weak_pages: string[];
+  llm_assessment: string | null;
+  computed_at: string | null;
+}
+
+export interface AuthorityData {
+  website_id: string;
+  topics_scored: number;
+  authority_scores: AuthorityScore[];
+}
+
+export interface ContentGapItem {
+  id: string;
+  topic: string;
+  subtopic: string | null;
+  gap_type: string;
+  intent: string;
+  funnel_stage: string;
+  priority: string;
+  reason: string | null;
+  is_addressed: boolean;
+  created_at: string;
+}
+
+export interface ContentGapsData {
+  website_id: string;
+  total_gaps: number;
+  content_gaps: ContentGapItem[];
+}
+
+export interface LinkSuggestion {
+  id: string;
+  source_page: { id: string; url: string; title: string | null };
+  target_page: { id: string; url: string | null; title: string | null };
+  anchor_text: string;
+  relevance_score: number;
+  reason: string | null;
+  status: string;
+}
+
+export interface LinkSuggestionsData {
+  website_id: string;
+  total_suggestions: number;
+  link_suggestions: LinkSuggestion[];
+}
+
+export interface SeoRecommendation {
+  id: string;
+  type: string;
+  priority: string;
+  title: string;
+  description: string | null;
+  payload: Record<string, unknown> | null;
+  status: string;
+  created_at: string;
+}
+
+export interface SeoStrategyData {
+  website_id: string;
+  total_recommendations: number;
+  recommendations: SeoRecommendation[];
+}
+
+export interface ContentPlanItem {
+  id: string;
+  content_title: string;
+  content_type: string;
+  target_topic: string;
+  target_funnel_stage: string;
+  target_intent: string;
+  priority: number;
+  rationale: string | null;
+  status: string;
+  target_keyword: string | null;
+  search_volume: number | null;
+  keyword_difficulty: number | null;
+  cpc: number | null;
+  trend_score: number | null;
+  related_keywords: string[];
+  keyword_source: string | null;
+}
+
+export interface ContentPlanData {
+  website_id: string;
+  total_items: number;
+  weeks: Array<{ week_number: number; items: ContentPlanItem[] }>;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 1 & 2 API functions
+// ---------------------------------------------------------------------------
+
 export async function submitWebsite(url: string): Promise<SubmitResponse> {
   const res = await fetch(`${API_BASE}/submit`, {
     method: 'POST',
@@ -216,3 +416,52 @@ export async function resumePipeline(websiteId: string): Promise<ResumeResponse>
   return res.json();
 }
 
+// ---------------------------------------------------------------------------
+// Phase 3 API functions
+// ---------------------------------------------------------------------------
+
+export async function getAuthorityScores(websiteId: string): Promise<AuthorityData> {
+  const res = await fetch(`${API_BASE}/${websiteId}/authority`);
+  if (!res.ok) throw new Error(`Failed to fetch authority scores`);
+  return res.json();
+}
+
+export async function getContentGaps(
+  websiteId: string,
+  params?: { priority?: string; funnel_stage?: string; gap_type?: string }
+): Promise<ContentGapsData> {
+  const qs = new URLSearchParams();
+  if (params?.priority) qs.set('priority', params.priority);
+  if (params?.funnel_stage) qs.set('funnel_stage', params.funnel_stage);
+  if (params?.gap_type) qs.set('gap_type', params.gap_type);
+  const res = await fetch(`${API_BASE}/${websiteId}/content-gaps?${qs}`);
+  if (!res.ok) throw new Error(`Failed to fetch content gaps`);
+  return res.json();
+}
+
+export async function getLinkSuggestions(
+  websiteId: string,
+  minRelevance = 0.5
+): Promise<LinkSuggestionsData> {
+  const res = await fetch(`${API_BASE}/${websiteId}/link-suggestions?min_relevance=${minRelevance}&limit=100`);
+  if (!res.ok) throw new Error(`Failed to fetch link suggestions`);
+  return res.json();
+}
+
+export async function getSeoStrategy(websiteId: string): Promise<SeoStrategyData> {
+  const res = await fetch(`${API_BASE}/${websiteId}/seo-strategy`);
+  if (!res.ok) throw new Error(`Failed to fetch SEO strategy`);
+  return res.json();
+}
+
+export async function getContentPlan(websiteId: string): Promise<ContentPlanData> {
+  const res = await fetch(`${API_BASE}/${websiteId}/content-plan`);
+  if (!res.ok) throw new Error(`Failed to fetch content plan`);
+  return res.json();
+}
+
+export async function runPhase3(websiteId: string): Promise<{ status: string; message: string }> {
+  const res = await fetch(`${API_BASE}/${websiteId}/run-phase3`, { method: 'POST' });
+  if (!res.ok) throw new Error(`Failed to trigger Phase 3`);
+  return res.json();
+}

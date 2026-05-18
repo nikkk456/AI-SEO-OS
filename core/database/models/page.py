@@ -60,3 +60,6 @@ class Page(Base):
     content_chunks = relationship("ContentChunk", back_populates="page", lazy="selectin")
     entities = relationship("Entity", back_populates="page", lazy="selectin")
     page_topics = relationship("PageTopic", back_populates="page", lazy="selectin")
+    refresh_recommendations = relationship(
+        "ContentRefreshRecommendation", back_populates="page", cascade="all, delete-orphan", lazy="noload"
+    )

@@ -415,6 +415,12 @@ def start_analysis(self, website_id: str) -> dict:
             "topics_created": len(site_topics),
         }
         logger.info("Analysis pipeline complete", **result)
+
+        # Auto-trigger Phase 3 authority scoring
+        from apps.worker.tasks.authority import compute_authority_scores
+        compute_authority_scores.apply_async(args=[website_id], queue="authority")
+        logger.info("Phase 3 authority scoring triggered", website_id=website_id)
+
         return result
 
     except Exception as exc:

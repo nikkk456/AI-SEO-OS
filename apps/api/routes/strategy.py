@@ -1,0 +1,367 @@
+"""
+Phase 3 API routes — authority, gaps, links, strategy, content plan, run-phase3.
+
+All routes live under /api/v1/websites/{website_id}/... and are registered
+alongside the existing websites router in routes/__init__.py.
+"""
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.database import get_db
+from core.database.models import (
+    Website,
+    TopicalAuthorityScore,
+    ContentGap,
+    SeoRecommendation,
+    InternalLinkSuggestion,
+    ContentPlan,
+    Page,
+)
+from core.logging import get_logger
+
+logger = get_logger(__name__)
+
+router = APIRouter()
+
+
+# ---------------------------------------------------------------------------
+# GET /{website_id}/authority
+# ---------------------------------------------------------------------------
+
+@router.get("/{website_id}/authority")
+async def get_authority_scores(
+    website_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return topical authority scores for all parent topics."""
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    scores_r = await db.execute(
+        select(TopicalAuthorityScore)
+        .where(TopicalAuthorityScore.website_id == website_id)
+        .order_by(TopicalAuthorityScore.overall_score.desc())
+    )
+    scores = scores_r.scalars().all()
+
+    return {
+        "website_id": str(website_id),
+        "topics_scored": len(scores),
+        "authority_scores": [
+            {
+                "topic_id": str(s.topic_id) if s.topic_id else None,
+                "topic_name": s.topic_name,
+                "coverage_score": s.coverage_score,
+                "depth_score": s.depth_score,
+                "overall_score": s.overall_score,
+                "page_count": s.page_count,
+                "avg_word_count": s.avg_word_count,
+                "funnel_balance": {
+                    "tofu": s.tofu_ratio,
+                    "mofu": s.mofu_ratio,
+                    "bofu": s.bofu_ratio,
+                },
+                "expected_subtopics": s.expected_subtopics or [],
+                "found_subtopics": s.found_subtopics or [],
+                "missing_subtopics": s.missing_subtopics or [],
+                "weak_pages": s.weak_pages or [],
+                "llm_assessment": s.llm_assessment,
+                "computed_at": s.computed_at.isoformat() if s.computed_at else None,
+            }
+            for s in scores
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /{website_id}/content-gaps
+# ---------------------------------------------------------------------------
+
+@router.get("/{website_id}/content-gaps")
+async def get_content_gaps(
+    website_id: uuid.UUID,
+    priority: str | None = Query(None, description="Filter: high | medium | low"),
+    funnel_stage: str | None = Query(None, description="Filter: TOFU | MOFU | BOFU"),
+    intent: str | None = Query(None, description="Filter: informational | commercial | transactional"),
+    gap_type: str | None = Query(None, description="Filter: subtopic | funnel | faq | entity | thin_cluster"),
+    include_addressed: bool = Query(False, description="Include gaps already marked as addressed"),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return detected content gaps, optionally filtered."""
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    query = select(ContentGap).where(ContentGap.website_id == website_id)
+
+    if not include_addressed:
+        query = query.where(ContentGap.is_addressed.is_(False))
+    if priority:
+        query = query.where(ContentGap.priority == priority)
+    if funnel_stage:
+        query = query.where(ContentGap.funnel_stage == funnel_stage)
+    if intent:
+        query = query.where(ContentGap.intent == intent)
+    if gap_type:
+        query = query.where(ContentGap.gap_type == gap_type)
+
+    # Order: high → medium → low, then newest first
+    priority_order = {"high": 0, "medium": 1, "low": 2}
+    gaps_r = await db.execute(query.order_by(ContentGap.created_at.desc()))
+    gaps = gaps_r.scalars().all()
+    gaps_sorted = sorted(gaps, key=lambda g: (priority_order.get(g.priority, 9),))
+
+    return {
+        "website_id": str(website_id),
+        "total_gaps": len(gaps_sorted),
+        "content_gaps": [
+            {
+                "id": str(g.id),
+                "topic": g.topic,
+                "subtopic": g.subtopic,
+                "gap_type": g.gap_type,
+                "intent": g.intent,
+                "funnel_stage": g.funnel_stage,
+                "priority": g.priority,
+                "reason": g.reason,
+                "is_addressed": g.is_addressed,
+                "created_at": g.created_at.isoformat(),
+            }
+            for g in gaps_sorted
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /{website_id}/link-suggestions
+# ---------------------------------------------------------------------------
+
+@router.get("/{website_id}/link-suggestions")
+async def get_link_suggestions(
+    website_id: uuid.UUID,
+    min_relevance: float = Query(0.5, description="Minimum cosine relevance score (0–1)"),
+    status: str | None = Query(None, description="Filter: pending | applied | dismissed"),
+    limit: int = Query(50, le=200),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return internal link suggestions ordered by relevance."""
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    # Project only scalar columns to avoid loading Page relationships (content_chunks etc.)
+    query = (
+        select(
+            InternalLinkSuggestion.id,
+            InternalLinkSuggestion.source_page_id,
+            InternalLinkSuggestion.target_page_id,
+            InternalLinkSuggestion.anchor_text,
+            InternalLinkSuggestion.relevance_score,
+            InternalLinkSuggestion.reason,
+            InternalLinkSuggestion.status,
+            Page.url.label("source_url"),
+            Page.title.label("source_title"),
+        )
+        .join(Page, InternalLinkSuggestion.source_page_id == Page.id)
+        .where(Page.website_id == website_id)
+        .where(InternalLinkSuggestion.relevance_score >= min_relevance)
+    )
+    if status:
+        query = query.where(InternalLinkSuggestion.status == status)
+
+    query = query.order_by(InternalLinkSuggestion.relevance_score.desc()).limit(limit)
+
+    rows_r = await db.execute(query)
+    rows = rows_r.all()
+
+    # Collect target page url/title in a single column-projection query
+    target_ids = list({r.target_page_id for r in rows if r.target_page_id})
+    target_pages: dict[uuid.UUID, tuple] = {}
+    if target_ids:
+        tp_r = await db.execute(
+            select(Page.id, Page.url, Page.title).where(Page.id.in_(target_ids))
+        )
+        for row in tp_r.all():
+            target_pages[row.id] = row
+
+    return {
+        "website_id": str(website_id),
+        "total_suggestions": len(rows),
+        "link_suggestions": [
+            {
+                "id": str(r.id),
+                "source_page": {
+                    "id": str(r.source_page_id),
+                    "url": r.source_url,
+                    "title": r.source_title,
+                },
+                "target_page": {
+                    "id": str(r.target_page_id),
+                    "url": target_pages[r.target_page_id].url if r.target_page_id in target_pages else None,
+                    "title": target_pages[r.target_page_id].title if r.target_page_id in target_pages else None,
+                },
+                "anchor_text": r.anchor_text,
+                "relevance_score": round(r.relevance_score, 4),
+                "reason": r.reason,
+                "status": r.status,
+            }
+            for r in rows
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /{website_id}/seo-strategy
+# ---------------------------------------------------------------------------
+
+@router.get("/{website_id}/seo-strategy")
+async def get_seo_strategy(
+    website_id: uuid.UUID,
+    status: str | None = Query(None, description="Filter: pending | in_progress | done | dismissed"),
+    priority: str | None = Query(None, description="Filter: critical | high | medium | low"),
+    recommendation_type: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return SEO recommendations ordered by priority."""
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    query = select(SeoRecommendation).where(SeoRecommendation.website_id == website_id)
+    if status:
+        query = query.where(SeoRecommendation.status == status)
+    if priority:
+        query = query.where(SeoRecommendation.priority == priority)
+    if recommendation_type:
+        query = query.where(SeoRecommendation.recommendation_type == recommendation_type)
+
+    recs_r = await db.execute(query.order_by(SeoRecommendation.created_at.desc()))
+    recs = recs_r.scalars().all()
+
+    priority_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    recs_sorted = sorted(recs, key=lambda r: priority_order.get(r.priority, 9))
+
+    return {
+        "website_id": str(website_id),
+        "total_recommendations": len(recs_sorted),
+        "recommendations": [
+            {
+                "id": str(r.id),
+                "type": r.recommendation_type,
+                "priority": r.priority,
+                "title": r.title,
+                "description": r.description,
+                "payload": r.payload,
+                "status": r.status,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in recs_sorted
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /{website_id}/content-plan
+# ---------------------------------------------------------------------------
+
+@router.get("/{website_id}/content-plan")
+async def get_content_plan(
+    website_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return the content plan grouped by week number."""
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    plans_r = await db.execute(
+        select(ContentPlan)
+        .where(ContentPlan.website_id == website_id)
+        .order_by(ContentPlan.week_number, ContentPlan.priority)
+    )
+    plans = plans_r.scalars().all()
+
+    # Group by week
+    weeks: dict[int, list] = {}
+    for plan in plans:
+        weeks.setdefault(plan.week_number, []).append(
+            {
+                "id": str(plan.id),
+                "content_title": plan.content_title,
+                "content_type": plan.content_type,
+                "target_topic": plan.target_topic,
+                "target_funnel_stage": plan.target_funnel_stage,
+                "target_intent": plan.target_intent,
+                "priority": plan.priority,
+                "rationale": plan.rationale,
+                "status": plan.status,
+                "target_keyword": plan.target_keyword,
+                "search_volume": plan.search_volume,
+                "keyword_difficulty": plan.keyword_difficulty,
+                "cpc": plan.cpc,
+                "trend_score": plan.trend_score,
+                "related_keywords": plan.related_keywords or [],
+                "keyword_source": plan.keyword_source,
+            }
+        )
+
+    return {
+        "website_id": str(website_id),
+        "total_items": len(plans),
+        "weeks": [
+            {"week_number": wk, "items": items}
+            for wk, items in sorted(weeks.items())
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# POST /{website_id}/run-phase3
+# ---------------------------------------------------------------------------
+
+@router.post("/{website_id}/run-phase3")
+async def run_phase3(
+    website_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    Manually trigger the full Phase 3 pipeline:
+    authority → gaps → links → strategy → content plan.
+
+    Safe to call multiple times — all tasks are idempotent.
+    Requires Phase 2 analysis to be complete first.
+    """
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    # Guard: Phase 2 must be done (topics must exist)
+    from core.database.models import Topic
+    from sqlalchemy import func as sa_func
+    topics_r = await db.execute(
+        select(sa_func.count(Topic.id)).where(Topic.website_id == website_id)
+    )
+    if (topics_r.scalar() or 0) == 0:
+        raise HTTPException(
+            status_code=422,
+            detail="Phase 2 analysis not complete. Run analysis first.",
+        )
+
+    from apps.worker.tasks.authority import compute_authority_scores
+    compute_authority_scores.apply_async(args=[str(website_id)], queue="authority")
+
+    logger.info("Phase 3 pipeline triggered manually", website_id=str(website_id))
+
+    return {
+        "status": "queued",
+        "website_id": str(website_id),
+        "message": (
+            "Phase 3 pipeline started: authority → gaps → links → strategy → content plan. "
+            "Poll /authority, /content-gaps, /link-suggestions, /seo-strategy, /content-plan for results."
+        ),
+    }

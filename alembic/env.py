@@ -11,8 +11,19 @@ from core.database.models import (  # noqa: F401
     BusinessUnderstanding,
     ContentChunk,
     CrawlJob,
+    CrawlError,
     Page,
+    PageTopic,
+    Entity,
+    Topic,
     Website,
+    # Phase 3
+    TopicalAuthorityScore,
+    ContentGap,
+    SeoRecommendation,
+    InternalLinkSuggestion,
+    ContentRefreshRecommendation,
+    ContentPlan,
 )
 
 config = context.config

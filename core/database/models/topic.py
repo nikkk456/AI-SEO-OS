@@ -37,3 +37,6 @@ class Topic(Base):
         foreign_keys="[Topic.parent_id]",
     )
     page_topics = relationship("PageTopic", back_populates="topic", cascade="all, delete-orphan")
+    authority_score = relationship(
+        "TopicalAuthorityScore", back_populates="topic", uselist=False, cascade="all, delete-orphan", lazy="noload"
+    )

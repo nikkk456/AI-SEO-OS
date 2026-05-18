@@ -141,9 +141,8 @@ async def classify_pages(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Classify all crawled pages for a website using rule-based classifier."""
-    result = await db.execute(select(Website).where(Website.id == website_id))
-    website = result.scalar_one_or_none()
-    if website is None:
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Website not found")
 
     # Only fetch columns needed for classification — NOT raw_html
@@ -201,9 +200,8 @@ async def extract_content(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Extract clean content from all crawled pages, removing boilerplate (footer, nav, etc.)."""
-    result = await db.execute(select(Website).where(Website.id == website_id))
-    website = result.scalar_one_or_none()
-    if website is None:
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Website not found")
 
     # Fetch pages with raw_html in batches to avoid loading 500 pages × 100KB into memory at once
@@ -273,9 +271,11 @@ async def get_website_summary(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Get a full summary of a website: crawl status, classification breakdown, word stats."""
-    # Verify website exists
-    result = await db.execute(select(Website).where(Website.id == website_id))
-    website = result.scalar_one_or_none()
+    # Project only needed scalar columns — avoids selectin-loading pages/entities/topics
+    website_r = await db.execute(
+        select(Website.id, Website.domain, Website.root_url).where(Website.id == website_id)
+    )
+    website = website_r.one_or_none()
     if website is None:
         raise HTTPException(status_code=404, detail="Website not found")
 
@@ -288,20 +288,22 @@ async def get_website_summary(
     )
     crawl_job = result.scalar_one_or_none()
 
-    # Get all pages
-    result = await db.execute(select(Page).where(Page.website_id == website_id))
-    pages = result.scalars().all()
+    # Project only needed columns — avoids selectin-loading content_chunks/entities per page
+    page_rows_r = await db.execute(
+        select(Page.page_classification, Page.word_count).where(Page.website_id == website_id)
+    )
+    page_rows = page_rows_r.all()
 
     # Build classification breakdown
     classification_counts: dict[str, int] = {}
     total_words = 0
     pages_with_content = 0
 
-    for page in pages:
-        cat = page.page_classification or "unclassified"
+    for row in page_rows:
+        cat = row.page_classification or "unclassified"
         classification_counts[cat] = classification_counts.get(cat, 0) + 1
-        if page.word_count:
-            total_words += page.word_count
+        if row.word_count:
+            total_words += row.word_count
             pages_with_content += 1
 
     return {
@@ -317,7 +319,7 @@ async def get_website_summary(
             "total_pages_crawled": crawl_job.total_pages_crawled if crawl_job else 0,
         },
         "summary": {
-            "total_pages": len(pages),
+            "total_pages": len(page_rows),
             "total_words": total_words,
             "avg_words_per_page": total_words // max(pages_with_content, 1),
             "pages_with_content": pages_with_content,
@@ -332,9 +334,8 @@ async def get_intelligence(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Get Phase 2 intelligence: business understanding, entities, chunk stats."""
-    result = await db.execute(select(Website).where(Website.id == website_id))
-    website = result.scalar_one_or_none()
-    if website is None:
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Website not found")
 
     # Business understanding
@@ -428,7 +429,7 @@ async def get_topics(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Get the topic hierarchy extracted for a website."""
-    result = await db.execute(select(Website).where(Website.id == website_id))
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
     if result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Website not found")
 
@@ -483,7 +484,7 @@ async def search_content(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Semantic vector search over page chunks for a website."""
-    result = await db.execute(select(Website).where(Website.id == website_id))
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
     if result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Website not found")
 
@@ -537,7 +538,7 @@ async def get_pipeline_status(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return the completion status of each pipeline step for resume logic."""
-    result = await db.execute(select(Website).where(Website.id == website_id))
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
     if result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Website not found")
 

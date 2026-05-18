@@ -13,30 +13,37 @@ logger = get_logger(__name__)
 
 MAX_PAGES_FOR_TOPICS = 20
 
-TOPIC_SYSTEM = """You are an expert SEO strategist analyzing a website's content.
+TOPIC_SYSTEM = """You are an expert SEO strategist. Analyze the website content and extract the main SEARCH INTENT TOPICS — the categories real users type into Google when looking for what this site offers.
 
-Extract the main topics this website covers and organize them as a 2-level hierarchy.
+CRITICAL: Think like the TARGET USER, not the website author.
+DO NOT extract product/feature language from the site's own copy.
+DO extract the search queries users make to find this type of service.
+
+BAD (product/marketing language — NEVER do this):
+  "App Value Proposition", "User-Friendly Interface", "Cricket App Features", "Player Experience & Benefits"
+
+GOOD (search intent — ALWAYS do this):
+  "Cricket Scoring App", "Online Cricket Tournament", "Cricket Team Management", "Live Cricket Scorecard"
 
 Return JSON only:
 {
   "topics": [
     {
-      "name": "Parent Topic Name",
-      "description": "What this topic covers on this site (1 sentence)",
+      "name": "Search Intent Topic",
+      "description": "What users searching this want to find or accomplish",
       "subtopics": [
-        {"name": "Subtopic Name", "description": "Brief description"}
+        {"name": "Specific search query variation", "description": "Brief description"}
       ]
     }
   ]
 }
 
 Rules:
-- 4 to 10 parent topics only
-- 2 to 5 subtopics per parent
-- Be specific to THIS website's content — not generic SEO terms
-- Topic names: 2-5 words max, title case
-- No duplicate topics
-- Focus on what the site actually talks about"""
+- 4 to 8 parent topics — each one a real search category users look for
+- 2 to 5 subtopics per parent — specific keyword variations within that category
+- Every topic and subtopic name MUST read like something a user would type into Google
+- Consider the niche/industry: a cricket app's users search for "cricket scoring", "tournament bracket", "player stats" — not "user-friendly interface"
+- No product feature language, no marketing copy, no internal jargon"""
 
 
 class TopicExtractor:

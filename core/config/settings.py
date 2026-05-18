@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
 
+    # Auth
+    jwt_secret: str = "changeme"
+
+    # DataForSEO
+    dataforseo_login: str = ""
+    dataforseo_password: str = ""
+
     # Crawler
     max_concurrent_crawls: int = 5
     max_pages_per_site: int = 500
