@@ -21,7 +21,7 @@ class SeoRecommendation(Base):
     # Recommendation classification
     recommendation_type: Mapped[str] = mapped_column(
         String(32), nullable=False
-    )  # content_gap | internal_link | authority | refresh | funnel
+    )  # content_gap | internal_link | authority | refresh | funnel | news_driven | event_driven
     priority: Mapped[str] = mapped_column(String(16), nullable=False)  # critical/high/medium/low
 
     # Content

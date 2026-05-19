@@ -1,17 +1,11 @@
 """
-Internal Link Intelligence Engine — Phase 3 Sprint 3.
+Internal Link Intelligence Engine — Phase 3.
 
 Builds a directed graph of the site's internal link structure and surfaces
-three categories of improvement opportunity:
+two categories of improvement opportunity:
 
   1. Orphan pages    — pages with in-degree = 0 (nothing links to them)
-  2. Semantic links  — pages that are semantically similar (pgvector cosine)
-                       but NOT already linked to each other
-  3. Anchor diversity — pages where every inbound link uses the same anchor text
-                        (only flagged; fix suggested via semantic similarity)
-
-No LLM calls — pure graph + vector similarity.  All embeddings already exist
-in content_chunks; we aggregate per-page by averaging chunk embeddings.
+  2. Topical links   — pages in the same topic cluster not yet linked to each other
 """
 
 from __future__ import annotations
@@ -20,20 +14,12 @@ import uuid
 from collections import defaultdict
 
 import networkx as nx
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.logging import get_logger
 
 logger = get_logger(__name__)
 
-# cosine similarity threshold for a "semantic link opportunity"
-SEMANTIC_SIMILARITY_THRESHOLD = 0.75
-
-# top-K most similar pages to check per page (controls suggestion volume)
-TOP_K_CANDIDATES = 5
-
-# Maximum suggestions produced per website
 MAX_SUGGESTIONS = 200
 
 
@@ -44,7 +30,7 @@ class InternalLinkEngine:
         """
         Returns a list of InternalLinkSuggestion dicts ready for DB insertion.
         """
-        from core.database.models import Page
+        from core.database.models import Page, PageTopic, Topic
 
         # 1. Load all completed pages for the website
         pages = (
@@ -62,7 +48,6 @@ class InternalLinkEngine:
             )
             return []
 
-        page_by_url: dict[str, Page] = {p.url: p for p in pages}
         page_by_id: dict[uuid.UUID, Page] = {p.id: p for p in pages}
         url_to_id: dict[str, uuid.UUID] = {p.url: p.id for p in pages}
 
@@ -87,92 +72,90 @@ class InternalLinkEngine:
             website_id=str(website_id),
         )
 
-        # 3. Detect orphan pages (in-degree = 0, excluding homepage)
+        # 3. Detect orphan pages (in-degree = 0, excluding root-level pages)
         orphan_ids: set[uuid.UUID] = {
-            nid for nid, deg in graph.in_degree() if deg == 0
-        }
-        # Exclude root-level pages (depth = 0) from orphan treatment
-        orphan_ids = {
-            nid for nid in orphan_ids
-            if page_by_id[nid].depth > 0
+            nid for nid, deg in graph.in_degree()
+            if deg == 0 and page_by_id[nid].depth > 0
         }
 
         logger.info("Orphan pages detected", count=len(orphan_ids), website_id=str(website_id))
 
-        # 4. Load per-page averaged embeddings from content_chunks
-        page_embeddings = self._load_page_embeddings(session, website_id)
-
-        # 5. For each page with an embedding, find semantically similar pages not yet linked
         already_linked: set[tuple[uuid.UUID, uuid.UUID]] = set(graph.edges())
         suggestions: list[dict] = []
 
-        pages_with_embeddings = [
-            p for p in pages if p.id in page_embeddings
-        ]
+        # 4. Build topic → pages map for topical link suggestions
+        page_topic_rows = (
+            session.query(PageTopic)
+            .filter(PageTopic.page_id.in_([p.id for p in pages]))
+            .all()
+        )
+        topic_to_pages: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+        page_to_topics: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+        for pt in page_topic_rows:
+            topic_to_pages[pt.topic_id].append(pt.page_id)
+            page_to_topics[pt.page_id].append(pt.topic_id)
 
-        for source_page in pages_with_embeddings:
+        # 5. Suggest links between pages in the same topic cluster not yet linked
+        for topic_id, topic_page_ids in topic_to_pages.items():
             if len(suggestions) >= MAX_SUGGESTIONS:
                 break
+            if len(topic_page_ids) < 2:
+                continue
 
-            source_emb = page_embeddings[source_page.id]
-            vector_literal = "[" + ",".join(str(v) for v in source_emb) + "]"
-
-            # pgvector: find TOP_K most similar pages (by avg chunk embedding)
-            # We pre-built page_embeddings in Python so we do the comparison here
-            scored: list[tuple[float, uuid.UUID]] = []
-            for candidate in pages_with_embeddings:
-                if candidate.id == source_page.id:
+            for i, source_id in enumerate(topic_page_ids):
+                if len(suggestions) >= MAX_SUGGESTIONS:
+                    break
+                source = page_by_id.get(source_id)
+                if not source:
                     continue
-                if (source_page.id, candidate.id) in already_linked:
-                    continue
-                sim = _cosine_similarity(source_emb, page_embeddings[candidate.id])
-                if sim >= SEMANTIC_SIMILARITY_THRESHOLD:
-                    scored.append((sim, candidate.id))
 
-            scored.sort(key=lambda x: x[0], reverse=True)
+                for target_id in topic_page_ids[i + 1:]:
+                    if (source_id, target_id) in already_linked:
+                        continue
+                    target = page_by_id.get(target_id)
+                    if not target:
+                        continue
 
-            for sim, target_id in scored[:TOP_K_CANDIDATES]:
-                target = page_by_id[target_id]
-                anchor = _suggest_anchor(target)
-                is_orphan_link = target_id in orphan_ids
-
-                suggestions.append(
-                    {
-                        "source_page_id": source_page.id,
+                    is_orphan = target_id in orphan_ids
+                    suggestions.append({
+                        "source_page_id": source_id,
                         "target_page_id": target_id,
-                        "anchor_text": anchor,
-                        "relevance_score": round(sim, 4),
-                        "reason": _build_reason(source_page, target, sim, is_orphan_link),
-                    }
-                )
+                        "anchor_text": _suggest_anchor(target),
+                        "relevance_score": 0.80,
+                        "reason": _build_reason(source, target, is_orphan),
+                    })
 
-        # 6. Also surface orphans that got no suggestion yet (force at least one link)
+        # 6. Force at least one suggestion for any orphan still uncovered
         covered_targets = {s["target_page_id"] for s in suggestions}
         for orphan_id in orphan_ids:
-            if orphan_id in covered_targets:
+            if orphan_id in covered_targets or len(suggestions) >= MAX_SUGGESTIONS:
                 continue
-            if len(suggestions) >= MAX_SUGGESTIONS:
-                break
             orphan = page_by_id[orphan_id]
-            # Find the best linker for this orphan via embedding similarity
-            if orphan_id not in page_embeddings:
-                continue
-            best_sim, best_source_id = _find_best_source(
-                orphan_id, page_embeddings, already_linked
-            )
-            if best_source_id and best_sim >= 0.5:
-                suggestions.append(
-                    {
-                        "source_page_id": best_source_id,
-                        "target_page_id": orphan_id,
-                        "anchor_text": _suggest_anchor(orphan),
-                        "relevance_score": round(best_sim, 4),
-                        "reason": (
-                            f"'{orphan.title or orphan.url}' is an orphan page (no inbound links). "
-                            f"Adding a link here improves crawlability and PageRank flow."
-                        ),
-                    }
-                )
+            # Find a page in the same topic cluster as the best linker
+            orphan_topics = page_to_topics.get(orphan_id, [])
+            best_source: Page | None = None
+            for tid in orphan_topics:
+                for candidate_id in topic_to_pages.get(tid, []):
+                    if candidate_id == orphan_id:
+                        continue
+                    if (candidate_id, orphan_id) in already_linked:
+                        continue
+                    best_source = page_by_id.get(candidate_id)
+                    break
+                if best_source:
+                    break
+
+            if best_source:
+                suggestions.append({
+                    "source_page_id": best_source.id,
+                    "target_page_id": orphan_id,
+                    "anchor_text": _suggest_anchor(orphan),
+                    "relevance_score": 0.70,
+                    "reason": (
+                        f"'{orphan.title or orphan.url}' is an orphan page (no inbound links). "
+                        "Adding this link improves crawlability and PageRank flow."
+                    ),
+                })
 
         logger.info(
             "Link suggestions generated",
@@ -181,100 +164,27 @@ class InternalLinkEngine:
         )
         return suggestions
 
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
-
-    def _load_page_embeddings(
-        self, session: Session, website_id: uuid.UUID
-    ) -> dict[uuid.UUID, list[float]]:
-        """
-        Compute per-page embeddings by averaging all chunk embeddings.
-        Uses raw SQL to pull pgvector data efficiently.
-        """
-        rows = session.execute(
-            text(
-                """
-                SELECT p.id, avg(cc.embedding)::text
-                FROM pages p
-                JOIN content_chunks cc ON cc.page_id = p.id
-                WHERE p.website_id = :wid
-                  AND cc.embedding IS NOT NULL
-                GROUP BY p.id
-                """
-            ),
-            {"wid": str(website_id)},
-        ).fetchall()
-
-        result: dict[uuid.UUID, list[float]] = {}
-        for page_id_str, avg_emb_text in rows:
-            if avg_emb_text is not None:
-                # pgvector returns avg as text like "[0.1,0.2,...]" — parse it
-                cleaned = avg_emb_text.strip().lstrip("[").rstrip("]")
-                emb = [float(x) for x in cleaned.split(",") if x.strip()]
-                result[uuid.UUID(str(page_id_str))] = emb
-
-        logger.info(
-            "Page embeddings loaded",
-            pages_with_embeddings=len(result),
-            website_id=str(website_id),
-        )
-        return result
-
 
 # ---------------------------------------------------------------------------
-# Pure-Python helpers (no DB access)
+# Pure-Python helpers
 # ---------------------------------------------------------------------------
-
-def _cosine_similarity(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b))
-    norm_a = sum(x * x for x in a) ** 0.5
-    norm_b = sum(x * x for x in b) ** 0.5
-    if norm_a == 0 or norm_b == 0:
-        return 0.0
-    return dot / (norm_a * norm_b)
-
 
 def _suggest_anchor(page: object) -> str:
-    """Derive a natural anchor text from the page title or path."""
     title = getattr(page, "title", None)
     if title:
-        # Truncate long titles to a sensible anchor length
         return title[:80].strip()
     url = getattr(page, "url", "")
-    # Fall back to last path segment
     path = url.rstrip("/").rsplit("/", 1)[-1].replace("-", " ").replace("_", " ")
     return path.title()[:80] if path else "Learn more"
 
 
-def _build_reason(source: object, target: object, sim: float, is_orphan: bool) -> str:
+def _build_reason(source: object, target: object, is_orphan: bool) -> str:
     src_title = getattr(source, "title", None) or getattr(source, "url", "source page")
     tgt_title = getattr(target, "title", None) or getattr(target, "url", "target page")
     base = (
-        f"'{src_title}' and '{tgt_title}' share {sim:.0%} semantic similarity "
-        f"but are not currently linked."
+        f"'{src_title}' and '{tgt_title}' belong to the same topic cluster "
+        "but are not currently linked."
     )
     if is_orphan:
         base += f" '{tgt_title}' is an orphan page — this link improves crawlability."
     return base
-
-
-def _find_best_source(
-    target_id: uuid.UUID,
-    page_embeddings: dict[uuid.UUID, list[float]],
-    already_linked: set[tuple[uuid.UUID, uuid.UUID]],
-) -> tuple[float, uuid.UUID | None]:
-    """Find the page with the highest cosine similarity to target (potential linker)."""
-    target_emb = page_embeddings[target_id]
-    best_sim = 0.0
-    best_id = None
-    for candidate_id, emb in page_embeddings.items():
-        if candidate_id == target_id:
-            continue
-        if (candidate_id, target_id) in already_linked:
-            continue
-        sim = _cosine_similarity(emb, target_emb)
-        if sim > best_sim:
-            best_sim = sim
-            best_id = candidate_id
-    return best_sim, best_id

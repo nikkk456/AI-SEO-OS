@@ -57,7 +57,6 @@ class Page(Base):
 
     # Relationships
     website = relationship("Website", back_populates="pages")
-    content_chunks = relationship("ContentChunk", back_populates="page", lazy="selectin")
     entities = relationship("Entity", back_populates="page", lazy="selectin")
     page_topics = relationship("PageTopic", back_populates="page", lazy="selectin")
     refresh_recommendations = relationship(

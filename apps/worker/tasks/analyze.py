@@ -3,9 +3,10 @@ Analysis pipeline Celery task.
 
 Auto-triggered after a crawl completes. Runs the full Phase 2 pipeline:
 1. Semantic chunking of all pages
-2. Embedding generation for all chunks
-3. Entity extraction from key pages (via Gemini)
-4. Business understanding analysis (via OpenAI GPT)
+2. Entity extraction from key pages (via Gemini)
+3. Business understanding analysis (via OpenAI GPT)
+4. Intent + funnel classification
+5. Topic extraction
 """
 
 import uuid
@@ -18,7 +19,6 @@ from core.config import settings
 from core.database.models import (
     Page,
     PageStatus,
-    ContentChunk,
     Entity,
     BusinessUnderstanding,
     Website,
@@ -63,7 +63,6 @@ def start_analysis(self, website_id: str) -> dict:
     5. Build business understanding from key pages
     """
     from modules.semantic_analysis.chunker import chunk_page
-    from modules.semantic_analysis.embedding_generator import EmbeddingGenerator
     from modules.semantic_analysis.entity_extractor import EntityExtractor
     from modules.business_understanding.analyzer import BusinessAnalyzer
 
@@ -108,40 +107,7 @@ def start_analysis(self, website_id: str) -> dict:
 
         logger.info("Semantic chunking complete", total_chunks=len(all_chunks))
 
-        # 3. Generate embeddings for all chunks
-        embedding_gen = EmbeddingGenerator()
-        chunk_dicts = [c[2] for c in all_chunks]
-        embeddings = embedding_gen.generate_for_chunks(chunk_dicts)
-
-        # 4. Save chunks + embeddings to DB
-        with Session(engine) as session:
-            # Clear existing chunks for this website's pages
-            page_ids = [uuid.UUID(p["id"]) for p in page_data]
-            session.query(ContentChunk).filter(
-                ContentChunk.page_id.in_(page_ids)
-            ).delete(synchronize_session=False)
-            session.commit()
-
-            for idx, (page_id, chunk_index, chunk) in enumerate(all_chunks):
-                content = chunk["content"]
-                heading = chunk.get("heading")
-                embedding = embeddings[idx] if idx < len(embeddings) else None
-
-                db_chunk = ContentChunk(
-                    page_id=uuid.UUID(page_id),
-                    chunk_index=chunk_index,
-                    content=content,
-                    heading_context=heading[:512] if heading else None,
-                    token_count=len(content.split()),  # rough token count
-                    embedding=embedding,
-                )
-                session.add(db_chunk)
-
-            session.commit()
-
-        logger.info("Chunks and embeddings saved", count=len(all_chunks))
-
-        # 5. Extract entities from key pages, then deduplicate across all pages
+        # 3. Extract entities from key pages, then deduplicate across all pages
         entity_extractor = EntityExtractor()
 
         # Select pages for extraction: filter by type, sort by priority, cap at limit
@@ -407,7 +373,6 @@ def start_analysis(self, website_id: str) -> dict:
             "status": "completed",
             "website_id": website_id,
             "pages_analyzed": len(page_data),
-            "chunks_created": len(all_chunks),
             "entities_extracted": total_entities,
             "business_understanding": bool(analysis),
             "intent_counts": intent_counts,

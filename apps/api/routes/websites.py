@@ -21,7 +21,6 @@ from core.database.models import CrawlJob, CrawlStatus, Page, PageStatus, Websit
 from core.logging import get_logger
 from modules.classification.classifier import PageClassifier
 from modules.extraction.content_extractor import ContentExtractor
-from infrastructure.storage.vector_store import embed_query, embedding_to_pg
 
 logger = get_logger(__name__)
 
@@ -385,19 +384,6 @@ async def get_intelligence(
     )
     funnel_distribution = {row.funnel_stage: row.cnt for row in funnel_result.all()}
 
-    # Chunk stats
-    from core.database.models import ContentChunk
-    chunk_result = await db.execute(
-        select(
-            sa_func.count(ContentChunk.id).label("total_chunks"),
-            sa_func.sum(ContentChunk.token_count).label("total_tokens"),
-            sa_func.count(ContentChunk.embedding).label("chunks_with_embeddings"),
-        ).where(ContentChunk.page_id.in_(
-            select(Page.id).where(Page.website_id == website_id)
-        ))
-    )
-    chunk_stats = chunk_result.one()
-
     return {
         "website_id": str(website_id),
         "analysis_ready": bu is not None,
@@ -413,11 +399,6 @@ async def get_intelligence(
         } if bu else None,
         "entities": entity_groups,
         "entity_count": len(entities),
-        "chunks": {
-            "total": chunk_stats.total_chunks or 0,
-            "with_embeddings": chunk_stats.chunks_with_embeddings or 0,
-            "total_tokens": chunk_stats.total_tokens or 0,
-        },
         "intent_distribution": intent_distribution,
         "funnel_distribution": funnel_distribution,
     }
@@ -476,61 +457,6 @@ async def get_topics(
     }
 
 
-@router.get("/{website_id}/search")
-async def search_content(
-    website_id: uuid.UUID,
-    q: str = Query(..., min_length=2, max_length=500, description="Search query"),
-    limit: int = Query(default=5, ge=1, le=20),
-    db: AsyncSession = Depends(get_db),
-) -> dict:
-    """Semantic vector search over page chunks for a website."""
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
-
-    embedding = await embed_query(q)
-    embedding_str = embedding_to_pg(embedding)
-
-    # Embed the vector directly in SQL (it's our own computed floats — no injection risk).
-    # asyncpg does not support ::type casts adjacent to :named params.
-    rows = (await db.execute(
-        text(f"""
-            SELECT
-                cc.content,
-                cc.heading_context,
-                p.url,
-                p.title,
-                p.page_classification,
-                p.intent,
-                p.funnel_stage,
-                1 - (cc.embedding <=> '{embedding_str}'::vector) AS similarity
-            FROM content_chunks cc
-            JOIN pages p ON p.id = cc.page_id
-            WHERE p.website_id = :wid
-              AND cc.embedding IS NOT NULL
-            ORDER BY cc.embedding <=> '{embedding_str}'::vector
-            LIMIT :lim
-        """),
-        {"wid": str(website_id), "lim": limit},
-    )).fetchall()
-
-    return {
-        "query": q,
-        "results": [
-            {
-                "content": row.content,
-                "heading": row.heading_context,
-                "url": row.url,
-                "title": row.title,
-                "classification": row.page_classification,
-                "intent": row.intent,
-                "funnel_stage": row.funnel_stage,
-                "similarity": round(float(row.similarity), 3),
-            }
-            for row in rows
-        ],
-    }
-
 
 @router.get("/{website_id}/pipeline-status")
 async def get_pipeline_status(
@@ -571,16 +497,6 @@ async def get_pipeline_status(
     )
     extracted = extracted_r.scalar() or 0
 
-    from core.database.models import ContentChunk
-    chunks_r = await db.execute(
-        select(sa_func.count(ContentChunk.id)).where(
-            ContentChunk.page_id.in_(
-                select(Page.id).where(Page.website_id == website_id)
-            )
-        )
-    )
-    chunks = chunks_r.scalar() or 0
-
     bu_r = await db.execute(
         select(sa_func.count(BusinessUnderstanding.id))
         .where(BusinessUnderstanding.website_id == website_id)
@@ -608,7 +524,6 @@ async def get_pipeline_status(
             "total_pages": total_pages,
             "classified": classified,
             "extracted": extracted,
-            "chunks": chunks,
         },
     }
 
@@ -698,16 +613,6 @@ async def resume_pipeline(
         steps_run.append("extract")
 
     # --- Step: Analyze (Celery) ---
-    from core.database.models import ContentChunk
-    chunks_r = await db.execute(
-        select(sa_func.count(ContentChunk.id)).where(
-            ContentChunk.page_id.in_(
-                select(Page.id).where(Page.website_id == website_id)
-            )
-        )
-    )
-    chunks_exist = (chunks_r.scalar() or 0) > 0
-
     intent_r = await db.execute(
         select(sa_func.count(Page.id))
         .where(Page.website_id == website_id, Page.intent.isnot(None))
@@ -715,7 +620,7 @@ async def resume_pipeline(
     intent_done = (intent_r.scalar() or 0) > 0
 
     analysis_queued = False
-    if not chunks_exist or not intent_done:
+    if not intent_done:
         from apps.worker.tasks.analyze import start_analysis
         start_analysis.delay(str(website_id))
         analysis_queued = True

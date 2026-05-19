@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react';
 import LandingPage from './LandingPage';
 import type {
-  WebsiteSummary, IntelligenceData, TopicsData, SearchResponse,
+  WebsiteSummary, IntelligenceData, TopicsData,
   AuthorityData, ContentGapsData, LinkSuggestionsData, SeoStrategyData, ContentPlanData,
   AuthUser,
 } from './api';
 import {
   submitWebsite, getCrawlJobs, getWebsiteSummary, getIntelligence,
-  getTopics, searchContent, resumePipeline,
+  getTopics, resumePipeline,
   getAuthorityScores, getContentGaps, getLinkSuggestions, getSeoStrategy,
   getContentPlan, runPhase3,
   registerUser, loginUser, getMe, getToken,
@@ -15,7 +15,7 @@ import {
 import './App.css';
 
 type AppState = 'idle' | 'submitting' | 'crawling' | 'classifying' | 'extracting' | 'analyzing' | 'done' | 'error';
-type ActiveTab = 'overview' | 'intelligence' | 'entities' | 'topics' | 'search' | 'authority' | 'gaps' | 'links' | 'strategy' | 'plan';
+type ActiveTab = 'overview' | 'intelligence' | 'entities' | 'topics' | 'authority' | 'gaps' | 'links' | 'strategy' | 'plan';
 
 const ENTITY_COLORS: Record<string, { bg: string; border: string; text: string }> = {
   product:    { bg: '#eff6ff', border: '#bfdbfe', text: '#1d4ed8' },
@@ -56,6 +56,8 @@ const REC_TYPE_COLORS: Record<string, string> = {
   authority:     '#7c3aed',
   refresh:       '#b45309',
   funnel:        '#15803d',
+  news_driven:   '#0ea5e9',
+  event_driven:  '#8b5cf6',
 };
 
 function App() {
@@ -83,9 +85,6 @@ function App() {
   const [summary, setSummary] = useState<WebsiteSummary | null>(null);
   const [intelligence, setIntelligence] = useState<IntelligenceData | null>(null);
   const [topics, setTopics] = useState<TopicsData | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<SearchResponse | null>(null);
-  const [searchLoading, setSearchLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
 
@@ -142,7 +141,6 @@ function App() {
 
     setError(null);
     setSummary(null); setIntelligence(null); setTopics(null);
-    setSearchResults(null); setSearchQuery('');
     setAuthority(null); setContentGaps(null); setLinkSuggestions(null);
     setStrategy(null); setContentPlan(null);
     setState('submitting'); setProgress(5);
@@ -385,7 +383,7 @@ function App() {
   const handleReset = () => {
     setUrl(''); setState('idle'); setProgress(0); setStatusText('');
     setWebsiteIdState(null); setSummary(null); setIntelligence(null);
-    setTopics(null); setSearchResults(null); setSearchQuery('');
+    setTopics(null);
     setError(null); setActiveTab('overview');
     setAuthority(null); setContentGaps(null); setLinkSuggestions(null);
     setStrategy(null); setContentPlan(null);
@@ -441,7 +439,6 @@ function App() {
     { key: 'intelligence', label: '🧠 Intelligence' },
     { key: 'entities',     label: '🏷️ Entities', badge: intelligence?.entity_count },
     { key: 'topics',       label: '🗂️ Topics',   badge: topics?.total_topics },
-    { key: 'search',       label: '🔍 Search' },
     { key: 'authority',    label: '📈 Authority', badge: authority?.topics_scored },
     { key: 'gaps',         label: '🕳️ Gaps',     badge: contentGaps?.total_gaps },
     { key: 'links',        label: '🔗 Links',    badge: linkSuggestions?.total_suggestions },
@@ -994,52 +991,6 @@ function App() {
           )}
 
           {/* ================================================================ */}
-          {/* TAB: Search */}
-          {/* ================================================================ */}
-          {activeTab === 'search' && (
-            <div>
-              <div style={{ display: 'flex', gap: 10, marginBottom: 20 }}>
-                <input
-                  value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
-                  onKeyDown={async e => { if (e.key === 'Enter' && searchQuery.trim() && websiteIdState) { setSearchLoading(true); try { setSearchResults(await searchContent(websiteIdState, searchQuery.trim())); } finally { setSearchLoading(false); } } }}
-                  placeholder="Search page content semantically..."
-                  style={{ flex: 1, padding: '10px 14px', fontSize: 14, border: '1px solid #d1d5db', borderRadius: 8, outline: 'none' }}
-                />
-                <button disabled={searchLoading || !searchQuery.trim()}
-                  onClick={async () => { if (!websiteIdState || !searchQuery.trim()) return; setSearchLoading(true); try { setSearchResults(await searchContent(websiteIdState, searchQuery.trim())); } finally { setSearchLoading(false); } }}
-                  style={{ padding: '10px 20px', backgroundColor: '#2563eb', color: 'white', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 14, opacity: searchLoading || !searchQuery.trim() ? 0.5 : 1 }}>
-                  {searchLoading ? 'Searching...' : 'Search'}
-                </button>
-              </div>
-              {searchResults && (
-                <div>
-                  <p style={{ margin: '0 0 16px', fontSize: 13, color: '#64748b' }}>{searchResults.results.length} results for "<strong>{searchResults.query}</strong>"</p>
-                  {searchResults.results.map((r, i) => {
-                    const fc = r.funnel_stage ? (FUNNEL_COLORS[r.funnel_stage] ?? null) : null;
-                    return (
-                      <div key={i} style={{ marginBottom: 14, padding: '14px 18px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
-                          <div style={{ flex: 1 }}>
-                            <a href={r.url} target="_blank" rel="noreferrer" style={{ fontSize: 14, fontWeight: 600, color: '#2563eb', textDecoration: 'none' }}>{r.title || r.url}</a>
-                            <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>{r.url}</div>
-                          </div>
-                          <div style={{ display: 'flex', gap: 6, flexShrink: 0, marginLeft: 10, alignItems: 'center' }}>
-                            {r.funnel_stage && fc && <span style={{ padding: '2px 8px', fontSize: 11, fontWeight: 600, backgroundColor: fc.bg, color: fc.text, borderRadius: 99 }}>{r.funnel_stage}</span>}
-                            {r.intent && <span style={{ padding: '2px 8px', fontSize: 11, backgroundColor: '#f1f5f9', color: '#64748b', borderRadius: 99, textTransform: 'capitalize' }}>{r.intent}</span>}
-                            <span style={{ padding: '2px 8px', fontSize: 11, fontWeight: 600, backgroundColor: '#ecfdf5', color: '#059669', borderRadius: 99 }}>{Math.round(r.similarity * 100)}% match</span>
-                          </div>
-                        </div>
-                        {r.heading && <div style={{ fontSize: 12, color: '#7e22ce', marginBottom: 6, fontWeight: 500 }}>§ {r.heading}</div>}
-                        <p style={{ margin: 0, fontSize: 13, color: '#374151', lineHeight: 1.5 }}>{r.content.length > 300 ? r.content.slice(0, 300) + '…' : r.content}</p>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ================================================================ */}
           {/* TAB: Authority */}
           {/* ================================================================ */}
           {activeTab === 'authority' && (
@@ -1228,33 +1179,410 @@ function App() {
           {/* ================================================================ */}
           {activeTab === 'strategy' && (
             <div>
-              {!phase3HasData ? <Phase3Empty /> : !strategy || strategy.total_recommendations === 0 ? (
+              {!phase3HasData ? <Phase3Empty /> : !strategy || (strategy.total_recommendations === 0 && !strategy.business_deep_dive) ? (
                 <div style={{ padding: 32, textAlign: 'center', color: '#64748b' }}>Strategy not yet generated. {websiteIdState && <button onClick={async () => setStrategy(await getSeoStrategy(websiteIdState))} style={{ marginLeft: 8, padding: '6px 12px', fontSize: 13, backgroundColor: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer' }}>Refresh</button>}</div>
               ) : (
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-                    <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>{strategy.total_recommendations} recommendations — ordered by priority.</p>
-                    {websiteIdState && <button onClick={async () => setStrategy(await getSeoStrategy(websiteIdState))} style={{ padding: '6px 14px', fontSize: 13, backgroundColor: 'transparent', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: 8, cursor: 'pointer' }}>Refresh</button>}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+
+                  {/* Header */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div>
+                      <div style={{ fontSize: 18, fontWeight: 700, color: '#1e293b' }}>1-Month SEO Strategy</div>
+                      <div style={{ fontSize: 13, color: '#64748b', marginTop: 2 }}>{strategy.total_recommendations} blog recommendations — powered by GPT-4o + live web intelligence</div>
+                    </div>
+                    {websiteIdState && <button onClick={async () => setStrategy(await getSeoStrategy(websiteIdState))} style={{ padding: '7px 16px', fontSize: 13, backgroundColor: 'transparent', color: '#2563eb', border: '1px solid #bfdbfe', borderRadius: 8, cursor: 'pointer' }}>Refresh</button>}
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {strategy.recommendations.map((rec, i) => {
-                      const pc = PRIORITY_COLORS[rec.priority] ?? PRIORITY_COLORS.low;
-                      const typeColor = REC_TYPE_COLORS[rec.type] ?? '#64748b';
-                      return (
-                        <div key={rec.id} style={{ padding: '14px 18px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, display: 'flex', gap: 14, alignItems: 'flex-start' }}>
-                          <div style={{ fontSize: 20, fontWeight: 700, color: '#94a3b8', flexShrink: 0, width: 28, textAlign: 'center', paddingTop: 2 }}>{i + 1}</div>
-                          <div style={{ flex: 1 }}>
-                            <div style={{ display: 'flex', gap: 8, marginBottom: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                              <span style={{ padding: '2px 8px', fontSize: 11, fontWeight: 700, backgroundColor: pc.bg, border: `1px solid ${pc.border}`, color: pc.text, borderRadius: 99, textTransform: 'capitalize' }}>{rec.priority}</span>
-                              <span style={{ padding: '2px 8px', fontSize: 11, color: 'white', backgroundColor: typeColor, borderRadius: 99 }}>{rec.type.replace('_', ' ')}</span>
+
+                  {/* Executive Summary Banner */}
+                  {strategy.strategic_summary && (
+                    <div style={{ padding: '18px 22px', background: 'linear-gradient(135deg, #1e3a5f 0%, #1e40af 100%)', borderRadius: 12, color: 'white' }}>
+                      <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 8, opacity: 0.65 }}>Executive Summary</div>
+                      <p style={{ margin: 0, fontSize: 14, lineHeight: 1.65, color: '#e0f2fe' }}>{strategy.strategic_summary}</p>
+                      {strategy.focus_areas && strategy.focus_areas.length > 0 && (
+                        <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+                          {strategy.focus_areas.map((area, i) => (
+                            <span key={i} style={{ padding: '3px 10px', fontSize: 11, backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 99, color: '#bfdbfe' }}>{area}</span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Business Deep Dive + Industry Analysis — 2 columns */}
+                  {(strategy.business_deep_dive || strategy.industry_analysis) && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+                      {strategy.business_deep_dive && (
+                        <div style={{ padding: 18, backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                            <span style={{ fontSize: 18 }}>🏢</span>
+                            <span style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>Business Deep Dive</span>
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                            <div>
+                              <div style={{ fontSize: 10, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>Business Model</div>
+                              <p style={{ margin: 0, fontSize: 12, color: '#475569', lineHeight: 1.55 }}>{strategy.business_deep_dive.business_model_summary}</p>
                             </div>
-                            <div style={{ fontSize: 15, fontWeight: 600, color: '#1e293b', marginBottom: 4 }}>{rec.title}</div>
-                            {rec.description && <p style={{ margin: 0, fontSize: 13, color: '#64748b', lineHeight: 1.5 }}>{rec.description}</p>}
+                            <div>
+                              <div style={{ fontSize: 10, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>Core Value Proposition</div>
+                              <p style={{ margin: 0, fontSize: 12, color: '#475569', lineHeight: 1.55 }}>{strategy.business_deep_dive.core_value_proposition}</p>
+                            </div>
+                            <div>
+                              <div style={{ fontSize: 10, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>Competitive Position</div>
+                              <p style={{ margin: 0, fontSize: 12, color: '#475569', lineHeight: 1.55 }}>{strategy.business_deep_dive.competitive_position}</p>
+                            </div>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
+                      )}
+                      {strategy.industry_analysis && (
+                        <div style={{ padding: 18, backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                            <span style={{ fontSize: 18 }}>📊</span>
+                            <span style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>Industry Analysis</span>
+                          </div>
+                          <div style={{ marginBottom: 12 }}>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>{strategy.industry_analysis.industry_name}</div>
+                            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                              <span style={{ padding: '2px 7px', fontSize: 10, backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', color: '#0369a1', borderRadius: 99 }}>{strategy.industry_analysis.market_maturity}</span>
+                              <span style={{ padding: '2px 7px', fontSize: 10, backgroundColor: strategy.industry_analysis.competitive_intensity === 'high' ? '#fef2f2' : strategy.industry_analysis.competitive_intensity === 'medium' ? '#fefce8' : '#f0fdf4', border: `1px solid ${strategy.industry_analysis.competitive_intensity === 'high' ? '#fecaca' : strategy.industry_analysis.competitive_intensity === 'medium' ? '#fef08a' : '#bbf7d0'}`, color: strategy.industry_analysis.competitive_intensity === 'high' ? '#b91c1c' : strategy.industry_analysis.competitive_intensity === 'medium' ? '#854d0e' : '#15803d', borderRadius: 99 }}>{strategy.industry_analysis.competitive_intensity} competition</span>
+                            </div>
+                          </div>
+                          {strategy.industry_analysis.key_trends && strategy.industry_analysis.key_trends.length > 0 && (
+                            <div style={{ marginBottom: 12 }}>
+                              <div style={{ fontSize: 10, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 5 }}>Key Trends</div>
+                              {strategy.industry_analysis.key_trends.slice(0, 4).map((trend, i) => (
+                                <div key={i} style={{ fontSize: 11, color: '#475569', marginBottom: 3, paddingLeft: 14, position: 'relative' }}>
+                                  <span style={{ position: 'absolute', left: 0, color: '#0369a1' }}>→</span>{trend}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {strategy.industry_analysis.best_content_formats && strategy.industry_analysis.best_content_formats.length > 0 && (
+                            <div style={{ marginBottom: 10 }}>
+                              <div style={{ fontSize: 10, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 5 }}>Best Content Formats</div>
+                              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                                {strategy.industry_analysis.best_content_formats.map((fmt, i) => (
+                                  <span key={i} style={{ padding: '1px 6px', fontSize: 10, backgroundColor: '#f1f5f9', color: '#475569', borderRadius: 4, border: '1px solid #e2e8f0' }}>{fmt}</span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                          {strategy.industry_analysis.ideal_content_style && (
+                            <div>
+                              <div style={{ fontSize: 10, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>Ideal Style</div>
+                              <p style={{ margin: 0, fontSize: 11, color: '#475569', lineHeight: 1.5 }}>{strategy.industry_analysis.ideal_content_style}</p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Audience Segments — full width, one card per segment */}
+                  {strategy.audience_personas && strategy.audience_personas.length > 0 && (
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', marginBottom: 14 }}>
+                        Audience Segments — {strategy.audience_personas.length} distinct profiles
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 16 }}>
+                        {strategy.audience_personas.map((persona, pi) => {
+                          const sizeColors: Record<string, { bg: string; border: string; text: string }> = {
+                            primary:   { bg: '#eff6ff', border: '#bfdbfe', text: '#1d4ed8' },
+                            secondary: { bg: '#f0fdf4', border: '#bbf7d0', text: '#15803d' },
+                            niche:     { bg: '#faf5ff', border: '#e9d5ff', text: '#7e22ce' },
+                          };
+                          const sc = sizeColors[persona.segment_size] ?? sizeColors.secondary;
+                          const ecColors: Record<string, string> = {
+                            elite: '#7c3aed', upper_middle: '#0369a1', middle: '#15803d', mass_market: '#b45309',
+                          };
+                          const ecColor = ecColors[persona.economic_class] ?? '#64748b';
+                          return (
+                            <div key={pi} style={{ backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+                              {/* Card header */}
+                              <div style={{ padding: '14px 18px', background: 'linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%)', borderBottom: '1px solid #e2e8f0' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4 }}>
+                                  <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>{persona.persona_name}</div>
+                                  <span style={{ padding: '2px 8px', fontSize: 10, fontWeight: 700, backgroundColor: sc.bg, border: `1px solid ${sc.border}`, color: sc.text, borderRadius: 99, flexShrink: 0, marginLeft: 8 }}>{persona.segment_size}</span>
+                                </div>
+                                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>{persona.segment_name}</div>
+                                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 8 }}>
+                                  <span style={{ padding: '2px 7px', fontSize: 10, color: ecColor, backgroundColor: '#f8fafc', border: `1px solid #e2e8f0`, borderRadius: 99 }}>{persona.economic_class?.replace(/_/g, ' ')}</span>
+                                  {persona.age_range && <span style={{ padding: '2px 7px', fontSize: 10, color: '#475569', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 99 }}>{persona.age_range}</span>}
+                                  {persona.content_preference && <span style={{ padding: '2px 7px', fontSize: 10, color: '#475569', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 99 }}>{persona.content_preference?.replace(/_/g, ' ')}</span>}
+                                  {persona.purchase_style && <span style={{ padding: '2px 7px', fontSize: 10, color: '#475569', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 99 }}>{persona.purchase_style?.replace(/_/g, ' ')}</span>}
+                                </div>
+                              </div>
+
+                              {/* Card body */}
+                              <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                                {/* Demographics */}
+                                {(persona.occupation || persona.location_profile) && (
+                                  <div style={{ padding: '8px 10px', backgroundColor: '#f8fafc', borderRadius: 8, borderLeft: '3px solid #94a3b8' }}>
+                                    {persona.occupation && <div style={{ fontSize: 11, color: '#475569', marginBottom: 2 }}><strong>Who:</strong> {persona.occupation}</div>}
+                                    {persona.location_profile && <div style={{ fontSize: 11, color: '#475569' }}><strong>Where:</strong> {persona.location_profile}</div>}
+                                  </div>
+                                )}
+
+                                {/* Identity motivations */}
+                                {persona.identity_motivations && persona.identity_motivations.length > 0 && (
+                                  <div>
+                                    <div style={{ fontSize: 10, fontWeight: 700, color: '#2563eb', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 5 }}>Identity Motivations</div>
+                                    {persona.identity_motivations.map((m, i) => (
+                                      <div key={i} style={{ fontSize: 11, color: '#1e3a5f', marginBottom: 3, paddingLeft: 12, position: 'relative', lineHeight: 1.45 }}>
+                                        <span style={{ position: 'absolute', left: 0, color: '#2563eb' }}>•</span>{m}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {/* Emotional triggers */}
+                                {persona.emotional_triggers && persona.emotional_triggers.length > 0 && (
+                                  <div>
+                                    <div style={{ fontSize: 10, fontWeight: 700, color: '#dc2626', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 5 }}>Emotional Triggers</div>
+                                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                                      {persona.emotional_triggers.map((t, i) => (
+                                        <span key={i} style={{ padding: '2px 7px', fontSize: 10, backgroundColor: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', borderRadius: 99 }}>{t}</span>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* Status drivers */}
+                                {persona.status_drivers && persona.status_drivers.length > 0 && (
+                                  <div>
+                                    <div style={{ fontSize: 10, fontWeight: 700, color: '#d97706', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 5 }}>Status Drivers</div>
+                                    {persona.status_drivers.map((s, i) => (
+                                      <div key={i} style={{ fontSize: 11, color: '#475569', marginBottom: 3, paddingLeft: 12, position: 'relative', lineHeight: 1.45 }}>
+                                        <span style={{ position: 'absolute', left: 0, color: '#d97706' }}>★</span>{s}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {/* Real pain points */}
+                                {persona.real_pain_points && persona.real_pain_points.length > 0 && (
+                                  <div>
+                                    <div style={{ fontSize: 10, fontWeight: 700, color: '#7c3aed', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 5 }}>Real Pain Points</div>
+                                    {persona.real_pain_points.map((pp, i) => (
+                                      <div key={i} style={{ fontSize: 11, color: '#475569', marginBottom: 3, paddingLeft: 12, position: 'relative', lineHeight: 1.45 }}>
+                                        <span style={{ position: 'absolute', left: 0, color: '#7c3aed' }}>!</span>{pp}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {/* Sharing behaviour */}
+                                {persona.sharing_behaviour && (
+                                  <div style={{ padding: '7px 10px', backgroundColor: '#f0f9ff', borderRadius: 7, borderLeft: '3px solid #0ea5e9' }}>
+                                    <div style={{ fontSize: 10, fontWeight: 700, color: '#0369a1', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>Sharing Behaviour</div>
+                                    <div style={{ fontSize: 11, color: '#0c4a6e', lineHeight: 1.45 }}>{persona.sharing_behaviour}</div>
+                                  </div>
+                                )}
+
+                                {/* Platforms */}
+                                {persona.platforms && persona.platforms.length > 0 && (
+                                  <div>
+                                    <div style={{ fontSize: 10, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 5 }}>Platforms</div>
+                                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                                      {persona.platforms.map((p, i) => (
+                                        <span key={i} style={{ padding: '1px 6px', fontSize: 10, backgroundColor: '#f1f5f9', color: '#475569', borderRadius: 4, border: '1px solid #e2e8f0' }}>{p}</span>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* Trust signals */}
+                                {persona.trust_signals && persona.trust_signals.length > 0 && (
+                                  <div>
+                                    <div style={{ fontSize: 10, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 5 }}>Trust Signals</div>
+                                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                                      {persona.trust_signals.map((ts, i) => (
+                                        <span key={i} style={{ padding: '1px 6px', fontSize: 10, backgroundColor: '#f0fdf4', color: '#15803d', borderRadius: 4, border: '1px solid #bbf7d0' }}>{ts}</span>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* Content opportunity */}
+                                {persona.content_opportunity && (
+                                  <div style={{ padding: '7px 10px', backgroundColor: '#fefce8', borderRadius: 7, borderLeft: '3px solid #eab308' }}>
+                                    <div style={{ fontSize: 10, fontWeight: 700, color: '#854d0e', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>Content Opportunity</div>
+                                    <div style={{ fontSize: 11, color: '#713f12', lineHeight: 1.45 }}>{persona.content_opportunity}</div>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* News Insights + Calendar Opportunities — 2 columns */}
+                  {((strategy.news_insights && strategy.news_insights.length > 0) || (strategy.calendar_opportunities && strategy.calendar_opportunities.length > 0)) && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+
+                      {/* News Insights */}
+                      {strategy.news_insights && strategy.news_insights.length > 0 && (
+                        <div style={{ padding: 18, backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                            <span style={{ fontSize: 18 }}>📰</span>
+                            <span style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>News Insights</span>
+                            <span style={{ marginLeft: 'auto', fontSize: 11, color: '#94a3b8' }}>{strategy.news_insights.length} signals</span>
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            {strategy.news_insights.map((ni, i) => (
+                              <div key={i} style={{ padding: '10px 12px', backgroundColor: '#f0f9ff', borderRadius: 8, borderLeft: '3px solid #0ea5e9' }}>
+                                <div style={{ fontSize: 12, fontWeight: 600, color: '#1e293b', marginBottom: 4, lineHeight: 1.4 }}>{ni.headline}</div>
+                                <div style={{ fontSize: 11, color: '#64748b', marginBottom: 6, lineHeight: 1.4 }}>{ni.relevance_to_business}</div>
+                                <div style={{ padding: '4px 8px', backgroundColor: '#e0f2fe', borderRadius: 6, fontSize: 11, color: '#0369a1', lineHeight: 1.4 }}>
+                                  Content idea: {ni.content_opportunity}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Calendar Opportunities */}
+                      {strategy.calendar_opportunities && strategy.calendar_opportunities.length > 0 && (
+                        <div style={{ padding: 18, backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                            <span style={{ fontSize: 18 }}>📅</span>
+                            <span style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>Calendar Opportunities</span>
+                            <span style={{ marginLeft: 'auto', fontSize: 11, color: '#94a3b8' }}>{strategy.calendar_opportunities.length} events</span>
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            {strategy.calendar_opportunities.map((co, i) => {
+                              const urgColor = co.urgency === 'high' ? '#dc2626' : co.urgency === 'medium' ? '#d97706' : '#64748b';
+                              const fColor = FUNNEL_COLORS[co.funnel_stage] ?? FUNNEL_COLORS.TOFU;
+                              return (
+                                <div key={i} style={{ padding: '10px 12px', backgroundColor: '#faf5ff', borderRadius: 8, borderLeft: '3px solid #8b5cf6' }}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 3 }}>
+                                    <div style={{ fontSize: 12, fontWeight: 600, color: '#1e293b', lineHeight: 1.4 }}>{co.event}</div>
+                                    <span style={{ fontSize: 10, color: urgColor, fontWeight: 700, marginLeft: 8, flexShrink: 0, textTransform: 'uppercase' }}>{co.urgency}</span>
+                                  </div>
+                                  <div style={{ fontSize: 11, color: '#7c3aed', marginBottom: 6 }}>{co.date}</div>
+                                  <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+                                    <span style={{ padding: '1px 6px', fontSize: 10, backgroundColor: fColor.bg, border: `1px solid ${fColor.border}`, color: fColor.text, borderRadius: 99, flexShrink: 0 }}>{co.funnel_stage}</span>
+                                    <span style={{ fontSize: 11, color: '#475569', lineHeight: 1.4 }}>{co.content_angle}</span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Funnel Distribution */}
+                  {strategy.funnel_distribution && (
+                    <div style={{ padding: 20, backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', marginBottom: 16 }}>Content Funnel Distribution — This Month</div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, marginBottom: 14 }}>
+                        {([
+                          { label: 'TOFU', count: strategy.funnel_distribution.tofu, colors: FUNNEL_COLORS.TOFU, desc: 'Top of Funnel — Awareness' },
+                          { label: 'MOFU', count: strategy.funnel_distribution.mofu, colors: FUNNEL_COLORS.MOFU, desc: 'Middle of Funnel — Consideration' },
+                          { label: 'BOFU', count: strategy.funnel_distribution.bofu, colors: FUNNEL_COLORS.BOFU, desc: 'Bottom of Funnel — Decision' },
+                        ] as const).map(({ label, count, colors, desc }) => (
+                          <div key={label} style={{ padding: '18px 16px', backgroundColor: colors.bg, border: `1px solid ${colors.border}`, borderRadius: 10, textAlign: 'center' }}>
+                            <div style={{ fontSize: 36, fontWeight: 800, color: colors.text, lineHeight: 1 }}>{count}</div>
+                            <div style={{ fontSize: 14, fontWeight: 700, color: colors.text, marginTop: 4, marginBottom: 2 }}>{label}</div>
+                            <div style={{ fontSize: 10, color: colors.text, opacity: 0.7, marginBottom: 10 }}>{desc}</div>
+                            <div style={{ height: 4, backgroundColor: colors.border, borderRadius: 99 }}>
+                              <div style={{ height: '100%', width: `${(count / 8) * 100}%`, backgroundColor: colors.text, borderRadius: 99 }} />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <div style={{ padding: '10px 14px', backgroundColor: '#f8fafc', borderRadius: 8, fontSize: 12, color: '#475569', lineHeight: 1.6, borderLeft: '3px solid #e2e8f0', fontStyle: 'italic' }}>
+                        {strategy.funnel_distribution.reasoning}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 8 Blog Recommendations */}
+                  {strategy.recommendations && strategy.recommendations.length > 0 && (
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', marginBottom: 14 }}>
+                        {strategy.recommendations.length} Blog Recommendations for This Month
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 14 }}>
+                        {strategy.recommendations.map((rec, i) => {
+                          const pc = PRIORITY_COLORS[rec.priority] ?? PRIORITY_COLORS.low;
+                          const typeColor = REC_TYPE_COLORS[rec.type] ?? '#64748b';
+                          const p = rec.payload ?? {};
+                          const funnelStage = p['funnel_stage'] as string | undefined;
+                          const fColor = funnelStage ? (FUNNEL_COLORS[funnelStage] ?? FUNNEL_COLORS.TOFU) : null;
+                          const newsHook = p['news_hook'] as string | null | undefined;
+                          const eventHook = p['event_hook'] as string | null | undefined;
+                          const audienceFit = p['target_audience_fit'] as string | undefined;
+                          const estimatedImpact = p['estimated_impact'] as string | undefined;
+                          const blogNumber = p['blog_number'] as number | undefined;
+                          const targetSegment = p['target_segment'] as string | undefined;
+                          return (
+                            <div key={rec.id} style={{ padding: '16px 18px', backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+                              {/* Badges row */}
+                              <div style={{ display: 'flex', gap: 6, marginBottom: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                                <span style={{ width: 24, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#f1f5f9', borderRadius: 6, fontSize: 12, fontWeight: 700, color: '#64748b', flexShrink: 0 }}>{blogNumber ?? i + 1}</span>
+                                {fColor && funnelStage && <span style={{ padding: '2px 8px', fontSize: 11, backgroundColor: fColor.bg, border: `1px solid ${fColor.border}`, color: fColor.text, borderRadius: 99 }}>{funnelStage}</span>}
+                                <span style={{ padding: '2px 8px', fontSize: 11, color: 'white', backgroundColor: typeColor, borderRadius: 99 }}>{rec.type.replace(/_/g, ' ')}</span>
+                                <span style={{ padding: '2px 8px', fontSize: 11, backgroundColor: pc.bg, border: `1px solid ${pc.border}`, color: pc.text, borderRadius: 99, textTransform: 'capitalize' }}>{rec.priority}</span>
+                              </div>
+
+                              {/* Blog title */}
+                              <div style={{ fontSize: 15, fontWeight: 700, color: '#1e293b', marginBottom: 6, lineHeight: 1.4 }}>{rec.title}</div>
+                              {targetSegment && (
+                                <div style={{ marginBottom: 8, fontSize: 11, color: '#0369a1', backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: 6, padding: '3px 8px', display: 'inline-block' }}>
+                                  For: {targetSegment}
+                                </div>
+                              )}
+
+                              {/* Reason / description */}
+                              {rec.description && (
+                                <p style={{ margin: '0 0 10px', fontSize: 13, color: '#475569', lineHeight: 1.55 }}>{rec.description}</p>
+                              )}
+
+                              {/* News hook */}
+                              {newsHook && (
+                                <div style={{ marginBottom: 8, padding: '6px 10px', backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: 7, display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+                                  <span style={{ fontSize: 12, flexShrink: 0 }}>📰</span>
+                                  <span style={{ fontSize: 11, color: '#0369a1', lineHeight: 1.4 }}>{newsHook}</span>
+                                </div>
+                              )}
+
+                              {/* Event hook */}
+                              {eventHook && (
+                                <div style={{ marginBottom: 8, padding: '6px 10px', backgroundColor: '#faf5ff', border: '1px solid #e9d5ff', borderRadius: 7, display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+                                  <span style={{ fontSize: 12, flexShrink: 0 }}>📅</span>
+                                  <span style={{ fontSize: 11, color: '#7c3aed', lineHeight: 1.4 }}>{eventHook}</span>
+                                </div>
+                              )}
+
+                              {/* Audience fit + Estimated impact */}
+                              {(audienceFit || estimatedImpact) && (
+                                <div style={{ display: 'grid', gridTemplateColumns: audienceFit && estimatedImpact ? '1fr 1fr' : '1fr', gap: 8, marginTop: 4 }}>
+                                  {audienceFit && (
+                                    <div style={{ padding: '8px 10px', backgroundColor: '#f0f9ff', borderRadius: 7 }}>
+                                      <div style={{ fontSize: 9, fontWeight: 700, color: '#0369a1', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 3 }}>Audience Fit</div>
+                                      <div style={{ fontSize: 11, color: '#0c4a6e', lineHeight: 1.45 }}>{audienceFit}</div>
+                                    </div>
+                                  )}
+                                  {estimatedImpact && (
+                                    <div style={{ padding: '8px 10px', backgroundColor: '#f0fdf4', borderRadius: 7 }}>
+                                      <div style={{ fontSize: 9, fontWeight: 700, color: '#15803d', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 3 }}>Estimated Impact</div>
+                                      <div style={{ fontSize: 11, color: '#14532d', lineHeight: 1.45 }}>{estimatedImpact}</div>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                 </div>
               )}
             </div>

@@ -23,7 +23,6 @@ class Settings(BaseSettings):
     # OpenAI
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
-    openai_embedding_model: str = "text-embedding-3-small"
 
     # Gemini
     gemini_api_key: str = ""
@@ -35,6 +34,9 @@ class Settings(BaseSettings):
     # DataForSEO
     dataforseo_login: str = ""
     dataforseo_password: str = ""
+
+    # Tavily (web search tool)
+    tavily_api_key: str = ""
 
     # Crawler
     max_concurrent_crawls: int = 5

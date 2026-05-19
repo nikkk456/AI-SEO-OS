@@ -174,11 +174,6 @@ export interface IntelligenceData {
   business_understanding: BusinessUnderstanding | null;
   entities: Record<string, EntityItem[]>;
   entity_count: number;
-  chunks: {
-    total: number;
-    with_embeddings: number;
-    total_tokens: number;
-  };
   intent_distribution: Record<string, number>;
   funnel_distribution: Record<string, number>;
 }
@@ -202,22 +197,6 @@ export interface TopicsData {
   topics: TopicItem[];
 }
 
-export interface SearchResult {
-  content: string;
-  heading: string | null;
-  url: string;
-  title: string | null;
-  classification: string | null;
-  intent: string | null;
-  funnel_stage: string | null;
-  similarity: number;
-}
-
-export interface SearchResponse {
-  query: string;
-  results: SearchResult[];
-}
-
 export interface PipelineStatus {
   website_id: string;
   crawl_job_id: string | null;
@@ -233,7 +212,6 @@ export interface PipelineStatus {
     total_pages: number;
     classified: number;
     extracted: number;
-    chunks: number;
   };
 }
 
@@ -317,9 +295,80 @@ export interface SeoRecommendation {
   created_at: string;
 }
 
+export interface BusinessDeepDive {
+  business_model_summary: string;
+  core_value_proposition: string;
+  competitive_position: string;
+}
+
+export interface PersonaSegment {
+  segment_name: string;
+  persona_name: string;
+  segment_size: string;
+  age_range: string;
+  occupation: string;
+  income_range: string;
+  location_profile: string;
+  economic_class: string;
+  identity_motivations: string[];
+  social_behaviour: string[];
+  aspirations: string[];
+  status_drivers: string[];
+  emotional_triggers: string[];
+  real_pain_points: string[];
+  content_preference: string;
+  ideal_content_length: string;
+  search_behaviour: string;
+  platforms: string[];
+  sharing_behaviour: string;
+  purchase_style: string;
+  trust_signals: string[];
+  content_opportunity: string;
+}
+
+export interface IndustryAnalysis {
+  industry_name: string;
+  market_maturity: string;
+  key_trends: string[];
+  seasonal_patterns: string;
+  competitive_intensity: string;
+  best_content_formats: string[];
+  ideal_content_style: string;
+}
+
+export interface NewsInsight {
+  headline: string;
+  source_url: string | null;
+  relevance_to_business: string;
+  content_opportunity: string;
+}
+
+export interface CalendarOpportunity {
+  event: string;
+  date: string;
+  content_angle: string;
+  funnel_stage: string;
+  urgency: string;
+}
+
+export interface FunnelDistribution {
+  tofu: number;
+  mofu: number;
+  bofu: number;
+  reasoning: string;
+}
+
 export interface SeoStrategyData {
   website_id: string;
   total_recommendations: number;
+  strategic_summary: string | null;
+  focus_areas: string[];
+  business_deep_dive: BusinessDeepDive | null;
+  audience_personas: PersonaSegment[];
+  industry_analysis: IndustryAnalysis | null;
+  news_insights: NewsInsight[];
+  calendar_opportunities: CalendarOpportunity[];
+  funnel_distribution: FunnelDistribution | null;
   recommendations: SeoRecommendation[];
 }
 
@@ -395,12 +444,6 @@ export async function getIntelligence(websiteId: string): Promise<IntelligenceDa
 export async function getTopics(websiteId: string): Promise<TopicsData> {
   const res = await fetch(`${API_BASE}/${websiteId}/topics`);
   if (!res.ok) throw new Error(`Failed to fetch topics`);
-  return res.json();
-}
-
-export async function searchContent(websiteId: string, query: string, limit = 5): Promise<SearchResponse> {
-  const res = await fetch(`${API_BASE}/${websiteId}/search?q=${encodeURIComponent(query)}&limit=${limit}`);
-  if (!res.ok) throw new Error(`Search failed`);
   return res.json();
 }
 

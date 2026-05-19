@@ -232,7 +232,23 @@ async def get_seo_strategy(
     if result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Website not found")
 
-    query = select(SeoRecommendation).where(SeoRecommendation.website_id == website_id)
+    # Fetch the special strategy_analysis row separately for rich frontend rendering
+    analysis_r = await db.execute(
+        select(SeoRecommendation)
+        .where(SeoRecommendation.website_id == website_id)
+        .where(SeoRecommendation.recommendation_type == "strategy_analysis")
+        .order_by(SeoRecommendation.created_at.desc())
+        .limit(1)
+    )
+    analysis_row = analysis_r.scalar_one_or_none()
+    analysis_payload = analysis_row.payload if analysis_row else {}
+
+    # Blog recommendation rows only (exclude the special analysis row)
+    query = (
+        select(SeoRecommendation)
+        .where(SeoRecommendation.website_id == website_id)
+        .where(SeoRecommendation.recommendation_type != "strategy_analysis")
+    )
     if status:
         query = query.where(SeoRecommendation.status == status)
     if priority:
@@ -249,6 +265,14 @@ async def get_seo_strategy(
     return {
         "website_id": str(website_id),
         "total_recommendations": len(recs_sorted),
+        "strategic_summary": analysis_row.description if analysis_row else None,
+        "focus_areas": (analysis_payload or {}).get("focus_areas") or [],
+        "business_deep_dive": (analysis_payload or {}).get("business_deep_dive"),
+        "audience_personas": (analysis_payload or {}).get("audience_personas") or [],
+        "industry_analysis": (analysis_payload or {}).get("industry_analysis"),
+        "news_insights": (analysis_payload or {}).get("news_insights") or [],
+        "calendar_opportunities": (analysis_payload or {}).get("calendar_opportunities") or [],
+        "funnel_distribution": (analysis_payload or {}).get("funnel_distribution"),
         "recommendations": [
             {
                 "id": str(r.id),

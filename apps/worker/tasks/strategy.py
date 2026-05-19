@@ -66,6 +66,7 @@ def generate_seo_strategy(self, website_id: str) -> dict:
                 session=session,
                 website_id=wid,
                 business_context=business_context,
+                domain=domain,
             )
 
         actions = result.get("priority_actions", [])
@@ -86,7 +87,8 @@ def generate_seo_strategy(self, website_id: str) -> dict:
                 rec_type = action.get("type", "authority")
                 # Guard against unknown types
                 valid_types = {
-                    "content_gap", "internal_link", "authority", "refresh", "funnel"
+                    "content_gap", "internal_link", "authority",
+                    "refresh", "funnel", "news_driven", "event_driven",
                 }
                 if rec_type not in valid_types:
                     rec_type = "authority"
@@ -98,10 +100,41 @@ def generate_seo_strategy(self, website_id: str) -> dict:
                         priority=action.get("priority", "medium"),
                         title=action.get("action", "")[:512],
                         description=action.get("reason"),
-                        payload=action.get("payload") or {},
+                        payload={
+                            **(action.get("payload") or {}),
+                            "funnel_stage": action.get("funnel_stage"),
+                            "news_hook": action.get("news_hook"),
+                            "event_hook": action.get("event_hook"),
+                            "target_audience_fit": action.get("target_audience_fit"),
+                            "estimated_impact": action.get("estimated_impact"),
+                            "blog_number": action.get("blog_number"),
+                            "target_segment": action.get("target_segment"),
+                        },
                         status="pending",
                     )
                 )
+
+            # Save full strategy analysis as a special row so the frontend
+            # can render the rich business/audience/industry/news sections.
+            session.add(
+                SeoRecommendation(
+                    website_id=wid,
+                    recommendation_type="strategy_analysis",
+                    priority="high",
+                    title="Full Strategy Analysis",
+                    description=result.get("strategic_summary", ""),
+                    payload={
+                        "business_deep_dive": result.get("business_deep_dive"),
+                        "audience_personas": result.get("audience_personas") or [],
+                        "industry_analysis": result.get("industry_analysis"),
+                        "news_insights": result.get("news_insights") or [],
+                        "calendar_opportunities": result.get("calendar_opportunities") or [],
+                        "funnel_distribution": result.get("funnel_distribution"),
+                        "focus_areas": result.get("focus_areas") or [],
+                    },
+                    status="pending",
+                )
+            )
             session.commit()
 
         logger.info(

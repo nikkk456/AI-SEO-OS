@@ -1,11 +1,10 @@
 """
 Content Gap Engine — Phase 3 Sprint 2.
 
-Detects strategic content gaps across four dimensions:
+Detects strategic content gaps across three dimensions:
   A. Subtopic gaps  — missing_subtopics from authority scores
   B. Funnel gaps    — BOFU < 10 % or MOFU < 20 % of total pages
   C. FAQ gaps       — topics with no FAQ-type page
-  D. Entity gaps    — entities with no page coverage (pgvector cosine < threshold)
 
 One GPT-4o-mini call at the end to score and prioritise all detected gaps.
 """
@@ -14,7 +13,6 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from infrastructure.llm.openai_client import OpenAIClient
@@ -26,15 +24,10 @@ logger = get_logger(__name__)
 BOFU_MIN_RATIO = 0.10
 MOFU_MIN_RATIO = 0.20
 
-# pgvector cosine similarity below this → entity has no real page coverage
-ENTITY_COVERAGE_THRESHOLD = 0.70
-
 # Gap types
 GAP_SUBTOPIC = "subtopic"
 GAP_FUNNEL = "funnel"
 GAP_FAQ = "faq"
-GAP_ENTITY = "entity"
-GAP_THIN_CLUSTER = "thin_cluster"
 
 
 PRIORITISE_SYSTEM = """You are a senior SEO content strategist.
@@ -88,14 +81,12 @@ class ContentGapEngine:
         raw_gaps.extend(self._detect_subtopic_gaps(session, website_id))
         raw_gaps.extend(self._detect_funnel_gaps(session, website_id))
         raw_gaps.extend(self._detect_faq_gaps(session, website_id))
-        raw_gaps.extend(self._detect_entity_gaps(session, website_id))
 
         logger.info(
             "Raw gaps detected",
             subtopic=sum(1 for g in raw_gaps if g["gap_type"] == GAP_SUBTOPIC),
             funnel=sum(1 for g in raw_gaps if g["gap_type"] == GAP_FUNNEL),
             faq=sum(1 for g in raw_gaps if g["gap_type"] == GAP_FAQ),
-            entity=sum(1 for g in raw_gaps if g["gap_type"] == GAP_ENTITY),
             website_id=str(website_id),
         )
 
@@ -239,83 +230,6 @@ class ContentGapEngine:
         return gaps
 
     # ------------------------------------------------------------------
-    # Step D — Entity gaps (semantic coverage via pgvector)
-    # ------------------------------------------------------------------
-
-    def _detect_entity_gaps(self, session: Session, website_id: uuid.UUID) -> list[dict]:
-        """
-        For each entity, embed its name and search content_chunks.
-        If the best cosine similarity < threshold, flag as a gap.
-        Uses raw SQL to call pgvector — no re-embedding of pages needed.
-        """
-        from core.database.models import Entity
-        from infrastructure.llm.openai_client import OpenAIClient
-
-        entities = (
-            session.query(Entity)
-            .filter(
-                Entity.website_id == website_id,
-                Entity.entity_type.in_(["product", "service", "pain_point", "feature"]),
-            )
-            .all()
-        )
-
-        if not entities:
-            return []
-
-        # Embed all entity names in one batch
-        embed_client = OpenAIClient()
-        entity_names = [e.entity_name for e in entities]
-        try:
-            embeddings = embed_client.embed_batch(entity_names)
-        except Exception as exc:
-            logger.warning("Entity embedding failed — skipping entity gap detection", error=str(exc))
-            return []
-
-        gaps: list[dict] = []
-
-        for entity, embedding in zip(entities, embeddings):
-            vector_literal = "[" + ",".join(str(v) for v in embedding) + "]"
-
-            # Best cosine similarity for this entity across all chunks of this website
-            row = session.execute(
-                text(
-                    """
-                    SELECT 1 - (cc.embedding <=> CAST(:vec AS vector)) AS similarity
-                    FROM content_chunks cc
-                    JOIN pages p ON p.id = cc.page_id
-                    WHERE p.website_id = :wid
-                      AND cc.embedding IS NOT NULL
-                    ORDER BY cc.embedding <=> CAST(:vec AS vector)
-                    LIMIT 1
-                    """
-                ),
-                {"vec": vector_literal, "wid": str(website_id)},
-            ).fetchone()
-
-            best_sim = row[0] if row else 0.0
-
-            if best_sim < ENTITY_COVERAGE_THRESHOLD:
-                # Infer intent / funnel from entity type
-                intent, funnel = _entity_to_intent_funnel(entity.entity_type)
-                gaps.append(
-                    {
-                        "topic": entity.entity_type.replace("_", " ").title(),
-                        "subtopic": entity.entity_name,
-                        "gap_type": GAP_ENTITY,
-                        "intent": intent,
-                        "funnel_stage": funnel,
-                        "priority": "medium",
-                        "reason": (
-                            f"Entity '{entity.entity_name}' ({entity.entity_type}) "
-                            f"has no dedicated page coverage (best match: {best_sim:.2f})."
-                        ),
-                    }
-                )
-
-        return gaps
-
-    # ------------------------------------------------------------------
     # LLM prioritisation
     # ------------------------------------------------------------------
 
@@ -360,21 +274,6 @@ explaining the business impact. Return a JSON array with the same number of item
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def _entity_to_intent_funnel(entity_type: str) -> tuple[str, str]:
-    mapping = {
-        "product": ("commercial", "MOFU"),
-        "service": ("commercial", "MOFU"),
-        "pain_point": ("informational", "TOFU"),
-        "feature": ("commercial", "MOFU"),
-        "technology": ("informational", "TOFU"),
-        "competitor": ("commercial", "MOFU"),
-        "audience": ("informational", "TOFU"),
-        "industry": ("informational", "TOFU"),
-        "brand": ("navigational", "TOFU"),
-    }
-    return mapping.get(entity_type, ("informational", "TOFU"))
-
 
 def _format_gaps_for_prompt(gaps: list[dict]) -> str:
     lines = []

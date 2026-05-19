@@ -1,90 +1,508 @@
 """
-SEO Strategy Engine — Phase 3 Sprint 4 (plain Python orchestration).
+SEO Strategy Engine — Phase 3.
 
-Synthesises signals from all three Phase 3 engines into a prioritised
-action plan.  One GPT-4o-mini call across the entire site.
+4-phase agentic pipeline:
+  1. RESEARCH    — GPT-4o calls web_search() as many times as needed
+  2. EXTRACTION  — GPT-4o extracts emotional/behavioural/cultural signals
+  3. SYNTHESIS   — GPT-4o produces structured JSON strategy
+  4. OUTPUT      — enforce schema, cap at 8 blogs
 
-LangGraph upgrade is scheduled for Sprint 6.
+Key improvements over v1:
+  - Multiple audience segments (no persona collapse)
+  - Rich psychographics schema (identity, status, culture, emotions)
+  - Signal extraction phase forces WHY reasoning before JSON
+  - Anti-generic constraints force cultural/behavioral specificity
 """
 
 from __future__ import annotations
 
+import json
 import uuid
+from datetime import date
 
 from sqlalchemy.orm import Session
 
 from infrastructure.llm.openai_client import OpenAIClient
+from tools.web_search.tavily import TavilySearchTool
+from tools.calendar.events import CalendarTool
 from core.logging import get_logger
 
 logger = get_logger(__name__)
 
-# How many items from each source to include in the LLM context
 MAX_AUTHORITY_ITEMS = 5
 MAX_GAP_ITEMS = 10
 MAX_LINK_ITEMS = 5
+MAX_SEARCH_ROUNDS = 20
 
-STRATEGY_SYSTEM = """You are a senior SEO strategist.
-Given signals from topical authority analysis, content gap detection, and internal link analysis,
-produce a prioritised action plan for improving the website's organic search performance.
+# ---------------------------------------------------------------------------
+# OpenAI tool definition
+# ---------------------------------------------------------------------------
 
-Return ONLY valid JSON — no markdown, no extra text:
+WEB_SEARCH_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "web_search",
+        "description": (
+            "Search the web for current information. Call this multiple times with targeted "
+            "queries. Research angles: industry trends, competitor positioning, user psychology, "
+            "Reddit/forum discussions, community behaviour, seasonal patterns, latest news, "
+            "creator culture, sharing behaviour, city-tier demographics, pricing psychology. "
+            "More specific searches = richer strategy. Do NOT rush — research first, write second."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Specific, targeted query. Avoid generic terms. Be precise.",
+                },
+                "search_type": {
+                    "type": "string",
+                    "enum": ["general", "news"],
+                    "description": "'news' for articles from last 14 days. 'general' for broader research.",
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+# ---------------------------------------------------------------------------
+# System prompt
+# ---------------------------------------------------------------------------
+
+STRATEGY_SYSTEM = """You are a world-class SEO strategist, behavioral psychologist, and cultural analyst specializing in consumer markets.
+
+YOU HAVE A web_search TOOL. Use it aggressively before writing anything.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PHASE 1 — DEEP RESEARCH (run many targeted searches)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Research across ALL of these angles. Run separate searches for each:
+
+INDUSTRY & MARKET
+  - Growth stage, market size, regional trends
+  - Seasonal demand patterns specific to this industry
+
+COMPETITORS
+  - Who exists in this space, their exact positioning
+  - Their content strategy, what they rank for
+  - Their weaknesses and user complaints
+
+USER PSYCHOLOGY (most important — go deep)
+  - Reddit and forum discussions: real complaints, desires, frustrations
+  - What users say they want vs what they actually want
+  - Identity and status psychology specific to this user type
+  - Community behaviour: how they share, advocate, compete
+
+CULTURAL CONTEXT
+  - Cultural forces shaping this audience (aspirations, class mobility, local heroes)
+  - Regional behaviour patterns (city tiers, specific locations)
+  - Social media behaviour specific to this demographic
+
+CONTENT LANDSCAPE
+  - What content formats dominate in this niche
+  - What gets shared vs what gets ignored
+  - Long-form vs short-form performance for this specific audience
+
+NEWS & EVENTS
+  - Recent industry news (last 14 days)
+  - Upcoming seasonal events, cultural moments
+  - Product launches, regulatory changes
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PHASE 2 — SIGNAL EXTRACTION (you will be prompted for this separately)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PHASE 3 — STRATEGY OUTPUT (final JSON)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+SECTION 1 — BUSINESS DEEP DIVE
+- Real value delivered (not marketing language)
+- Exact monetization model
+- Competitive position with specific named competitors
+
+SECTION 2 — AUDIENCE SEGMENTS (minimum 3, maximum 5 distinct segments)
+For each segment write a COMPLETE, DEEP profile. This is the most important section.
+Do NOT collapse segments into one generic persona.
+Each segment must reveal non-obvious insights about real human behavior.
+
+SECTION 3 — INDUSTRY ANALYSIS
+- Market stage with evidence
+- Dominant content formats with specific examples
+- Seasonal patterns tied to real calendar events
+
+SECTION 4 — NEWS & CALENDAR INTELLIGENCE
+- Only genuinely relevant items
+- Specific content opportunity for each
+
+SECTION 5 — FUNNEL DISTRIBUTION
+- Justify split based on which segments are at which buying stage
+- Reference specific segments in your reasoning
+
+SECTION 6 — 8 BLOG RECOMMENDATIONS
+- Titles written for a specific segment, not a generic user
+- Justify which segment this serves and why NOW
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+FORBIDDEN OUTPUTS — these will be rejected:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+✗ Generic persona names like "The Enthusiastic [Job Title]"
+✗ Vague SaaS language: "users want ease of use", "simple interface", "seamless experience"
+✗ Shallow demographics: "Age 25-40, middle class" with nothing deeper
+✗ Obvious pain points anyone could guess without research
+✗ Single collapsed persona (MINIMUM 3 distinct segments required)
+✗ Consultant filler: broad statements without specific behavioral evidence
+✗ Pain points stated without explaining the emotional WHY behind them
+✗ Generic blog titles like "Top 10 Tips for..." or "The Ultimate Guide to..."
+
+REQUIRED in every insight:
+✓ Name the specific user type (not a generic role)
+✓ Reveal the hidden motivation (not the obvious surface need)
+✓ Explain WHY the behavior happens (cultural/psychological root cause)
+✓ Be specific to THIS market — not generic SaaS or generic sports
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+JSON SCHEMA — return ONLY this, no markdown, no commentary:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
 {
-  "strategic_summary": "2–3 sentence executive summary of the SEO situation",
-  "focus_areas": ["area1", "area2", "area3"],
+  "business_deep_dive": {
+    "business_model_summary": "string — specific, not generic",
+    "core_value_proposition": "string — the REAL emotional value, not features",
+    "competitive_position": "string — name actual competitors and exact positioning gap"
+  },
+
+  "audience_personas": [
+    {
+      "segment_name": "string — descriptive e.g. 'Gully/Turf Cricket Players'",
+      "persona_name": "string — specific e.g. 'The Turf Weekend Warrior'",
+      "segment_size": "primary | secondary | niche",
+      "age_range": "string",
+      "occupation": "string — specific occupations, not just 'professionals'",
+      "income_range": "string",
+      "location_profile": "string — specific: city tiers, example cities, communities",
+      "economic_class": "elite | upper_middle | middle | mass_market",
+      "identity_motivations": ["string — WHY they use this type of product, identity angle"],
+      "social_behaviour": ["string — how they behave in community, specific observations"],
+      "aspirations": ["string — what they want to become, not what they currently are"],
+      "status_drivers": ["string — what gives them social status in their peer group"],
+      "emotional_triggers": ["string — what emotionally moves them, specific triggers"],
+      "real_pain_points": ["string — hidden pains, not obvious ones. Include the emotional cost."],
+      "content_preference": "long_form | short_form | mixed",
+      "ideal_content_length": "string",
+      "search_behaviour": "string — how they actually search: question-based? keyword? voice?",
+      "platforms": ["string — specific platforms they use and HOW they use them"],
+      "sharing_behaviour": "string — what they share, why they share, what platform",
+      "purchase_style": "impulse | research_heavy | need_based | social_proof_driven",
+      "trust_signals": ["string — specific trust signals this segment needs"],
+      "content_opportunity": "string — what content strategy works specifically for this segment"
+    }
+  ],
+
+  "industry_analysis": {
+    "industry_name": "string",
+    "market_maturity": "emerging | growing | mature | declining",
+    "key_trends": ["string — specific, evidence-backed trends"],
+    "seasonal_patterns": "string — specific seasonal demand patterns",
+    "competitive_intensity": "low | medium | high",
+    "best_content_formats": ["string — formats that actually perform in this niche"],
+    "ideal_content_style": "string — tone, length, structure that works"
+  },
+
+  "news_insights": [
+    {
+      "headline": "string",
+      "source_url": "string or null",
+      "relevance_to_business": "string",
+      "content_opportunity": "string — specific blog idea this news suggests"
+    }
+  ],
+
+  "calendar_opportunities": [
+    {
+      "event": "string",
+      "date": "string",
+      "content_angle": "string — how this business leverages this event",
+      "funnel_stage": "TOFU | MOFU | BOFU",
+      "urgency": "high | medium | low"
+    }
+  ],
+
+  "funnel_distribution": {
+    "tofu": integer,
+    "mofu": integer,
+    "bofu": integer,
+    "reasoning": "string — reference specific segments and their buying stage"
+  },
+
+  "strategic_summary": "string — 2-3 sentences, reference specific segments and insights",
+
+  "focus_areas": ["string — specific, not generic"],
+
   "priority_actions": [
     {
-      "action": "concise action title",
-      "type": "content_gap|internal_link|authority|funnel|refresh",
-      "priority": "critical|high|medium|low",
-      "reason": "1–2 sentence business justification",
+      "blog_number": integer,
+      "action": "string — specific title written for a named segment, not generic",
+      "type": "content_gap | news_driven | event_driven | authority | funnel | refresh",
+      "priority": "critical | high | medium | low",
+      "funnel_stage": "TOFU | MOFU | BOFU",
+      "target_segment": "string — which audience segment this serves",
+      "reason": "string — WHY this piece for THIS segment at THIS time",
+      "news_hook": "string or null",
+      "event_hook": "string or null",
+      "target_audience_fit": "string — specific psychological reason this resonates",
+      "estimated_impact": "string — specific expected outcome",
       "payload": {}
     }
   ]
 }
 
-Rules:
-- Return 8–15 priority_actions
-- Order by priority (critical first)
-- type must match one of the enum values exactly
-- payload can hold any structured metadata relevant to the action"""
+ABSOLUTE HARD RULES:
+- audience_personas: MINIMUM 3 segments, MAXIMUM 5. Never collapse into 1.
+- priority_actions: EXACTLY 8 items
+- funnel_distribution tofu + mofu + bofu = exactly 8
+- Every persona insight must explain the WHY behind the behavior
+- Blog titles must name a specific user action or outcome — no generic titles
+- Use actual findings from your research — not assumptions"""
 
+
+# ---------------------------------------------------------------------------
+# Signal extraction prompt (Phase 2 — intermediate step)
+# ---------------------------------------------------------------------------
+
+SIGNAL_EXTRACTION_PROMPT = """Research phase complete. Before writing the final strategy JSON, synthesize your findings.
+
+SIGNAL EXTRACTION — write your analysis across these dimensions:
+
+1. EMOTIONAL SIGNALS
+   What emotions drive user behavior in this market? Go beyond the obvious.
+   WHY do these emotions exist? What cultural/social context creates them?
+   Example format: "Users feel [emotion] because [cultural/social root cause]. This means content should [implication]."
+
+2. BEHAVIOURAL SIGNALS
+   What specific behaviors did you observe? (sharing, searching, complaining, comparing, advocating)
+   WHY do these behaviors happen at a deep level?
+
+3. IDENTITY & STATUS SIGNALS
+   What identity do users want to project through this product category?
+   What social status does the product give them in their peer group?
+   What would they LOSE socially if they didn't use something like this?
+
+4. ECONOMIC SIGNALS
+   Price sensitivity for this specific demographic
+   Free vs paid psychology
+   How does their economic class shape their relationship with this product?
+
+5. FRUSTRATION PATTERNS
+   What do users genuinely hate about existing solutions? (from your research)
+   What is the emotional cost of these frustrations — not just functional?
+
+6. CULTURAL SIGNALS
+   What cultural forces shape this audience? (aspirations, class mobility, local heroes, regional pride)
+   How does the broader cultural context change what content works?
+
+7. CONTENT CONSUMPTION REALITY
+   How does THIS specific audience actually consume content? What makes them click, read, share, ignore?
+   Short-form vs long-form decision — backed by behavioral evidence, not assumptions.
+
+8. HIDDEN MOTIVATIONS
+   Complete this for each major segment: "They say they want [X] but they really want [Y]"
+   What is the deeper psychological need beneath the surface product need?
+
+Be specific and evidence-grounded. Reference actual findings from your research.
+This analysis will directly shape the audience personas and blog strategy."""
+
+
+# ---------------------------------------------------------------------------
+# Engine
+# ---------------------------------------------------------------------------
 
 class SeoStrategyEngine:
-    """Combine authority, gap, and link signals into a prioritised SEO strategy."""
+    """
+    4-phase agentic strategy engine:
+    Research → Signal Extraction → Structured JSON Output
+    """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.llm = OpenAIClient()
+        self._tavily = TavilySearchTool()
+        self._calendar = CalendarTool()
 
     def generate(
         self,
         session: Session,
         website_id: uuid.UUID,
         business_context: str,
+        domain: str = "",
     ) -> dict:
-        """
-        Generate SEO strategy recommendations.
+        today = date.today()
 
-        Returns a dict with keys:
-            strategic_summary, focus_areas, priority_actions (list of dicts)
-        """
-        context = self._build_context(session, website_id)
+        # Pre-fetch calendar (free, local, always useful)
+        calendar_context = self._fetch_calendar(today)
 
-        prompt = f"""Website analysis summary
-========================
-Business context: {business_context}
+        # Site signals from DB
+        db_context = self._build_db_context(session, website_id)
 
-{context}
+        # Build initial user message
+        initial_message = self._build_initial_message(
+            business_context=business_context,
+            domain=domain,
+            db_context=db_context,
+            calendar_context=calendar_context,
+            today=today,
+        )
 
-Based on the above signals, produce a prioritised SEO action plan."""
+        messages: list[dict] = [
+            {"role": "system", "content": STRATEGY_SYSTEM},
+            {"role": "user", "content": initial_message},
+        ]
+
+        search_count = 0
 
         try:
-            result = self.llm.chat_json(prompt, system=STRATEGY_SYSTEM)
-            # Validate minimal structure
+            # ----------------------------------------------------------------
+            # Phase 1 — Agentic research loop
+            # ----------------------------------------------------------------
+            for round_num in range(MAX_SEARCH_ROUNDS):
+                response = self.llm.client.chat.completions.create(
+                    model="gpt-5.4-mini",
+                    messages=messages,
+                    tools=[WEB_SEARCH_TOOL],
+                    tool_choice="auto",
+                    temperature=0.1,
+                )
+
+                msg = response.choices[0].message
+
+                if msg.tool_calls:
+                    assistant_msg: dict = {"role": "assistant", "content": msg.content}
+                    assistant_msg["tool_calls"] = [
+                        {
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {
+                                "name": tc.function.name,
+                                "arguments": tc.function.arguments,
+                            },
+                        }
+                        for tc in msg.tool_calls
+                    ]
+                    messages.append(assistant_msg)
+
+                    for tc in msg.tool_calls:
+                        args = json.loads(tc.function.arguments)
+                        query = args.get("query", "")
+                        stype = args.get("search_type", "general")
+                        search_count += 1
+
+                        logger.info(
+                            "strategy_search",
+                            query=query,
+                            type=stype,
+                            n=search_count,
+                            website_id=str(website_id),
+                        )
+
+                        try:
+                            if stype == "news":
+                                res = self._tavily.search_news(
+                                    query=query, days=14, max_results=5
+                                )
+                            else:
+                                res = self._tavily.search(
+                                    query=query, search_depth="basic", max_results=5
+                                )
+                            content = self._tavily.format_for_llm(res)
+                        except Exception as exc:
+                            logger.warning(
+                                "strategy_search_failed", query=query, error=str(exc)
+                            )
+                            content = f"Search unavailable for '{query}': {exc}"
+
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.id,
+                                "content": content,
+                            }
+                        )
+                else:
+                    logger.info(
+                        "strategy_research_complete",
+                        rounds=round_num + 1,
+                        searches=search_count,
+                        website_id=str(website_id),
+                    )
+                    break
+
+            # ----------------------------------------------------------------
+            # Phase 2 — Signal extraction (forces WHY reasoning)
+            # ----------------------------------------------------------------
+            messages.append({"role": "user", "content": SIGNAL_EXTRACTION_PROMPT})
+
+            extraction_response = self.llm.client.chat.completions.create(
+                model="gpt-5.4-mini",
+                messages=messages,
+                temperature=0.2,
+            )
+            extraction_text = extraction_response.choices[0].message.content
+            messages.append({"role": "assistant", "content": extraction_text})
+
+            logger.info(
+                "strategy_signals_extracted",
+                chars=len(extraction_text or ""),
+                website_id=str(website_id),
+            )
+
+            # ----------------------------------------------------------------
+            # Phase 3 — Structured JSON output
+            # ----------------------------------------------------------------
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "Signal extraction complete. Now produce the full strategy JSON "
+                        "exactly as specified in the system prompt. Use your research and "
+                        "signal analysis to write deeply specific, non-generic insights. "
+                        "Return ONLY valid JSON — no markdown, no commentary."
+                    ),
+                }
+            )
+
+            final_response = self.llm.client.chat.completions.create(
+                model="gpt-5.4-mini",
+                messages=messages,
+                response_format={"type": "json_object"},
+                temperature=0.1,
+            )
+
+            result = json.loads(final_response.choices[0].message.content)
+
             if not isinstance(result.get("priority_actions"), list):
                 raise ValueError("LLM response missing priority_actions list")
+
+            result["priority_actions"] = result["priority_actions"][:8]
+
+            logger.info(
+                "strategy_complete",
+                searches=search_count,
+                personas=len(result.get("audience_personas") or []),
+                actions=len(result["priority_actions"]),
+                website_id=str(website_id),
+            )
             return result
+
         except Exception as exc:
-            logger.error("Strategy LLM call failed", error=str(exc), website_id=str(website_id))
+            logger.error(
+                "strategy_llm_failed",
+                error=str(exc),
+                searches=search_count,
+                website_id=str(website_id),
+            )
             return {
                 "strategic_summary": "Strategy generation encountered an error.",
                 "focus_areas": [],
@@ -92,10 +510,26 @@ Based on the above signals, produce a prioritised SEO action plan."""
             }
 
     # ------------------------------------------------------------------
-    # Context builder
+    # Calendar (pre-fetched — local, free)
     # ------------------------------------------------------------------
 
-    def _build_context(self, session: Session, website_id: uuid.UUID) -> str:
+    def _fetch_calendar(self, today: date) -> str:
+        lines: list[str] = []
+        this_month = self._calendar.get_events(today.year, today.month)
+        lines.append(self._calendar.format_for_llm(this_month))
+        if today.month == 12:
+            next_year, next_month = today.year + 1, 1
+        else:
+            next_year, next_month = today.year, today.month + 1
+        next_month_cal = self._calendar.get_events(next_year, next_month)
+        lines.append(self._calendar.format_for_llm(next_month_cal))
+        return "\n\n".join(lines)
+
+    # ------------------------------------------------------------------
+    # DB context builder
+    # ------------------------------------------------------------------
+
+    def _build_db_context(self, session: Session, website_id: uuid.UUID) -> str:
         from core.database.models import (
             TopicalAuthorityScore,
             ContentGap,
@@ -105,25 +539,24 @@ Based on the above signals, produce a prioritised SEO action plan."""
 
         lines: list[str] = []
 
-        # --- Topical authority ---
         scores = (
             session.query(TopicalAuthorityScore)
             .filter(TopicalAuthorityScore.website_id == website_id)
-            .order_by(TopicalAuthorityScore.overall_score)          # weakest first
+            .order_by(TopicalAuthorityScore.overall_score)
             .limit(MAX_AUTHORITY_ITEMS)
             .all()
         )
         if scores:
-            lines.append("TOPICAL AUTHORITY (weakest topics):")
+            lines.append("TOPICAL AUTHORITY — weakest topics:")
             for s in scores:
                 missing = ", ".join((s.missing_subtopics or [])[:3])
                 lines.append(
-                    f"  • {s.topic_name}: overall={s.overall_score:.0f}/100, "
-                    f"coverage={s.coverage_score:.0f}, depth={s.depth_score:.0f} | "
+                    f"  • {s.topic_name}: score={s.overall_score:.0f}/100 "
+                    f"(coverage={s.coverage_score:.0f}, depth={s.depth_score:.0f}) | "
+                    f"TOFU:{s.tofu_ratio:.0%} MOFU:{s.mofu_ratio:.0%} BOFU:{s.bofu_ratio:.0%} | "
                     f"missing: {missing or 'none'}"
                 )
 
-        # --- Content gaps ---
         gaps = (
             session.query(ContentGap)
             .filter(
@@ -135,16 +568,14 @@ Based on the above signals, produce a prioritised SEO action plan."""
             .all()
         )
         if gaps:
-            lines.append("\nCONTENT GAPS (top priority unaddressed):")
+            lines.append("\nCONTENT GAPS — unaddressed:")
             for g in gaps:
-                sub = f"/{g.subtopic}" if g.subtopic else ""
+                sub = f" / {g.subtopic}" if g.subtopic else ""
                 lines.append(
-                    f"  • [{g.priority}] {g.topic}{sub} | "
-                    f"{g.gap_type} | {g.funnel_stage} | {g.intent}"
+                    f"  • [{g.priority.upper()}] {g.topic}{sub} | "
+                    f"type={g.gap_type} | stage={g.funnel_stage} | intent={g.intent}"
                 )
 
-        # --- Internal link opportunities ---
-        # Join through pages to filter by website
         link_rows = (
             session.query(InternalLinkSuggestion, Page)
             .join(Page, InternalLinkSuggestion.source_page_id == Page.id)
@@ -157,11 +588,49 @@ Based on the above signals, produce a prioritised SEO action plan."""
             .all()
         )
         if link_rows:
-            lines.append("\nINTERNAL LINK OPPORTUNITIES (highest relevance):")
+            lines.append("\nINTERNAL LINK OPPORTUNITIES:")
             for suggestion, src_page in link_rows:
                 lines.append(
-                    f"  • {src_page.url} → (relevance {suggestion.relevance_score:.2f}) "
-                    f"anchor: '{suggestion.anchor_text[:40]}'"
+                    f"  • {src_page.url} → relevance={suggestion.relevance_score:.2f} | "
+                    f"anchor: '{suggestion.anchor_text[:50]}'"
                 )
 
-        return "\n".join(lines)
+        return "\n".join(lines) if lines else "No site analysis data available yet."
+
+    # ------------------------------------------------------------------
+    # Initial message builder
+    # ------------------------------------------------------------------
+
+    def _build_initial_message(
+        self,
+        business_context: str,
+        domain: str,
+        db_context: str,
+        calendar_context: str,
+        today: date,
+    ) -> str:
+        return f"""You are generating a 1-month SEO content strategy.
+Today's date: {today.strftime("%B %d, %Y")}
+Website domain: {domain or "unknown"}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+BUSINESS CONTEXT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+{business_context}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SITE ANALYSIS (authority, gaps, link opportunities)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+{db_context}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CALENDAR — UPCOMING EVENTS & SPECIAL DAYS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+{calendar_context}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Start Phase 1: Use web_search to deeply research this business domain.
+Research industry, competitors, user psychology, cultural context, and trends.
+Go deep — especially on user psychology and community behaviour.
+When satisfied with your research, I will prompt you for signal extraction.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"""

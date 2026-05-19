@@ -16,7 +16,6 @@ class OpenAIClient:
     def __init__(self):
         self.client = OpenAI(api_key=settings.openai_api_key)
         self.model = settings.openai_model
-        self.embedding_model = settings.openai_embedding_model
 
     @retry(
         stop=stop_after_attempt(3),
@@ -29,6 +28,7 @@ class OpenAIClient:
         system: str = "",
         temperature: float = 0.2,
         json_mode: bool = False,
+        model: str | None = None,
     ) -> str:
         """Send a chat completion request. Returns the response text."""
         messages = []
@@ -37,7 +37,7 @@ class OpenAIClient:
         messages.append({"role": "user", "content": prompt})
 
         kwargs = {
-            "model": self.model,
+            "model": model or self.model,
             "messages": messages,
             "temperature": temperature,
         }
@@ -47,29 +47,19 @@ class OpenAIClient:
         response = self.client.chat.completions.create(**kwargs)
         return response.choices[0].message.content
 
-    def chat_json(self, prompt: str, system: str = "", temperature: float = 0.1) -> dict:
+    def chat_json(
+        self,
+        prompt: str,
+        system: str = "",
+        temperature: float = 0.1,
+        model: str | None = None,
+    ) -> dict:
         """Chat completion that returns parsed JSON."""
         if system and "json" not in system.lower():
             system += "\nRespond with valid JSON only."
         elif not system:
             system = "Respond with valid JSON only."
 
-        text = self.chat(prompt, system=system, temperature=temperature, json_mode=True)
+        text = self.chat(prompt, system=system, temperature=temperature, json_mode=True, model=model)
         return json.loads(text)
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(min=1, max=30),
-        retry=retry_if_exception_type((APIError, APIConnectionError, RateLimitError)),
-    )
-    def embed_batch(self, texts: list[str]) -> list[list[float]]:
-        """Generate embeddings for a batch of texts."""
-        response = self.client.embeddings.create(
-            model=self.embedding_model,
-            input=texts,
-        )
-        return [item.embedding for item in response.data]
-
-    def embed(self, text: str) -> list[float]:
-        """Generate embedding for a single text."""
-        return self.embed_batch([text])[0]
