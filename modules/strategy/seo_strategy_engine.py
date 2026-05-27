@@ -143,9 +143,17 @@ SECTION 5 — FUNNEL DISTRIBUTION
 - Justify split based on which segments are at which buying stage
 - Reference specific segments in your reasoning
 
-SECTION 6 — 8 BLOG RECOMMENDATIONS
-- Titles written for a specific segment, not a generic user
-- Justify which segment this serves and why NOW
+SECTION 6 — 8 BLOG RECOMMENDATIONS (ranked by importance)
+Think like an editor deciding the month's publishing calendar. Rank all 8 by what the company most needs to publish RIGHT NOW.
+
+RANKING LOGIC (apply in this order):
+1. Time-critical: Is there breaking news or an imminent event this company must respond to? If yes, these go first — they have an expiry date.
+2. High-intent gaps: What content does the target audience urgently need that competitors are missing? These build lasting authority.
+3. Funnel balance: Ensure the 8 cover different stages — don't publish 8 TOFU pieces if MOFU/BOFU audiences are unserved.
+
+The mix of types (news_driven, event_driven, content_gap, authority) should emerge naturally from what your research found — NOT from a forced formula. If there are 3 breaking news stories worth covering and 5 critical SEO gaps, that's the right answer. If there are 0 news items worth covering, don't force them in.
+
+For each blog, write a compelling publish-urgency justification: why THIS piece, why THIS month, what happens if they DON'T publish it.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 FORBIDDEN OUTPUTS — these will be rejected:
@@ -249,13 +257,14 @@ JSON SCHEMA — return ONLY this, no markdown, no commentary:
       "action": "string — specific title written for a named segment, not generic",
       "type": "content_gap | news_driven | event_driven | authority | funnel | refresh",
       "priority": "critical | high | medium | low",
+      "urgency": "publish_now | this_month | evergreen",
       "funnel_stage": "TOFU | MOFU | BOFU",
       "target_segment": "string — which audience segment this serves",
-      "reason": "string — WHY this piece for THIS segment at THIS time",
-      "news_hook": "string or null",
-      "event_hook": "string or null",
-      "target_audience_fit": "string — specific psychological reason this resonates",
-      "estimated_impact": "string — specific expected outcome",
+      "reason": "string — WHY this is the most important piece to publish this month. What happens if they skip it?",
+      "news_hook": "string or null — only if a real news story justifies this piece",
+      "event_hook": "string or null — only if a real upcoming event justifies this piece",
+      "target_audience_fit": "string — specific psychological reason this resonates with the named segment",
+      "estimated_impact": "string — specific expected outcome (traffic, conversions, trust)",
       "payload": {}
     }
   ]
@@ -263,10 +272,12 @@ JSON SCHEMA — return ONLY this, no markdown, no commentary:
 
 ABSOLUTE HARD RULES:
 - audience_personas: MINIMUM 3 segments, MAXIMUM 5. Never collapse into 1.
-- priority_actions: EXACTLY 8 items
+- priority_actions: EXACTLY 8 items, ranked #1 = most important to publish NOW
 - funnel_distribution tofu + mofu + bofu = exactly 8
 - Every persona insight must explain the WHY behind the behavior
 - Blog titles must name a specific user action or outcome — no generic titles
+- The type mix (news_driven / event_driven / content_gap / authority) must reflect what your research actually found — do NOT force a fixed split
+- Only use news_driven if you found a real news story. Only use event_driven if there is a real upcoming event
 - Use actual findings from your research — not assumptions"""
 
 

@@ -16,6 +16,9 @@ from core.database.models.internal_link_suggestion import InternalLinkSuggestion
 from core.database.models.content_refresh_recommendation import ContentRefreshRecommendation
 from core.database.models.content_plan import ContentPlan
 
+# Audit models
+from core.database.models.seo_audit import PageAuditResult, WebsiteSeoAuditSummary
+
 __all__ = [
     # Auth
     "User",
@@ -37,4 +40,7 @@ __all__ = [
     "InternalLinkSuggestion",
     "ContentRefreshRecommendation",
     "ContentPlan",
+    # Audit
+    "PageAuditResult",
+    "WebsiteSeoAuditSummary",
 ]

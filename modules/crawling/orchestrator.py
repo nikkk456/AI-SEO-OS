@@ -149,10 +149,14 @@ class CrawlOrchestrator:
             heapq.heappush(pq, (PRIORITY_ROOT, counter, root_normalized, 0, False))
             counter += 1
 
-        # Add sitemap URLs with sitemap priority
+        # Add sitemap URLs with sitemap priority — same domain only
         for url in sitemap_urls:
             normalized = normalize_url(url)
-            if normalized and normalized not in visited:
+            if (
+                normalized
+                and normalized not in visited
+                and urlparse(normalized).netloc == self.domain
+            ):
                 visited.add(normalized)
                 priority = compute_url_priority(normalized, 1, from_sitemap=True)
                 heapq.heappush(pq, (priority, counter, normalized, 1, True))
@@ -167,6 +171,11 @@ class CrawlOrchestrator:
         # Step 4: Priority-based crawl
         while pq and crawled_count < self.max_pages:
             priority, _, url, depth, from_sitemap = heapq.heappop(pq)
+
+            # Skip any URL not on this website's domain
+            if urlparse(url).netloc != self.domain:
+                logger.debug("Skipping external domain", url=url, expected=self.domain)
+                continue
 
             # Check robots.txt
             if not robots.can_fetch(url):

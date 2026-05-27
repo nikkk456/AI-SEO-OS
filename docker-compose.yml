@@ -18,7 +18,7 @@ services:
 
   worker:
     build: .
-    command: celery -A apps.worker.celery_app worker --loglevel=info --queues=crawl,extraction,classification,analysis,authority,gaps,links,strategy --concurrency=4 -I apps.worker.tasks.crawl,apps.worker.tasks.analyze,apps.worker.tasks.authority,apps.worker.tasks.gaps,apps.worker.tasks.links,apps.worker.tasks.strategy,apps.worker.tasks.planning
+    command: celery -A apps.worker.celery_app worker --loglevel=info --queues=crawl,extraction,classification,analysis,authority,gaps,links,strategy,audit --concurrency=4 -I apps.worker.tasks.crawl,apps.worker.tasks.analyze,apps.worker.tasks.authority,apps.worker.tasks.gaps,apps.worker.tasks.links,apps.worker.tasks.strategy,apps.worker.tasks.planning,apps.worker.tasks.audit
     environment:
       - PYTHONPATH=/app
     volumes:

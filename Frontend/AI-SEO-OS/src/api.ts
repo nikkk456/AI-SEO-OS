@@ -293,6 +293,14 @@ export interface SeoRecommendation {
   payload: Record<string, unknown> | null;
   status: string;
   created_at: string;
+  // enriched fields from payload
+  urgency?: string;
+  funnel_stage?: string;
+  target_segment?: string;
+  news_hook?: string | null;
+  event_hook?: string | null;
+  target_audience_fit?: string;
+  estimated_impact?: string;
 }
 
 export interface BusinessDeepDive {
@@ -506,5 +514,89 @@ export async function getContentPlan(websiteId: string): Promise<ContentPlanData
 export async function runPhase3(websiteId: string): Promise<{ status: string; message: string }> {
   const res = await fetch(`${API_BASE}/${websiteId}/run-phase3`, { method: 'POST' });
   if (!res.ok) throw new Error(`Failed to trigger Phase 3`);
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// SEO Audit interfaces
+// ---------------------------------------------------------------------------
+
+export interface AuditCheck {
+  check_id: string;
+  title: string;
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  current_value: string | null;
+  details: string;
+  current_html?: string;
+  fix_html?: string | null;
+  fix_explanation?: string | null;
+  fix_impact?: string | null;
+}
+
+export interface AuditFix {
+  check_id: string;
+  title: string;
+  severity: string;
+  current_html: string;
+  fix_html: string | null;
+  explanation: string | null;
+  impact: string | null;
+}
+
+export interface PageAuditSummary {
+  id: string;
+  page_id: string;
+  url: string;
+  title: string | null;
+  page_classification: string | null;
+  seo_score: number;
+  performance_score: number | null;
+  accessibility_score: number | null;
+  best_practices_score: number | null;
+  psi_audited: boolean;
+  ai_fixes_status: string;
+  critical_count: number;
+  high_count: number;
+  medium_count: number;
+  low_count: number;
+  failed_checks: AuditCheck[];
+  ai_fixes: AuditFix[];
+  audited_at: string | null;
+}
+
+export interface TopIssue {
+  check_id: string;
+  title: string;
+  severity: string;
+  affected_pages: number;
+}
+
+export interface SeoAuditData {
+  website_id: string;
+  pages_audited: number;
+  pages_with_issues: number;
+  avg_seo_score: number;
+  critical_issues_count: number;
+  high_issues_count: number;
+  top_issues: TopIssue[];
+  ai_site_summary: string | null;
+  computed_at: string | null;
+  pages: PageAuditSummary[];
+}
+
+// ---------------------------------------------------------------------------
+// SEO Audit API functions
+// ---------------------------------------------------------------------------
+
+export async function runSeoAudit(websiteId: string): Promise<{ status: string; message: string }> {
+  const res = await fetch(`${API_BASE}/${websiteId}/run-audit`, { method: 'POST', headers: authHeaders() });
+  if (!res.ok) throw new Error(`Failed to trigger SEO audit`);
+  return res.json();
+}
+
+export async function getSeoAudit(websiteId: string): Promise<SeoAuditData | null> {
+  const res = await fetch(`${API_BASE}/${websiteId}/audit`, { headers: authHeaders() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Failed to fetch SEO audit`);
   return res.json();
 }

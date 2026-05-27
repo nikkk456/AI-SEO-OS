@@ -7,7 +7,8 @@
       "Bash(Select-Object FullName)",
       "Bash(ConvertTo-Csv -NoTypeInformation)",
       "Bash(Out-String)",
-      "Bash(grep -v \"^d.*\\\\.$\")"
+      "Bash(grep -v \"^d.*\\\\.$\")",
+      "Bash(docker compose *)"
     ]
   }
 }

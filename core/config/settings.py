@@ -30,6 +30,7 @@ class Settings(BaseSettings):
 
     # Auth
     jwt_secret: str = "changeme"
+    admin_password: str = "admin_dev_2024"
 
     # DataForSEO
     dataforseo_login: str = ""
@@ -37,6 +38,9 @@ class Settings(BaseSettings):
 
     # Tavily (web search tool)
     tavily_api_key: str = ""
+
+    # Google PageSpeed Insights (optional — PSI audit skipped if empty)
+    google_psi_api_key: str = ""
 
     # Crawler
     max_concurrent_crawls: int = 5

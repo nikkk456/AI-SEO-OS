@@ -1,1 +1,23 @@
-body { margin: 0; font-family: system-ui, sans-serif; }
+@import "tailwindcss";
+
+@theme {
+  --color-brand: #00d97e;
+  --color-brand-dim: rgba(0, 217, 126, 0.1);
+  --color-surface-dark: #080808;
+  --color-surface-card: #111;
+  --color-surface-card-hover: rgba(255, 255, 255, 0.07);
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+}
+
+/* Hide scrollbars everywhere while keeping scroll behaviour */
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+}
