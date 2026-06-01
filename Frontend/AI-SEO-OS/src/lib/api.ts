@@ -165,6 +165,13 @@ export interface BusinessUnderstanding {
   brand_tone: string | null;
   conversion_goals: string[];
   core_offers: string[];
+  // Phase 3 — AEO/GEO fields (spec Module 2)
+  entity_type: string | null;
+  ai_search_query_types: string[];
+  citation_content_types: string[];
+  brand_entity_strength: 'weak' | 'medium' | 'strong' | null;
+  brand_entity_strength_reason: string | null;
+  ai_protected_query_types: string[];
   raw_analysis: Record<string, unknown>;
 }
 
@@ -176,11 +183,6 @@ export interface IntelligenceData {
   entity_count: number;
   intent_distribution: Record<string, number>;
   funnel_distribution: Record<string, number>;
-  chunks: {
-    total: number;
-    with_embeddings: number;
-    total_tokens: number;
-  };
 }
 
 export interface TopicItem {
@@ -245,12 +247,23 @@ export interface AuthorityScore {
   missing_subtopics: string[];
   weak_pages: string[];
   llm_assessment: string | null;
+  // Phase 3 Module 4 — Zone Matrix
+  zone: 'A' | 'B' | 'C' | 'D' | null;
+  zone_reason: string | null;
+  citability_potential: 'high' | 'medium' | 'low' | null;
+  action_priority: number | null;
   computed_at: string | null;
+}
+
+export interface ZoneMatrixSummary {
+  computed: boolean;
+  counts: { A: number; B: number; C: number; D: number };
 }
 
 export interface AuthorityData {
   website_id: string;
   topics_scored: number;
+  zone_matrix?: ZoneMatrixSummary;
   authority_scores: AuthorityScore[];
 }
 
@@ -271,6 +284,45 @@ export interface ContentGapsData {
   website_id: string;
   total_gaps: number;
   content_gaps: ContentGapItem[];
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3 Module 8 — Strategic Content Gaps (LLM, 3 buckets)
+// ---------------------------------------------------------------------------
+
+export interface AiCitationGap {
+  topic: string;
+  why_ai_cites_this: string;
+  recommended_format: string;
+  schema_to_use: string[];
+  citability_potential: 'high' | 'medium';
+  priority: 'high' | 'medium' | 'low';
+}
+
+export interface ClickWorthyGap {
+  topic: string;
+  why_this_drives_clicks: string;
+  zero_click_risk: 'low' | 'medium';
+  recommended_format: string;
+  priority: 'high' | 'medium' | 'low';
+  keyword_data: null;
+}
+
+export interface QuickWinGap {
+  existing_page_url: string;
+  gap_within_page: string;
+  fix: string;
+  effort: 'low' | 'medium' | 'high';
+}
+
+export interface StrategicContentGapsData {
+  website_id: string;
+  computed: boolean;
+  summary: string;
+  ai_citation_gaps: AiCitationGap[];
+  click_worthy_gaps: ClickWorthyGap[];
+  quick_win_gaps: QuickWinGap[];
+  computed_at: string | null;
 }
 
 export interface LinkSuggestion {
@@ -306,6 +358,21 @@ export interface SeoRecommendation {
   event_hook?: string | null;
   target_audience_fit?: string;
   estimated_impact?: string;
+  // Phase 3 Module 11 — AEO fields surfaced at top level by API
+  zero_click_risk?: 'high' | 'medium' | 'low' | null;
+  zero_click_risk_reason?: string | null;
+  recommended_angle?: string | null;
+  content_format?: string | null;
+  schema_to_implement?: string[];
+  citation_vs_clicks?: 'optimise_for_citation' | 'optimise_for_clicks' | 'both' | null;
+}
+
+// Phase 3 Module 11 — Monthly content mix recommendation
+export interface MonthlyContentMix {
+  citation_optimised_content: string;
+  click_protected_content: string;
+  conversion_content: string;
+  mix_reasoning: string;
 }
 
 export interface BusinessDeepDive {
@@ -382,7 +449,14 @@ export interface SeoStrategyData {
   news_insights: NewsInsight[];
   calendar_opportunities: CalendarOpportunity[];
   funnel_distribution: FunnelDistribution | null;
+  // Phase 3 Module 11 — Monthly Content Mix
+  recommended_monthly_mix?: MonthlyContentMix | null;
   recommendations: SeoRecommendation[];
+}
+
+export interface FaqQA {
+  question: string;
+  answer: string;
 }
 
 export interface ContentPlanItem {
@@ -402,6 +476,15 @@ export interface ContentPlanItem {
   trend_score: number | null;
   related_keywords: string[];
   keyword_source: string | null;
+  // Phase 3 Module 12 — AEO/GEO fields per content piece
+  aeo_content_format?: string | null;
+  zero_click_risk?: 'high' | 'medium' | 'low' | null;
+  schema_to_implement?: string[];
+  answer_first_opening_suggestion?: string | null;
+  faq_questions_to_include?: FaqQA[];
+  author_signal_needed?: boolean | null;
+  author_signal_reason?: string | null;
+  estimated_citability_score_target?: number | null;
 }
 
 export interface ContentPlanData {
@@ -495,6 +578,52 @@ export async function getContentGaps(
   return res.json();
 }
 
+export async function getStrategicContentGaps(websiteId: string): Promise<StrategicContentGapsData | null> {
+  const res = await fetch(`${API_BASE}/${websiteId}/strategic-content-gaps`, { headers: authHeaders() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Failed to fetch strategic content gaps`);
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3 Module 7 — Funnel Risk Report
+// ---------------------------------------------------------------------------
+
+export interface FunnelRiskStats {
+  total_tofu_pages: number;
+  total_mofu_pages: number;
+  total_bofu_pages: number;
+  high_risk_tofu_pages: number;
+  tofu_citation_ready: number;
+  tofu_neither_citable_nor_click_worthy: number;
+}
+
+export interface TofuActionPlan {
+  optimise_for_citation: string[];
+  add_unique_data_to_protect_clicks: string[];
+  rebuild_as_comparison: string[];
+  consolidate_or_remove: string[];
+}
+
+export interface FunnelRiskData {
+  website_id: string;
+  computed: boolean;
+  stats: FunnelRiskStats;
+  urgent_message: string;
+  tofu_action_plan: TofuActionPlan;
+  mofu_bofu_protection_score: 'high' | 'medium' | 'low' | null;
+  mofu_bofu_reasoning: string;
+  computed_at: string | null;
+}
+
+export async function getFunnelRisk(websiteId: string): Promise<FunnelRiskData | null> {
+  const res = await fetch(`${API_BASE}/${websiteId}/funnel-risk`, { headers: authHeaders() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Failed to fetch funnel risk`);
+  return res.json();
+}
+
+
 export async function getLinkSuggestions(
   websiteId: string,
   minRelevance = 0.5
@@ -523,85 +652,201 @@ export async function runPhase3(websiteId: string): Promise<{ status: string; me
 }
 
 // ---------------------------------------------------------------------------
-// SEO Audit interfaces
+// AI Readiness interfaces (spec Modules 5, 10, 12, 13)
 // ---------------------------------------------------------------------------
 
-export interface AuditCheck {
-  check_id: string;
-  title: string;
-  severity: 'critical' | 'high' | 'medium' | 'low';
-  current_value: string | null;
-  details: string;
-  current_html?: string;
-  fix_html?: string | null;
-  fix_explanation?: string | null;
-  fix_impact?: string | null;
+export interface CitabilitySummary {
+  computed: boolean;
+  pages_scored: number;
+  avg_score: number;
+  band_counts: Record<string, number>;
+  pages_above_80: number;
+  pages_below_30: number;
 }
 
-export interface AuditFix {
-  check_id: string;
+export interface EEATPlanItem {
   title: string;
-  severity: string;
-  current_html: string;
-  fix_html: string | null;
-  explanation: string | null;
-  impact: string | null;
+  description: string;
+  target_signal: string;
+  effort: 'low' | 'medium' | 'high';
+  impact_points: number;
 }
 
-export interface PageAuditSummary {
-  id: string;
+export interface EEATImprovementPlan {
+  critical_fixes: EEATPlanItem[];
+  quick_wins: EEATPlanItem[];
+  long_term: EEATPlanItem[];
+  estimated_score_lift: number;
+  summary: string;
+}
+
+export interface EEATReport {
+  score: number;
+  band: string;
+  breakdown: Record<string, number>;
+  signals: Record<string, unknown>;
+  improvement_plan: EEATImprovementPlan | null;
+  computed_at: string | null;
+}
+
+export interface GeneratedSchemaBlock {
+  schema_type: string;
+  jsonld: Record<string, unknown>;
+  html_snippet: string;
+  notes: string[];
+}
+
+export interface SchemaAuditReport {
+  summary: {
+    total_pages: number;
+    pages_with_valid_schema: number;
+    pages_needing_faq_schema: number;
+    pages_needing_article_schema: number;
+    schema_coverage_percent: number;
+  };
+  pages_with_schema_errors: Array<{ url: string; errors: unknown[] }>;
+  priority_pages_to_fix: Array<{
+    url: string;
+    page_classification: string | null;
+    citability_score: number | null;
+    recommended_schema: string[];
+    schema_code_available: boolean;
+    generated_schema?: GeneratedSchemaBlock[];
+  }>;
+}
+
+export interface ZeroClickSummary {
+  computed: boolean;
+  counts: { high: number; medium: number; low: number };
+  high_risk_pages: Array<{
+    page_id: string;
+    url: string;
+    title: string | null;
+    query_type: string | null;
+    reasoning: string | null;
+  }>;
+}
+
+export interface CitabilityFix {
+  area: string;
+  title: string;
+  instruction: string;
+  example: string;
+}
+
+export interface CitabilityFixPlan {
+  fix_priority: 'critical' | 'high' | 'medium';
+  estimated_lift: number;
+  fixes: CitabilityFix[];
+}
+
+export interface AiReadinessProgress {
+  baseline_date: string | null;
+  current_date: string | null;
+  improvements: Record<string, { before: unknown; after: unknown; change: string }>;
+}
+
+export interface CitabilityPage {
   page_id: string;
   url: string;
   title: string | null;
   page_classification: string | null;
-  seo_score: number;
-  performance_score: number | null;
-  accessibility_score: number | null;
-  best_practices_score: number | null;
-  psi_audited: boolean;
-  ai_fixes_status: string;
-  critical_count: number;
-  high_count: number;
-  medium_count: number;
-  low_count: number;
-  failed_checks: AuditCheck[];
-  ai_fixes: AuditFix[];
-  audited_at: string | null;
+  word_count: number | null;
+  citability_score: number;
+  citability_band: string;
+  citability_breakdown: Record<string, number>;
+  schema_types_found: string[];
+  has_faq_schema: boolean;
+  has_article_schema: boolean;
+  has_answer_first_format: boolean;
+  question_headings_count: number;
+  has_author_byline: boolean;
+  outbound_authority_links: number;
+  // Phase 2
+  zero_click_risk: 'high' | 'medium' | 'low' | null;
+  zero_click_query_type: string | null;
+  zero_click_reasoning: string | null;
+  citability_fix_plan: CitabilityFixPlan | null;
 }
 
-export interface TopIssue {
-  check_id: string;
-  title: string;
-  severity: string;
-  affected_pages: number;
-}
-
-export interface SeoAuditData {
+export interface AiReadinessData {
   website_id: string;
-  pages_audited: number;
-  pages_with_issues: number;
-  avg_seo_score: number;
-  critical_issues_count: number;
-  high_issues_count: number;
-  top_issues: TopIssue[];
-  ai_site_summary: string | null;
-  computed_at: string | null;
-  pages: PageAuditSummary[];
+  computed: boolean;
+  citability_summary: CitabilitySummary;
+  zero_click_summary?: ZeroClickSummary;
+  eeat: EEATReport | null;
+  schema_audit: SchemaAuditReport;
+  progress: AiReadinessProgress | null;
+  pages: CitabilityPage[];
 }
 
-// ---------------------------------------------------------------------------
-// SEO Audit API functions
-// ---------------------------------------------------------------------------
-
-export async function runSeoAudit(websiteId: string): Promise<{ status: string; message: string }> {
-  const res = await fetch(`${API_BASE}/${websiteId}/run-audit`, { method: 'POST', headers: authHeaders() });
-  if (!res.ok) throw new Error(`Failed to trigger SEO audit`);
+export async function getAiReadiness(websiteId: string): Promise<AiReadinessData | null> {
+  const res = await fetch(`${API_BASE}/${websiteId}/ai-readiness`, { headers: authHeaders() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Failed to fetch AI readiness`);
   return res.json();
 }
 
-export async function getSeoAudit(websiteId: string): Promise<SeoAuditData | null> {
-  const res = await fetch(`${API_BASE}/${websiteId}/audit`, { headers: authHeaders() });
+// ---------------------------------------------------------------------------
+// Phase 3 — Module 3: Entity Optimization
+// ---------------------------------------------------------------------------
+
+export interface MissingEntity {
+  entity_name: string;
+  entity_type: string;
+  why_it_matters: string;
+  suggested_page_type: string;
+  priority: 'high' | 'medium' | 'low';
+}
+
+export interface WeakEntity {
+  entity_name: string;
+  current_state: string;
+  what_to_add: string;
+  priority: 'high' | 'medium' | 'low';
+}
+
+export interface EntityGapAnalysis {
+  missing_entities: MissingEntity[];
+  weakly_defined_entities: WeakEntity[];
+  summary: string;
+}
+
+export interface BrandRecommendation {
+  action: string;
+  category: 'schema' | 'sameAs' | 'about_page' | 'knowledge_graph' | 'external_mentions' | 'content';
+  priority: 'critical' | 'high' | 'medium' | 'low';
+  reason: string;
+  implementation: string;
+  effort: 'low' | 'medium' | 'high';
+}
+
+export interface BrandEntityPlan {
+  strength: 'weak' | 'medium' | 'strong' | null;
+  summary: string;
+  recommendations: BrandRecommendation[];
+  sameAs_links_to_add: string[];
+}
+
+export interface HomepageOrgSchema {
+  schema_type: string;
+  jsonld: Record<string, unknown>;
+  html_snippet: string;
+  notes: string[];
+}
+
+export interface EntityOptimizationData {
+  website_id: string;
+  computed: boolean;
+  entity_gaps: EntityGapAnalysis;
+  brand_plan: BrandEntityPlan;
+  homepage_org_schema: HomepageOrgSchema | null;
+  computed_at: string | null;
+}
+
+export async function getEntityOptimization(websiteId: string): Promise<EntityOptimizationData | null> {
+  const res = await fetch(`${API_BASE}/${websiteId}/entity-optimization`, { headers: authHeaders() });
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Failed to fetch SEO audit`);
+  if (!res.ok) throw new Error(`Failed to fetch entity optimization`);
   return res.json();
 }

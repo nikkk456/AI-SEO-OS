@@ -25,7 +25,6 @@ from core.database.models import (
     TopicalAuthorityScore,
     User,
     Website,
-    WebsiteSeoAuditSummary,
 )
 from core.logging import get_logger
 
@@ -133,21 +132,9 @@ async def list_websites(
     )
     rows = result.all()
 
-    website_ids = [row[0].id for row in rows]
-    audit_map: dict = {}
-    if website_ids:
-        audit_r = await db.execute(
-            select(WebsiteSeoAuditSummary).where(
-                WebsiteSeoAuditSummary.website_id.in_(website_ids)
-            )
-        )
-        for s in audit_r.scalars().all():
-            audit_map[s.website_id] = s
-
     websites_out = []
     for row in rows:
         website: Website = row[0]
-        audit = audit_map.get(website.id)
         websites_out.append({
             "id": str(website.id),
             "domain": website.domain,
@@ -162,8 +149,6 @@ async def list_websites(
                 "entities": row.entity_count or 0,
                 "analyzed": (row.has_analysis or 0) > 0,
                 "phase3_done": (row.has_phase3 or 0) > 0,
-                "audit_score": round(audit.avg_seo_score) if audit else None,
-                "audit_pages": audit.pages_audited if audit else None,
             },
         })
 

@@ -8,7 +8,9 @@
       "Bash(ConvertTo-Csv -NoTypeInformation)",
       "Bash(Out-String)",
       "Bash(grep -v \"^d.*\\\\.$\")",
-      "Bash(docker compose *)"
+      "Bash(docker compose *)",
+      "Bash(npx tsc *)",
+      "Bash(npx vite *)"
     ]
   }
 }

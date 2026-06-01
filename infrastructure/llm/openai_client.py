@@ -29,6 +29,7 @@ class OpenAIClient:
         temperature: float = 0.2,
         json_mode: bool = False,
         model: str | None = None,
+        max_tokens: int | None = None,
     ) -> str:
         """Send a chat completion request. Returns the response text."""
         messages = []
@@ -36,13 +37,21 @@ class OpenAIClient:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
 
+        chosen_model = model or self.model
         kwargs = {
-            "model": model or self.model,
+            "model": chosen_model,
             "messages": messages,
             "temperature": temperature,
         }
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
+        if max_tokens is not None:
+            # GPT-5 family (and reasoning models) require `max_completion_tokens`;
+            # older chat models accept `max_tokens`. Pick the right one.
+            if chosen_model.startswith(("gpt-5", "o1", "o3", "o4")):
+                kwargs["max_completion_tokens"] = max_tokens
+            else:
+                kwargs["max_tokens"] = max_tokens
 
         response = self.client.chat.completions.create(**kwargs)
         return response.choices[0].message.content
@@ -53,6 +62,7 @@ class OpenAIClient:
         system: str = "",
         temperature: float = 0.1,
         model: str | None = None,
+        max_tokens: int | None = None,
     ) -> dict:
         """Chat completion that returns parsed JSON."""
         if system and "json" not in system.lower():
@@ -60,6 +70,9 @@ class OpenAIClient:
         elif not system:
             system = "Respond with valid JSON only."
 
-        text = self.chat(prompt, system=system, temperature=temperature, json_mode=True, model=model)
+        text = self.chat(
+            prompt, system=system, temperature=temperature,
+            json_mode=True, model=model, max_tokens=max_tokens,
+        )
         return json.loads(text)
 

@@ -118,7 +118,7 @@ export default function LandingPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
             <button className="lp-nav-btn">Engine</button>
             <button className="lp-nav-btn">Telemetry</button>
-            <button className="lp-nav-btn" onClick={onSignIn}>Pricing</button>
+            <button className="lp-nav-btn">Pricing</button>
             <button onClick={onGetStarted} className="lp-cta" style={{ padding: '8px 20px', fontSize: 14, borderRadius: 8, marginLeft: 10 }}>
               Start Audit
             </button>

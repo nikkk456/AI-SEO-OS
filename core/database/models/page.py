@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import ForeignKey
@@ -54,6 +54,53 @@ class Page(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+    # ------------------------------------------------------------------
+    # AI Readiness — v2 (spec Modules 1.1, 1.2, 5). All nullable: populated
+    # by the rule-based ai_readiness pass after crawl/extract. NULL = not yet
+    # computed. Zero API cost — pure HTML/text parsing.
+    # ------------------------------------------------------------------
+
+    # Schema markup detection (spec 1.1)
+    schema_types_found: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    has_faq_schema: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    has_article_schema: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    has_howto_schema: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    has_breadcrumb_schema: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    has_product_schema: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    has_organization_schema: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    schema_errors: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
+    # Content structure analysis (spec 1.2)
+    first_paragraph_text: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    first_paragraph_word_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    question_headings_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    has_answer_first_format: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    has_faq_section: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    has_table: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    has_numbered_list: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    avg_section_word_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    has_author_byline: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    author_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    published_date: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_modified_date: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    outbound_authority_links: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    has_original_data: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+
+    # AI Citability Score (spec 5.1) — rule-based 0-100
+    citability_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    citability_band: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    citability_breakdown: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    # Zero-Click Risk (spec 12.1) — Phase 2, batched gpt-4.1-nano classification.
+    # Nullable: NULL = not yet classified (e.g. Phase 2 disabled or LLM batch failed).
+    zero_click_risk: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    zero_click_query_type: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    zero_click_reasoning: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+    # Per-page citability fix plan (spec 5.2) — Phase 2, gpt-4.1-mini.
+    # Stored as JSON: {fix_priority, estimated_lift, fixes: [...]}
+    citability_fix_plan: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # Relationships
     website = relationship("Website", back_populates="pages")

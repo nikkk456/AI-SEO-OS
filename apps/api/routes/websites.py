@@ -395,6 +395,13 @@ async def get_intelligence(
             "brand_tone": bu.brand_tone if bu else None,
             "conversion_goals": bu.conversion_goals if bu else [],
             "core_offers": bu.core_offers if bu else [],
+            # Phase 3 — AEO/GEO fields (spec Module 2)
+            "entity_type": bu.entity_type if bu else None,
+            "ai_search_query_types": bu.ai_search_query_types if bu else [],
+            "citation_content_types": bu.citation_content_types if bu else [],
+            "brand_entity_strength": bu.brand_entity_strength if bu else None,
+            "brand_entity_strength_reason": bu.brand_entity_strength_reason if bu else None,
+            "ai_protected_query_types": bu.ai_protected_query_types if bu else [],
             "raw_analysis": bu.raw_analysis if bu else {},
         } if bu else None,
         "entities": entity_groups,

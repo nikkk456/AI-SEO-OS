@@ -16,8 +16,12 @@ from core.database.models.internal_link_suggestion import InternalLinkSuggestion
 from core.database.models.content_refresh_recommendation import ContentRefreshRecommendation
 from core.database.models.content_plan import ContentPlan
 
-# Audit models
-from core.database.models.seo_audit import PageAuditResult, WebsiteSeoAuditSummary
+# AI Readiness models (v2 — AEO/GEO)
+from core.database.models.eeat_score import EEATScore
+from core.database.models.analysis_snapshot import AnalysisSnapshot, SnapshotType
+from core.database.models.entity_optimization_plan import EntityOptimizationPlan
+from core.database.models.strategic_content_gaps import StrategicContentGaps
+from core.database.models.funnel_risk_report import FunnelRiskReport
 
 __all__ = [
     # Auth
@@ -40,7 +44,11 @@ __all__ = [
     "InternalLinkSuggestion",
     "ContentRefreshRecommendation",
     "ContentPlan",
-    # Audit
-    "PageAuditResult",
-    "WebsiteSeoAuditSummary",
+    # AI Readiness (v2)
+    "EEATScore",
+    "AnalysisSnapshot",
+    "SnapshotType",
+    "EntityOptimizationPlan",
+    "StrategicContentGaps",
+    "FunnelRiskReport",
 ]

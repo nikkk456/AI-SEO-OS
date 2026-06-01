@@ -115,6 +115,15 @@ def generate_content_plan(self, website_id: str) -> dict:
                         trend_score=item.get("trend_score"),
                         related_keywords=item.get("related_keywords") or [],
                         keyword_source=item.get("keyword_source"),
+                        # Phase 3 Module 12 — AEO/GEO content plan fields
+                        aeo_content_format=item.get("aeo_content_format"),
+                        zero_click_risk=item.get("zero_click_risk"),
+                        schema_to_implement=item.get("schema_to_implement") or [],
+                        answer_first_opening_suggestion=item.get("answer_first_opening_suggestion"),
+                        faq_questions_to_include=item.get("faq_questions_to_include") or [],
+                        author_signal_needed=item.get("author_signal_needed"),
+                        author_signal_reason=item.get("author_signal_reason"),
+                        estimated_citability_score_target=item.get("estimated_citability_score_target"),
                         status="planned",
                     )
                 )

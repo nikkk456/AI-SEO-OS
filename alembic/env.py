@@ -6,25 +6,10 @@ from sqlalchemy import engine_from_config, pool
 from core.config import settings
 from core.database.base import Base
 
-# Import all models so they're registered with Base.metadata
-from core.database.models import (  # noqa: F401
-    BusinessUnderstanding,
-    ContentChunk,
-    CrawlJob,
-    CrawlError,
-    Page,
-    PageTopic,
-    Entity,
-    Topic,
-    Website,
-    # Phase 3
-    TopicalAuthorityScore,
-    ContentGap,
-    SeoRecommendation,
-    InternalLinkSuggestion,
-    ContentRefreshRecommendation,
-    ContentPlan,
-)
+# Import the models package so every model is registered with Base.metadata.
+# (Importing the package is future-proof — no stale per-model import list to
+# maintain as models are added or removed.)
+import core.database.models  # noqa: F401
 
 config = context.config
 

@@ -87,6 +87,31 @@ class CrawlOrchestrator:
         # Sync engine for Celery tasks
         self.engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
 
+    @staticmethod
+    def _bare_domain(netloc: str) -> str:
+        """Strip www. prefix for www/non-www-agnostic comparison."""
+        return netloc.lower()[4:] if netloc.lower().startswith("www.") else netloc.lower()
+
+    def _is_same_domain(self, url: str) -> bool:
+        """Return True if url belongs to this site, regardless of www prefix."""
+        return self._bare_domain(urlparse(url).netloc) == self._bare_domain(self.domain)
+
+    @staticmethod
+    def _mark_visited(normalized: str, visited: set) -> None:
+        """Mark a URL visited along with its www/non-www counterpart.
+
+        This prevents the same page from being crawled twice when a site
+        serves identical content on both https://example.com and
+        https://www.example.com (a very common configuration).
+        """
+        visited.add(normalized)
+        parsed = urlparse(normalized)
+        netloc = parsed.netloc.lower()
+        alt_netloc = netloc[4:] if netloc.startswith("www.") else "www." + netloc
+        alt = normalize_url(normalized.replace(f"://{parsed.netloc}", f"://{alt_netloc}", 1))
+        if alt:
+            visited.add(alt)
+
     def run(self) -> dict:
         """Execute the crawl pipeline."""
         with Session(self.engine) as session:
@@ -130,34 +155,33 @@ class CrawlOrchestrator:
         robots = RobotsParser(self.root_url)
         robots.fetch()
 
-        # Step 2: Discover sitemap URLs
+        # Step 2: Discover sitemap URLs — default path + Sitemap: entries from robots.txt
         sitemap_parser = SitemapParser(self.root_url)
         sitemap_urls = sitemap_parser.discover()
+        for extra_sitemap in robots.sitemaps:
+            sitemap_parser._parse_sitemap(extra_sitemap)
+        sitemap_urls = sitemap_parser._urls
         logger.info("Sitemap discovery complete", url_count=len(sitemap_urls))
 
         # Step 3: Initialize priority queue
         visited: set[str] = set()
-        canonical_seen: set[str] = set()  # Track canonical URLs to avoid dups
         # Priority queue: (priority, counter, url, depth, from_sitemap)
         pq: list[tuple[int, int, str, int, bool]] = []
         counter = 0  # Tiebreaker for equal priorities
 
-        # Seed with root URL
+        # Seed with root URL — mark both www and non-www as visited immediately
+        # so the sitemap's alternate-prefix root doesn't get crawled as a second page.
         root_normalized = normalize_url(self.root_url)
         if root_normalized:
-            visited.add(root_normalized)
+            self._mark_visited(root_normalized, visited)
             heapq.heappush(pq, (PRIORITY_ROOT, counter, root_normalized, 0, False))
             counter += 1
 
-        # Add sitemap URLs with sitemap priority — same domain only
+        # Add sitemap URLs — same domain only (www/non-www agnostic)
         for url in sitemap_urls:
             normalized = normalize_url(url)
-            if (
-                normalized
-                and normalized not in visited
-                and urlparse(normalized).netloc == self.domain
-            ):
-                visited.add(normalized)
+            if normalized and normalized not in visited and self._is_same_domain(normalized):
+                self._mark_visited(normalized, visited)
                 priority = compute_url_priority(normalized, 1, from_sitemap=True)
                 heapq.heappush(pq, (priority, counter, normalized, 1, True))
                 counter += 1
@@ -172,8 +196,8 @@ class CrawlOrchestrator:
         while pq and crawled_count < self.max_pages:
             priority, _, url, depth, from_sitemap = heapq.heappop(pq)
 
-            # Skip any URL not on this website's domain
-            if urlparse(url).netloc != self.domain:
+            # Skip any URL not on this website's domain (www/non-www agnostic)
+            if not self._is_same_domain(url):
                 logger.debug("Skipping external domain", url=url, expected=self.domain)
                 continue
 
@@ -182,7 +206,7 @@ class CrawlOrchestrator:
                 logger.debug("Blocked by robots.txt", url=url)
                 continue
 
-            # Skip unwanted URLs
+            # Skip unwanted URL patterns (media, wp-admin, etc.)
             if should_skip_url(url):
                 continue
 
@@ -200,22 +224,19 @@ class CrawlOrchestrator:
                 error_count += 1
                 continue
 
-            # Check if final URL (after redirects) was already crawled
+            # Check if the final URL after redirects is already visited
             final_url = page_data["url"]
             final_normalized = normalize_url(final_url)
             if final_normalized != url and final_normalized in visited:
                 logger.debug("Skipping redirect duplicate", requested=url, final=final_url)
                 continue
-            visited.add(final_normalized)
+            # Mark both www/non-www of the final URL so we don't revisit via alternate prefix
+            self._mark_visited(final_normalized, visited)
 
-            # Check canonical — skip if we've already crawled the canonical version
-            canonical_url = page_data.get("canonical_url")
-            if canonical_url:
-                canonical_normalized = normalize_url(canonical_url)
-                if canonical_normalized and canonical_normalized in canonical_seen:
-                    logger.debug("Skipping duplicate via canonical", url=url, canonical=canonical_url)
-                    continue
-                canonical_seen.add(canonical_normalized)
+            # NOTE: We intentionally do NOT deduplicate by canonical URL.
+            # Canonical tags are metadata for search engines, not navigation signals.
+            # Sites that set every page's canonical to the root (a common misconfiguration)
+            # would cause all pages to be skipped if we deduped on canonical here.
 
             # Store URL variants
             page_data["normalized_url"] = url
@@ -276,9 +297,10 @@ class CrawlOrchestrator:
                 if (
                     normalized
                     and normalized not in visited
-                    and urlparse(normalized).netloc == self.domain
+                    and self._is_same_domain(normalized)
                 ):
-                    visited.add(normalized)
+
+                    self._mark_visited(normalized, visited)
                     new_depth = depth + 1
                     link_priority = compute_url_priority(normalized, new_depth, from_sitemap=False)
                     heapq.heappush(pq, (link_priority, counter, normalized, new_depth, False))

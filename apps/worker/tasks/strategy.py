@@ -93,6 +93,18 @@ def generate_seo_strategy(self, website_id: str) -> dict:
                 if rec_type not in valid_types:
                     rec_type = "authority"
 
+                # Phase 3 Module 11 — AEO fields per action (defensive normalisation)
+                zc = (action.get("zero_click_risk") or "").lower()
+                if zc not in {"high", "medium", "low"}:
+                    zc = None
+                cvc = (action.get("citation_vs_clicks") or "").lower()
+                if cvc not in {"optimise_for_citation", "optimise_for_clicks", "both"}:
+                    cvc = None
+                schemas = action.get("schema_to_implement") or []
+                if not isinstance(schemas, list):
+                    schemas = []
+                schemas = [str(s)[:32] for s in schemas if s][:3]
+
                 session.add(
                     SeoRecommendation(
                         website_id=wid,
@@ -109,6 +121,13 @@ def generate_seo_strategy(self, website_id: str) -> dict:
                             "estimated_impact": action.get("estimated_impact"),
                             "blog_number": action.get("blog_number"),
                             "target_segment": action.get("target_segment"),
+                            # Phase 3 — AEO/GEO fields (spec Module 11)
+                            "zero_click_risk": zc,
+                            "zero_click_risk_reason": action.get("zero_click_risk_reason"),
+                            "recommended_angle": action.get("recommended_angle"),
+                            "content_format": action.get("content_format"),
+                            "schema_to_implement": schemas,
+                            "citation_vs_clicks": cvc,
                         },
                         status="pending",
                     )
@@ -131,6 +150,8 @@ def generate_seo_strategy(self, website_id: str) -> dict:
                         "calendar_opportunities": result.get("calendar_opportunities") or [],
                         "funnel_distribution": result.get("funnel_distribution"),
                         "focus_areas": result.get("focus_areas") or [],
+                        # Phase 3 Module 11 — monthly content mix
+                        "recommended_monthly_mix": result.get("recommended_monthly_mix"),
                     },
                     status="pending",
                 )

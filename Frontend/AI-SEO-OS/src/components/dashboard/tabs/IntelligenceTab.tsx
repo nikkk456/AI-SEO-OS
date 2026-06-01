@@ -1,61 +1,129 @@
-import type { IntelligenceData } from '../../../lib/api';
-import { InfoCard } from '../InfoCard';
-import { ListCard } from '../ListCard';
+/**
+ * IntelligenceTab — the AI's analyst report on the business.
+ *
+ * Sections (top to bottom):
+ *   1. BusinessIdentity   — hero (business model · industry · entity type · brand strength)
+ *   2. AudienceProfile    — target audience + competitive positioning
+ *   3. ValueArchitecture  — core offers · pain points · conversion goals (+ value props)
+ *   4. AISearchLandscape  — queries that trigger AI Overviews · citation formats · click-safe
+ *   5. EntityGaps         — missing + weakly-defined entities (Phase 3 M3)
+ *   6. BrandEntityPlan    — recommendations + sameAs links (Phase 3 M3)
+ *   7. HomepageSchemaCode — copy-paste JSON-LD
+ *
+ * Every section is composed of its own file in ./intelligence/ and degrades
+ * gracefully when its backing data is missing.
+ */
+import type {
+  IntelligenceData, EntityOptimizationData,
+} from '../../../lib/api';
+
+import { BusinessIdentity }    from './intelligence/BusinessIdentity';
+import { AudienceProfile }     from './intelligence/AudienceProfile';
+import { ValueArchitecture }   from './intelligence/ValueArchitecture';
+import { AISearchLandscape }   from './intelligence/AISearchLandscape';
+import { EntityGaps }          from './intelligence/EntityGaps';
+import { BrandEntityPlan }     from './intelligence/BrandEntityPlan';
+import { HomepageSchemaCode }  from './intelligence/HomepageSchemaCode';
 
 interface Props {
   intelligence: IntelligenceData | null;
+  entityOptimization?: EntityOptimizationData | null;
   websiteId: string | null;
   onRefreshIntelligence: () => void;
   onResumePipeline: () => void;
 }
 
-export function IntelligenceTab({ intelligence, websiteId, onRefreshIntelligence, onResumePipeline }: Props) {
+export function IntelligenceTab({
+  intelligence, entityOptimization, websiteId,
+  onRefreshIntelligence, onResumePipeline,
+}: Props) {
+  // ─── Empty / loading states ────────────────────────────────────────────
   if (!intelligence?.analysis_ready) {
     return (
-      <div style={{ padding: 32, textAlign: 'center', backgroundColor: '#fafafa', border: '1px dashed #d1d5db', borderRadius: 10 }}>
-        <div style={{ fontSize: 32, marginBottom: 12 }}>⏳</div>
-        <p style={{ color: '#64748b', margin: '0 0 16px' }}>AI analysis is still running. It may take 1–3 minutes.</p>
-        {websiteId && (
-          <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-            <button onClick={onRefreshIntelligence}
-              style={{ padding: '10px 20px', backgroundColor: '#2563eb', color: 'white', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 14 }}>
-              Refresh Intelligence
-            </button>
-            <button onClick={onResumePipeline}
-              style={{ padding: '10px 20px', backgroundColor: '#15803d', color: 'white', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 14 }}>
-              ▶ Resume Pipeline
-            </button>
-          </div>
-        )}
+      <EmptyState
+        websiteId={websiteId}
+        onRefresh={onRefreshIntelligence}
+        onResume={onResumePipeline}
+      />
+    );
+  }
+  if (!intelligence.business_understanding) {
+    return (
+      <div style={{
+        padding: 48, textAlign: 'center',
+        backgroundColor: 'var(--surface)',
+        border: '1px solid var(--surface-border)',
+        borderRadius: 12,
+        color: 'var(--text-muted)', fontSize: 14,
+      }}>
+        No business intelligence available yet.
       </div>
     );
   }
 
-  if (!intelligence.business_understanding) {
-    return <div style={{ padding: 20, color: '#64748b', textAlign: 'center' }}>No business intelligence available yet.</div>;
-  }
-
   const bu = intelligence.business_understanding;
+  const homepageSchema = entityOptimization?.computed
+    ? entityOptimization.homepage_org_schema
+    : null;
+
   return (
-    <div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 20 }}>
-        <InfoCard title="Business Model" value={bu.business_model} />
-        <InfoCard title="Monetization" value={bu.monetization_model} />
-        <InfoCard title="Brand Tone" value={bu.brand_tone} />
-        <InfoCard title="Industry Vertical" value={(bu.raw_analysis?.industry_vertical as string) ?? null} />
-      </div>
-      <InfoCard title="Target Audience" value={bu.target_audience} wide />
-      {(bu.raw_analysis?.competitive_positioning as string) && (
-        <InfoCard title="Competitive Positioning" value={bu.raw_analysis.competitive_positioning as string} wide />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <BusinessIdentity bu={bu} />
+
+      <AudienceProfile bu={bu} />
+
+      <ValueArchitecture bu={bu} />
+
+      <AISearchLandscape bu={bu} />
+
+      {entityOptimization?.computed && (
+        <>
+          <EntityGaps data={entityOptimization} />
+          <BrandEntityPlan data={entityOptimization} />
+          {homepageSchema && <HomepageSchemaCode schema={homepageSchema} />}
+        </>
       )}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 16, marginTop: 20 }}>
-        <ListCard title="Core Offers" items={bu.core_offers} color="#0369a1" />
-        <ListCard title="Pain Points Solved" items={bu.pain_points} color="#b91c1c" />
-        <ListCard title="Conversion Goals" items={bu.conversion_goals} color="#15803d" />
-      </div>
-      {(bu.raw_analysis?.value_propositions as string[])?.length > 0 && (
-        <div style={{ marginTop: 16 }}>
-          <ListCard title="Value Propositions" items={(bu.raw_analysis.value_propositions as string[]) ?? []} color="#7e22ce" />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function EmptyState({
+  websiteId, onRefresh, onResume,
+}: { websiteId: string | null; onRefresh: () => void; onResume: () => void }) {
+  return (
+    <div style={{
+      padding: '48px 32px', textAlign: 'center',
+      backgroundColor: 'var(--surface)',
+      border: '1px solid var(--surface-border)',
+      borderRadius: 14,
+    }}>
+      <div style={{ fontSize: 32, marginBottom: 12 }}>⏳</div>
+      <p style={{ margin: '0 0 20px', color: 'var(--text-muted)', fontSize: 14, lineHeight: 1.5 }}>
+        AI analysis is still running. It may take 1–3 minutes.
+      </p>
+      {websiteId && (
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+          <button onClick={onRefresh}
+            style={{
+              padding: '9px 18px', fontSize: 13, fontWeight: 600,
+              backgroundColor: 'var(--surface-mute)',
+              color: 'var(--text-strong)',
+              border: '1px solid var(--surface-border)',
+              borderRadius: 8, cursor: 'pointer',
+            }}>
+            Refresh
+          </button>
+          <button onClick={onResume}
+            style={{
+              padding: '9px 18px', fontSize: 13, fontWeight: 600,
+              backgroundColor: 'var(--shell-green)',
+              color: '#000',
+              border: 'none', borderRadius: 8, cursor: 'pointer',
+            }}>
+            ▶ Resume Pipeline
+          </button>
         </div>
       )}
     </div>

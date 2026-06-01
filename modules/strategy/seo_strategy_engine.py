@@ -265,9 +265,22 @@ JSON SCHEMA — return ONLY this, no markdown, no commentary:
       "event_hook": "string or null — only if a real upcoming event justifies this piece",
       "target_audience_fit": "string — specific psychological reason this resonates with the named segment",
       "estimated_impact": "string — specific expected outcome (traffic, conversions, trust)",
+      "zero_click_risk": "high | medium | low",
+      "zero_click_risk_reason": "string — one sentence explaining whether AI Overviews will answer this query without a click",
+      "recommended_angle": "string — if zero_click_risk is high, the specific angle/format that reduces it (e.g. 'original data', 'local-specific', 'comparison'). null if low risk.",
+      "content_format": "research | comparison | case_study | how_to | opinion | local | news | data_driven | faq | guide",
+      "schema_to_implement": ["Article | FAQPage | HowTo | NewsArticle | Product | Review (use 1-3 most appropriate)"],
+      "citation_vs_clicks": "optimise_for_citation | optimise_for_clicks | both",
       "payload": {}
     }
-  ]
+  ],
+
+  "recommended_monthly_mix": {
+    "citation_optimised_content": "string — percentage like '50%' — content built for AI citation (how-to, FAQ, definition)",
+    "click_protected_content":    "string — percentage — content AI cannot fully answer (comparisons, case studies, local guides, opinion)",
+    "conversion_content":         "string — percentage — MOFU/BOFU pages that protect revenue (pricing pages, demos, product walkthroughs)",
+    "mix_reasoning": "string — ONE-TWO sentences referencing this site's current composition, zone matrix, and brand strength to justify the split"
+  }
 }
 
 ABSOLUTE HARD RULES:
@@ -278,7 +291,17 @@ ABSOLUTE HARD RULES:
 - Blog titles must name a specific user action or outcome — no generic titles
 - The type mix (news_driven / event_driven / content_gap / authority) must reflect what your research actually found — do NOT force a fixed split
 - Only use news_driven if you found a real news story. Only use event_driven if there is a real upcoming event
-- Use actual findings from your research — not assumptions"""
+- Use actual findings from your research — not assumptions
+
+AEO/GEO HARD RULES (Phase 3):
+- EVERY priority_action MUST include zero_click_risk, content_format, schema_to_implement (1-3 schemas), and citation_vs_clicks.
+- If zero_click_risk='high', recommended_angle MUST be a concrete angle (original data, local-specific, comparison, opinion). If 'low', set to null.
+- citation_vs_clicks decision logic:
+    * Use 'optimise_for_citation' when the topic is one AI cites (how-tos, definitions, FAQ-able) and the site has authority to be cited.
+    * Use 'optimise_for_clicks' when AI cannot fully answer (pricing, current availability, comparisons, local, hands-on).
+    * Use 'both' only when topic supports both citation AND a click-worthy angle.
+- recommended_monthly_mix percentages MUST sum to 100. Mix reasoning MUST reference the SITE_AEO_CONTEXT given to you (zone counts, brand entity strength, MOFU/BOFU coverage).
+- schema_to_implement values MUST come from this list: Article, FAQPage, HowTo, NewsArticle, Product, Review, BreadcrumbList, Organization."""
 
 
 # ---------------------------------------------------------------------------
@@ -358,6 +381,11 @@ class SeoStrategyEngine:
         # Site signals from DB
         db_context = self._build_db_context(session, website_id)
 
+        # Phase 3 AEO context — fed into the prompt so every priority_action
+        # has the information it needs to set zero_click_risk / citation_vs_clicks
+        # correctly, and the monthly mix can reason from real site state.
+        aeo_context = self._build_aeo_context(session, website_id)
+
         # Build initial user message
         initial_message = self._build_initial_message(
             business_context=business_context,
@@ -365,6 +393,7 @@ class SeoStrategyEngine:
             db_context=db_context,
             calendar_context=calendar_context,
             today=today,
+            aeo_context=aeo_context,
         )
 
         messages: list[dict] = [
@@ -619,6 +648,7 @@ class SeoStrategyEngine:
         db_context: str,
         calendar_context: str,
         today: date,
+        aeo_context: str = "",
     ) -> str:
         return f"""You are generating a 1-month SEO content strategy.
 Today's date: {today.strftime("%B %d, %Y")}
@@ -635,6 +665,12 @@ SITE ANALYSIS (authority, gaps, link opportunities)
 {db_context}
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SITE_AEO_CONTEXT (use this to set zero_click_risk, citation_vs_clicks,
+                  and recommended_monthly_mix on every priority_action)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+{aeo_context}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 CALENDAR — UPCOMING EVENTS & SPECIAL DAYS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 {calendar_context}
@@ -645,3 +681,91 @@ Research industry, competitors, user psychology, cultural context, and trends.
 Go deep — especially on user psychology and community behaviour.
 When satisfied with your research, I will prompt you for signal extraction.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"""
+
+    # ------------------------------------------------------------------
+    # Phase 3 — AEO context builder
+    # ------------------------------------------------------------------
+
+    def _build_aeo_context(self, session: Session, website_id: uuid.UUID) -> str:
+        """
+        Aggregate Phase 3 AEO signals to feed the strategy prompt:
+          - Business Understanding AEO fields (entity_type, brand strength, query types)
+          - Topical Authority zone counts
+          - Funnel Risk stats (TOFU exposure, MOFU/BOFU protection)
+          - Site E-E-A-T score (if available)
+        """
+        from core.database.models import (
+            BusinessUnderstanding,
+            TopicalAuthorityScore,
+            FunnelRiskReport,
+            EEATScore,
+        )
+
+        lines: list[str] = []
+
+        bu = (
+            session.query(BusinessUnderstanding)
+            .filter(BusinessUnderstanding.website_id == website_id)
+            .first()
+        )
+        if bu:
+            lines.append(f"Schema.org entity type: {bu.entity_type or 'unknown'}")
+            lines.append(
+                f"Brand entity strength: {bu.brand_entity_strength or 'unknown'} "
+                f"— {bu.brand_entity_strength_reason or ''}"
+            )
+            if bu.ai_search_query_types:
+                lines.append("Industry query patterns that TRIGGER AI Overviews:")
+                lines.extend(f"  • {q}" for q in (bu.ai_search_query_types or [])[:6])
+            if bu.ai_protected_query_types:
+                lines.append("Click-safe query patterns AI CANNOT fully answer:")
+                lines.extend(f"  • {q}" for q in (bu.ai_protected_query_types or [])[:6])
+
+        # Zone matrix counts
+        zones = (
+            session.query(TopicalAuthorityScore.zone)
+            .filter(
+                TopicalAuthorityScore.website_id == website_id,
+                TopicalAuthorityScore.zone.isnot(None),
+            )
+            .all()
+        )
+        if zones:
+            counts = {"A": 0, "B": 0, "C": 0, "D": 0}
+            for (z,) in zones:
+                if z in counts:
+                    counts[z] += 1
+            lines.append(
+                f"Topical zone counts — A(cited):{counts['A']}  B(protect_clicks):{counts['B']}  "
+                f"C(skip):{counts['C']}  D(opportunity):{counts['D']}"
+            )
+
+        # Funnel risk summary
+        fr = (
+            session.query(FunnelRiskReport)
+            .filter(FunnelRiskReport.website_id == website_id)
+            .first()
+        )
+        if fr:
+            lines.append(
+                f"Funnel inventory — TOFU:{fr.total_tofu_pages} MOFU:{fr.total_mofu_pages} "
+                f"BOFU:{fr.total_bofu_pages} | high-risk TOFU:{fr.high_risk_tofu_pages} "
+                f"| citation-ready TOFU:{fr.tofu_citation_ready} "
+                f"| dead-weight TOFU:{fr.tofu_neither_citable_nor_click_worthy}"
+            )
+            if fr.mofu_bofu_protection_score:
+                lines.append(
+                    f"MOFU/BOFU protection vs AI: {fr.mofu_bofu_protection_score} "
+                    f"— {fr.mofu_bofu_reasoning or ''}"
+                )
+
+        # E-E-A-T score
+        eeat = (
+            session.query(EEATScore)
+            .filter(EEATScore.website_id == website_id)
+            .first()
+        )
+        if eeat:
+            lines.append(f"Site E-E-A-T score: {eeat.score}/100 ({eeat.band})")
+
+        return "\n".join(lines) if lines else "(no Phase 3 AEO context yet — make conservative assumptions)"

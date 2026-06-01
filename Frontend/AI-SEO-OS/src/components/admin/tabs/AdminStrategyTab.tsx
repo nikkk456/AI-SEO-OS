@@ -102,7 +102,7 @@ export function AdminStrategyTab({ strategy, phase3HasData, phase3Loading, onRun
       {/* Personas */}
       {strategy.audience_personas && strategy.audience_personas.length > 0 && (
         <>
-          <SectionLabel>Audience Personas ({strategy.audience_personas.length})</SectionLabel>
+          <SectionLabel>{`Audience Personas (${strategy.audience_personas.length})`}</SectionLabel>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12 }}>
             {strategy.audience_personas.map((p, pi) => (
               <div key={pi} style={{ backgroundColor: C.card, border: `1px solid ${C.border}`, borderRadius: 12, overflow: 'hidden' }}>
@@ -217,7 +217,7 @@ export function AdminStrategyTab({ strategy, phase3HasData, phase3Loading, onRun
       {/* Recommendations */}
       {strategy.recommendations && strategy.recommendations.length > 0 && (
         <>
-          <SectionLabel>Blog Recommendations ({strategy.recommendations.length})</SectionLabel>
+          <SectionLabel>{`Blog Recommendations (${strategy.recommendations.length})`}</SectionLabel>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
             {strategy.recommendations.map((rec, i) => {
               const pc = PRIORITY_STYLE[rec.priority] ?? PRIORITY_STYLE.low;

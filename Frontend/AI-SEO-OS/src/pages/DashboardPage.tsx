@@ -1,33 +1,402 @@
-import { useState, useEffect } from 'react';
+/**
+ * DashboardPage — client-facing dashboard.
+ *
+ * Shares the same dark shell as the admin (sidebar + topbar) via the
+ * `components/shell` primitives.  Client view intentionally hides Entities,
+ * Topics and Links tabs (per product spec) and does not show the
+ * "Phase 2/3 Complete" pipeline badges.
+ *
+ * Flow:
+ *   1. Initial mount → restore session via getMe().  If a website is attached
+ *      to the account, resume the pipeline UI.
+ *   2. URL form → submit → poll crawl → resume pipeline → poll intelligence.
+ *   3. Once analysis_ready, render the dark shell with the tab content.
+ */
+import { useState, useEffect, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { sleep } from '../lib/utils';
 import type {
   WebsiteSummary, IntelligenceData, TopicsData,
   AuthorityData, ContentGapsData, LinkSuggestionsData,
-  SeoStrategyData, ContentPlanData, SeoAuditData,
+  SeoStrategyData, ContentPlanData, AiReadinessData,
+  EntityOptimizationData, StrategicContentGapsData, FunnelRiskData,
 } from '../lib/api';
 import {
   submitWebsite, getCrawlJobs, getWebsiteSummary, getIntelligence,
   getTopics, resumePipeline,
-  getAuthorityScores, getContentGaps, getLinkSuggestions, getSeoStrategy,
-  getContentPlan, runPhase3,
-  getMe, runSeoAudit, getSeoAudit,
+  getAuthorityScores, getContentGaps, getStrategicContentGaps, getFunnelRisk,
+  getLinkSuggestions, getSeoStrategy, getContentPlan, runPhase3,
+  getMe, getAiReadiness, getEntityOptimization,
 } from '../lib/api';
+
+import {
+  DashboardShell,
+  SidebarStatusRow,
+  SidebarButton,
+  TopbarStatStrip,
+  ThemeToggle,
+  shellTheme as T,
+  type SidebarTab,
+} from '../components/shell';
 
 import { OverviewTab }     from '../components/dashboard/tabs/OverviewTab';
 import { IntelligenceTab } from '../components/dashboard/tabs/IntelligenceTab';
-import { EntitiesTab }     from '../components/dashboard/tabs/EntitiesTab';
-import { TopicsTab }       from '../components/dashboard/tabs/TopicsTab';
 import { AuthorityTab }    from '../components/dashboard/tabs/AuthorityTab';
 import { GapsTab }         from '../components/dashboard/tabs/GapsTab';
-import { LinksTab }        from '../components/dashboard/tabs/LinksTab';
 import { StrategyTab }     from '../components/dashboard/tabs/StrategyTab';
 import { PlanTab }         from '../components/dashboard/tabs/PlanTab';
-import { AuditTab }        from '../components/dashboard/tabs/AuditTab';
+import { AiReadinessTab }  from '../components/dashboard/tabs/AiReadinessTab';
 
-type AppState = 'idle' | 'submitting' | 'crawling' | 'classifying' | 'extracting' | 'analyzing' | 'done' | 'error';
-type ActiveTab = 'overview' | 'intelligence' | 'entities' | 'topics' | 'authority' | 'gaps' | 'links' | 'strategy' | 'plan' | 'audit';
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+type AppState =
+  | 'idle' | 'loading' | 'submitting'
+  | 'crawling' | 'classifying' | 'extracting' | 'analyzing'
+  | 'done' | 'error';
+
+/**
+ * Tabs visible to clients.  Entities / Topics / Links are intentionally
+ * excluded — they exist only on the admin view.
+ */
+type ActiveTab =
+  | 'overview' | 'intelligence' | 'authority'
+  | 'gaps' | 'strategy' | 'plan' | 'ai_readiness';
+
+const TAB_TITLES: Record<ActiveTab, string> = {
+  overview:     'Overview',
+  intelligence: 'Intelligence',
+  authority:    'Authority',
+  gaps:         'Content Gaps',
+  strategy:     'Strategy',
+  plan:         'Content Plan',
+  ai_readiness: 'AI Readiness',
+};
+
+// ---------------------------------------------------------------------------
+// Pipeline stepper (rendered while crawl/analysis is in progress)
+// ---------------------------------------------------------------------------
+
+const PIPELINE_ORDER: AppState[] = ['submitting', 'crawling', 'classifying', 'extracting', 'analyzing'];
+
+interface PipelineStep {
+  id: string;
+  label: string;
+  desc: string;
+}
+
+function buildPipelineSteps(statusText: string): PipelineStep[] {
+  return [
+    { id: 'submitted',  label: 'Website Registered',     desc: 'Account created and crawl queued' },
+    { id: 'crawling',   label: 'Crawling Pages',          desc: statusText || 'Discovering and downloading pages...' },
+    { id: 'processing', label: 'Processing Content',      desc: 'Classifying, extracting, intent analysis...' },
+    { id: 'analysis',   label: 'AI Analysis',             desc: 'Embeddings, entities, topic mapping...' },
+    { id: 'strategy',   label: 'SEO Strategy Generation', desc: 'Authority scoring, gap detection, content plan...' },
+  ];
+}
+
+interface PipelineStepperProps {
+  domain: string;
+  state: AppState;
+  statusText: string;
+  progress: number;
+  phase3HasData: boolean;
+  phase3Loading: boolean;
+  pagesCrawled?: number;
+  onSignOut: () => void;
+}
+
+function PipelineStepper({
+  domain, state, statusText, progress,
+  phase3HasData, phase3Loading,
+  pagesCrawled, onSignOut,
+}: PipelineStepperProps) {
+  const steps = buildPipelineSteps(statusText);
+  const stateIdx = PIPELINE_ORDER.indexOf(state);
+
+  const getStatus = (id: string): 'done' | 'active' | 'pending' => {
+    if (state === 'done') {
+      if (id === 'strategy') return phase3HasData ? 'done' : phase3Loading ? 'active' : 'pending';
+      return 'done';
+    }
+    if (id === 'submitted')  return stateIdx >= 0 ? 'done' : 'pending';
+    if (id === 'crawling')   return stateIdx > 1 ? 'done' : stateIdx === 1 ? 'active' : 'pending';
+    if (id === 'processing') return stateIdx > 2 ? 'done' : (stateIdx === 2 || stateIdx === 3) ? 'active' : 'pending';
+    if (id === 'analysis')   return stateIdx === 4 ? 'active' : stateIdx > 4 ? 'done' : 'pending';
+    if (id === 'strategy')   return phase3Loading ? 'active' : phase3HasData ? 'done' : 'pending';
+    return 'pending';
+  };
+
+  return (
+    <div style={{
+      minHeight: '100vh',
+      backgroundColor: T.bg,
+      fontFamily: 'system-ui, sans-serif',
+      display: 'flex',
+      flexDirection: 'column',
+      color: T.textPrimary,
+    }}>
+      {/* Top bar */}
+      <div style={{
+        padding: '16px 32px',
+        borderBottom: `1px solid ${T.border}`,
+        backgroundColor: T.topbar,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+      }}>
+        <span style={{
+          fontSize: 12, fontWeight: 800, letterSpacing: '0.12em',
+          textTransform: 'uppercase', color: T.green,
+        }}>
+          AI SEO OS
+        </span>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <ThemeToggle />
+          <button onClick={onSignOut} style={{
+            padding: '6px 14px', fontSize: 13,
+            backgroundColor: 'transparent', color: T.textMuted,
+            border: `1px solid ${T.border}`, borderRadius: 7,
+            cursor: 'pointer',
+          }}>
+            Sign out
+          </button>
+        </div>
+      </div>
+
+      {/* Stepper card */}
+      <div style={{
+        flex: 1, display: 'flex',
+        alignItems: 'center', justifyContent: 'center',
+        padding: '40px 24px',
+      }}>
+        <div style={{
+          width: '100%', maxWidth: 520,
+          backgroundColor: 'var(--shell-bg-elevated, #111)',
+          border: `1px solid ${T.border}`,
+          borderRadius: 16,
+          padding: '36px 40px',
+          boxShadow: '0 4px 24px rgba(0,0,0,0.3)',
+        }}>
+          {/* Domain header */}
+          <div style={{ marginBottom: 28 }}>
+            <div style={{
+              fontSize: 12, fontWeight: 600,
+              color: T.textMuted, textTransform: 'uppercase',
+              letterSpacing: '0.06em', marginBottom: 6,
+            }}>Analysing</div>
+            <div style={{ fontSize: 22, fontWeight: 700, color: T.textStrong }}>{domain}</div>
+          </div>
+
+          {/* Progress bar */}
+          <div style={{ marginBottom: 28 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+              <span style={{ fontSize: 12, color: T.textSecondary }}>
+                {statusText || 'Running pipeline...'}
+              </span>
+              <span style={{ fontSize: 12, fontWeight: 600, color: T.green }}>
+                {Math.round(progress)}%
+              </span>
+            </div>
+            <div style={{
+              width: '100%', height: 8,
+              backgroundColor: 'rgba(255,255,255,0.06)',
+              borderRadius: 99,
+            }}>
+              <div style={{
+                width: `${Math.max(progress, 4)}%`, height: '100%',
+                borderRadius: 99,
+                background: `linear-gradient(90deg, ${T.green}, #34d399)`,
+                transition: 'width 0.6s ease',
+              }} />
+            </div>
+          </div>
+
+          {/* Steps */}
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            {steps.map((step, idx) => {
+              const status = getStatus(step.id);
+              const isLast = idx === steps.length - 1;
+              const circleColors = status === 'done'
+                ? { bg: 'rgba(0,217,126,0.12)', fg: T.green, border: T.green }
+                : status === 'active'
+                  ? { bg: 'rgba(0,217,126,0.08)', fg: T.green, border: 'rgba(0,217,126,0.5)' }
+                  : { bg: 'rgba(255,255,255,0.04)', fg: T.textMuted, border: T.border };
+              return (
+                <div key={step.id} style={{
+                  display: 'flex', gap: 16,
+                  paddingBottom: isLast ? 0 : 20,
+                  position: 'relative',
+                }}>
+                  {!isLast && (
+                    <div style={{
+                      position: 'absolute', left: 16, top: 32, bottom: 0, width: 2,
+                      backgroundColor: status === 'done' ? T.greenSofter : T.border,
+                    }} />
+                  )}
+                  <div style={{
+                    width: 32, height: 32, borderRadius: '50%',
+                    flexShrink: 0, zIndex: 1,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontSize: 14, fontWeight: 700,
+                    backgroundColor: circleColors.bg,
+                    color: circleColors.fg,
+                    border: `2px solid ${circleColors.border}`,
+                  }}>
+                    {status === 'done' ? '✓' : status === 'active' ? '⟳' : String(idx + 1)}
+                  </div>
+                  <div style={{ paddingTop: 4 }}>
+                    <div style={{
+                      fontSize: 14,
+                      fontWeight: status === 'pending' ? 400 : 600,
+                      color: status === 'pending' ? T.textMuted : '#fff',
+                    }}>
+                      {step.label}
+                    </div>
+                    {status === 'active' && (
+                      <div style={{ fontSize: 12, color: T.textSecondary, marginTop: 3 }}>{step.desc}</div>
+                    )}
+                    {status === 'done' && step.id === 'crawling' && pagesCrawled != null && (
+                      <div style={{ fontSize: 12, color: T.green, marginTop: 3 }}>
+                        {pagesCrawled} pages crawled
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div style={{
+            marginTop: 28, padding: '12px 16px',
+            backgroundColor: 'rgba(255,255,255,0.03)',
+            border: `1px solid ${T.border}`,
+            borderRadius: 8, fontSize: 12, color: T.textSecondary,
+          }}>
+            This typically takes 2–5 minutes depending on site size. You can leave this tab open.
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Landing — idle URL submit form (no website yet)
+// ---------------------------------------------------------------------------
+
+interface LandingProps {
+  url: string;
+  setUrl: (s: string) => void;
+  onSubmit: (e: FormEvent) => void;
+  error?: string | null;
+  onReset: () => void;
+  onSignOut: () => void;
+  companyName?: string;
+  email?: string;
+}
+
+function Landing({ url, setUrl, onSubmit, error, onReset, onSignOut, companyName, email }: LandingProps) {
+  return (
+    <div style={{
+      minHeight: '100vh', backgroundColor: T.bg, color: T.textPrimary,
+      fontFamily: 'system-ui, sans-serif',
+    }}>
+      {/* Top bar */}
+      <div style={{
+        padding: '16px 32px', borderBottom: `1px solid ${T.border}`,
+        backgroundColor: T.topbar,
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+      }}>
+        <div>
+          <div style={{
+            fontSize: 12, fontWeight: 800, letterSpacing: '0.12em',
+            textTransform: 'uppercase', color: T.green,
+          }}>
+            AI SEO OS
+          </div>
+          {companyName && (
+            <div style={{ fontSize: 11, color: T.textMuted, marginTop: 2 }}>
+              {companyName}{email ? ` · ${email}` : ''}
+            </div>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <ThemeToggle />
+          <button onClick={onSignOut} style={{
+            padding: '6px 14px', fontSize: 13,
+            backgroundColor: 'transparent', color: T.textMuted,
+            border: `1px solid ${T.border}`, borderRadius: 7,
+            cursor: 'pointer',
+          }}>
+            Sign out
+          </button>
+        </div>
+      </div>
+
+      {/* Centered form */}
+      <div style={{
+        minHeight: 'calc(100vh - 64px)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        padding: '40px 24px',
+      }}>
+        <div style={{ width: '100%', maxWidth: 520 }}>
+          <h1 style={{ margin: '0 0 8px', fontSize: 28, fontWeight: 700, color: T.textStrong }}>
+            Analyse your website
+          </h1>
+          <p style={{ margin: '0 0 24px', color: T.textSecondary, fontSize: 14 }}>
+            Enter your URL and we'll run the full AEO/GEO pipeline — crawl, AI analysis,
+            authority scoring, content gaps, and a publishing strategy.
+          </p>
+
+          <form onSubmit={onSubmit} style={{ display: 'flex', gap: 10 }}>
+            <input
+              type="text" value={url} onChange={e => setUrl(e.target.value)}
+              placeholder="https://yourwebsite.com"
+              style={{
+                flex: 1, padding: '12px 16px', fontSize: 15,
+                backgroundColor: 'var(--shell-bg-elevated, #111)',
+                color: T.textStrong,
+                border: `1px solid ${T.border}`,
+                borderRadius: 8, outline: 'none',
+              }}
+            />
+            <button type="submit" style={{
+              padding: '12px 24px', fontSize: 15, fontWeight: 600,
+              backgroundColor: T.green, color: '#000',
+              border: 'none', borderRadius: 8, cursor: 'pointer',
+            }}>
+              Analyse
+            </button>
+          </form>
+
+          {error && (
+            <div style={{
+              marginTop: 16, padding: 14,
+              backgroundColor: T.dangerBg,
+              border: `1px solid ${T.dangerBorder}`,
+              borderRadius: 8, color: T.danger, fontSize: 13,
+            }}>
+              <strong>Error: </strong>{error}
+              <button onClick={onReset} style={{
+                marginLeft: 12, fontSize: 13, color: T.green,
+                background: 'none', border: 'none', cursor: 'pointer',
+              }}>
+                Try again
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Main DashboardPage component
+// ---------------------------------------------------------------------------
 
 export default function DashboardPage() {
   const navigate = useNavigate();
@@ -46,59 +415,132 @@ export default function DashboardPage() {
   const [topics, setTopics] = useState<TopicsData | null>(null);
   const [authority, setAuthority] = useState<AuthorityData | null>(null);
   const [contentGaps, setContentGaps] = useState<ContentGapsData | null>(null);
+  const [strategicGaps, setStrategicGaps] = useState<StrategicContentGapsData | null>(null);
+  const [funnelRisk, setFunnelRisk] = useState<FunnelRiskData | null>(null);
   const [linkSuggestions, setLinkSuggestions] = useState<LinkSuggestionsData | null>(null);
   const [strategy, setStrategy] = useState<SeoStrategyData | null>(null);
   const [contentPlan, setContentPlan] = useState<ContentPlanData | null>(null);
-  const [seoAudit, setSeoAudit] = useState<SeoAuditData | null>(null);
+  const [aiReadiness, setAiReadiness] = useState<AiReadinessData | null>(null);
+  const [entityOptimization, setEntityOptimization] = useState<EntityOptimizationData | null>(null);
   const [phase3Loading, setPhase3Loading] = useState(false);
-  const [auditRunning, setAuditRunning] = useState(false);
   const [gapFilter, setGapFilter] = useState<{ priority: string; funnel: string; type: string }>({ priority: '', funnel: '', type: '' });
 
   const phase3HasData = (authority?.topics_scored ?? 0) > 0;
-  const isProcessing = state !== 'idle' && state !== 'done' && state !== 'error';
+  const isProcessing = state !== 'idle' && state !== 'loading' && state !== 'done' && state !== 'error';
 
-  // Restore session data on mount
+  // -----------------------------------------------------------------------
+  // Session restore: detect whether a pipeline is still running and resume.
+  // Uses a `cancelled` flag so React Strict Mode's double-mount doesn't
+  // overwrite state with stale values.
+  // -----------------------------------------------------------------------
   useEffect(() => {
+    let cancelled = false;
+
+    setState('loading');
+
     getMe()
-      .then(({ website_id }) => {
-        if (!website_id) return;
+      .then(async ({ website_id }) => {
+        if (cancelled) return;
+        if (!website_id) { setState('idle'); return; }
+
         setWebsiteId(website_id);
-        Promise.allSettled([
-          getWebsiteSummary(website_id),
-          getIntelligence(website_id),
-          getTopics(website_id),
-        ]).then(([s, i, t]) => {
-          if (s.status === 'fulfilled') setSummary(s.value);
-          if (i.status === 'fulfilled') {
-            setIntelligence(i.value);
-            if (i.value.analysis_ready) setState('done');
+        if (!cancelled) { setState('analyzing'); setStatusText('Checking status…'); }
+
+        try {
+          const [jobsRes, intelRes] = await Promise.allSettled([
+            getCrawlJobs(website_id),
+            getIntelligence(website_id),
+          ]);
+          if (cancelled) return;
+
+          const intelData = intelRes.status === 'fulfilled' ? intelRes.value : null;
+          const jobList   = jobsRes.status  === 'fulfilled' ? jobsRes.value  : [];
+          const latestJob = jobList[0];
+          const crawlRunning = !!(latestJob && ['pending', 'in_progress'].includes((latestJob.status || '').toLowerCase()));
+
+          if (intelData?.analysis_ready) {
+            setIntelligence(intelData);
+            const [s, t] = await Promise.allSettled([
+              getWebsiteSummary(website_id),
+              getTopics(website_id),
+            ]);
+            if (cancelled) return;
+            if (s.status === 'fulfilled') setSummary(s.value);
+            if (t.status === 'fulfilled') setTopics(t.value);
+            loadPhase3Data(website_id);
+            getAiReadiness(website_id).then(d => { if (d) setAiReadiness(d); }).catch(() => {});
+            getEntityOptimization(website_id).then(d => { if (d) setEntityOptimization(d); }).catch(() => {});
+            if (!cancelled) { setState('done'); setActiveTab('overview'); }
+            return;
           }
-          if (t.status === 'fulfilled') setTopics(t.value);
-        });
-        loadPhase3Data(website_id);
-        getSeoAudit(website_id).then(d => { if (d) setSeoAudit(d); }).catch(() => {});
-        setState('done');
-        setActiveTab('intelligence');
+
+          if (crawlRunning) {
+            if (!cancelled) { setState('crawling'); setStatusText('Crawling pages…'); }
+            await pollCrawlStatus(website_id, latestJob.id);
+            if (cancelled) return;
+          }
+
+          if (!cancelled) { setState('classifying'); setStatusText('Resuming pipeline…'); }
+          const summaryData = await getWebsiteSummary(website_id).catch(() => null);
+          if (!cancelled && summaryData) setSummary(summaryData);
+
+          const resumeRes = await resumePipeline(website_id).catch(() => null);
+          if (cancelled) return;
+
+          if (resumeRes?.analysis_queued || resumeRes?.steps_run?.includes('analyze')) {
+            if (!cancelled) { setState('analyzing'); setStatusText('AI analysis in progress…'); }
+            const intel = await pollIntelligence(website_id);
+            if (!cancelled) setIntelligence(intel);
+          } else {
+            const intel = await getIntelligence(website_id).catch(() => null);
+            if (!cancelled && intel) setIntelligence(intel);
+          }
+
+          if (cancelled) return;
+          getTopics(website_id).then(t => setTopics(t)).catch(() => {});
+          getAiReadiness(website_id).then(d => { if (d) setAiReadiness(d); }).catch(() => {});
+          getEntityOptimization(website_id).then(d => { if (d) setEntityOptimization(d); }).catch(() => {});
+          setState('done');
+          setActiveTab('overview');
+          loadPhase3Data(website_id);
+        } catch (err) {
+          if (!cancelled) {
+            setState('error');
+            setError(err instanceof Error ? err.message : 'Pipeline error. Please refresh.');
+          }
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setState('idle');
+      });
+
+    return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // -----------------------------------------------------------------------
+  // Helpers
+  // -----------------------------------------------------------------------
+
   const loadPhase3Data = async (wId: string) => {
     try {
-      const [auth, gaps, links, strat, plan] = await Promise.allSettled([
+      const [auth, gaps, strategicG, funnelR, links, strat, plan] = await Promise.allSettled([
         getAuthorityScores(wId),
         getContentGaps(wId),
+        getStrategicContentGaps(wId),
+        getFunnelRisk(wId),
         getLinkSuggestions(wId),
         getSeoStrategy(wId),
         getContentPlan(wId),
       ]);
       if (auth.status === 'fulfilled') setAuthority(auth.value);
       if (gaps.status === 'fulfilled') setContentGaps(gaps.value);
+      if (strategicG.status === 'fulfilled' && strategicG.value) setStrategicGaps(strategicG.value);
+      if (funnelR.status === 'fulfilled' && funnelR.value) setFunnelRisk(funnelR.value);
       if (links.status === 'fulfilled') setLinkSuggestions(links.value);
       if (strat.status === 'fulfilled') setStrategy(strat.value);
       if (plan.status === 'fulfilled') setContentPlan(plan.value);
-    } catch (_) { /* silent */ }
+    } catch { /* silent */ }
   };
 
   const pollCrawlStatus = async (wId: string, jobId: string): Promise<void> => {
@@ -122,23 +564,35 @@ export default function DashboardPage() {
   const pollIntelligence = async (wId: string): Promise<IntelligenceData> => {
     for (let attempt = 0; attempt < 60; attempt++) {
       await sleep(5000);
-      const intel = await getIntelligence(wId);
-      if (intel.analysis_ready) return intel;
+      let intel: IntelligenceData;
+      try {
+        intel = await getIntelligence(wId);
+      } catch {
+        continue;
+      }
+      if (intel?.analysis_ready) return intel;
       const dots = '.'.repeat((attempt % 3) + 1);
-      setStatusText(`AI analysis running${dots} (chunks: ${intel.chunks.total}, entities: ${intel.entity_count})`);
+      const entityCount = intel?.entity_count ?? 0;
+      const detail = entityCount > 0 ? `(${entityCount} entities extracted so far)` : '';
+      setStatusText(`AI analysis running${dots} ${detail}`.trim());
     }
     return await getIntelligence(wId);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  // -----------------------------------------------------------------------
+  // Event handlers
+  // -----------------------------------------------------------------------
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!url.trim()) return;
     setError(null);
     setSummary(null); setIntelligence(null); setTopics(null);
-    setAuthority(null); setContentGaps(null); setLinkSuggestions(null);
-    setStrategy(null); setContentPlan(null);
+    setAuthority(null); setContentGaps(null); setStrategicGaps(null); setFunnelRisk(null);
+    setLinkSuggestions(null); setStrategy(null); setContentPlan(null);
     setState('submitting'); setProgress(5);
     setStatusText('Submitting website for crawling...');
+
     try {
       let targetUrl = url.trim();
       if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) targetUrl = 'https://' + targetUrl;
@@ -148,6 +602,7 @@ export default function DashboardPage() {
       setWebsiteId(wId);
       setState('crawling'); setProgress(10);
       setStatusText('Crawling in progress... This may take a few minutes.');
+
       if ((submitRes.crawl_job.status || '').toLowerCase() !== 'completed') {
         await pollCrawlStatus(wId, crawlJobId);
       }
@@ -157,6 +612,7 @@ export default function DashboardPage() {
       setProgress(85); setStatusText('Loading crawl summary...');
       const summaryData = await getWebsiteSummary(wId);
       setSummary(summaryData);
+
       if (resumeRes.analysis_queued || resumeRes.steps_run.includes('analyze')) {
         setState('analyzing'); setProgress(88);
         setStatusText('AI analysis in progress — chunking, embeddings, entity extraction...');
@@ -165,9 +621,11 @@ export default function DashboardPage() {
       } else {
         setIntelligence(await getIntelligence(wId));
       }
-      try { setTopics(await getTopics(wId)); } catch (_) { /* non-fatal */ }
+      try { setTopics(await getTopics(wId)); } catch { /* non-fatal */ }
+      try { const ar = await getAiReadiness(wId); if (ar) setAiReadiness(ar); } catch { /* non-fatal */ }
+      try { const eo = await getEntityOptimization(wId); if (eo) setEntityOptimization(eo); } catch { /* non-fatal */ }
       setState('done'); setProgress(100); setStatusText('Complete!');
-      setActiveTab('intelligence');
+      setActiveTab('overview');
       loadPhase3Data(wId);
     } catch (err) {
       setState('error');
@@ -197,24 +655,6 @@ export default function DashboardPage() {
     }
   };
 
-  const handleRunAudit = async () => {
-    if (!websiteId) return;
-    setAuditRunning(true);
-    const prevComputedAt = seoAudit?.computed_at ?? null;
-    try {
-      await runSeoAudit(websiteId);
-      for (let i = 0; i < 60; i++) {
-        await sleep(5000);
-        const data = await getSeoAudit(websiteId);
-        if (data && data.computed_at && data.computed_at !== prevComputedAt) {
-          setSeoAudit(data);
-          break;
-        }
-      }
-    } catch (e) { setError(e instanceof Error ? e.message : 'Audit failed'); }
-    finally { setAuditRunning(false); }
-  };
-
   const handleLogoutClick = () => {
     handleLogout();
     navigate('/');
@@ -224,271 +664,252 @@ export default function DashboardPage() {
     setUrl(''); setState('idle'); setProgress(0); setStatusText('');
     setWebsiteId(null); setSummary(null); setIntelligence(null); setTopics(null);
     setError(null); setActiveTab('overview');
-    setAuthority(null); setContentGaps(null); setLinkSuggestions(null);
-    setStrategy(null); setContentPlan(null); setSeoAudit(null); setAuditRunning(false);
+    setAuthority(null); setContentGaps(null); setStrategicGaps(null); setFunnelRisk(null);
+    setLinkSuggestions(null); setStrategy(null); setContentPlan(null);
+    setAiReadiness(null); setEntityOptimization(null);
   };
 
-  const TABS: Array<{ key: ActiveTab; label: string; badge?: number }> = [
-    { key: 'overview',     label: '📊 Overview' },
-    { key: 'intelligence', label: '🧠 Intelligence' },
-    { key: 'entities',     label: '🏷️ Entities',   badge: intelligence?.entity_count },
-    { key: 'topics',       label: '🗂️ Topics',     badge: topics?.total_topics },
-    { key: 'authority',    label: '📈 Authority',   badge: authority?.topics_scored },
-    { key: 'gaps',         label: '🕳️ Gaps',       badge: contentGaps?.total_gaps },
-    { key: 'links',        label: '🔗 Links',       badge: linkSuggestions?.total_suggestions },
-    { key: 'strategy',     label: '🎯 Strategy',    badge: strategy?.total_recommendations },
-    { key: 'plan',         label: '📅 Plan',        badge: contentPlan?.total_items },
-    { key: 'audit',        label: '🔍 SEO Audit',   badge: seoAudit?.pages_audited },
+  // -----------------------------------------------------------------------
+  // Tab list (Entities / Topics / Links hidden from client view)
+  // -----------------------------------------------------------------------
+  const TABS: ReadonlyArray<SidebarTab<ActiveTab>> = [
+    { key: 'overview',     label: 'Overview' },
+    { key: 'intelligence', label: 'Intelligence' },
+    { key: 'authority',    label: 'Authority',    badge: authority?.topics_scored },
+    { key: 'gaps',         label: 'Content Gaps', badge: contentGaps?.total_gaps },
+    { key: 'strategy',     label: 'Strategy',     badge: strategy?.total_recommendations },
+    { key: 'plan',         label: 'Content Plan', badge: contentPlan?.total_items },
+    { key: 'ai_readiness', label: 'AI Readiness', badge: aiReadiness?.citability_summary?.pages_scored },
   ];
 
-  const pipelineOrder: AppState[] = ['submitting', 'crawling', 'classifying', 'extracting', 'analyzing'];
-  const PIPELINE_STEPS = [
-    { id: 'submitted',   label: 'Website Registered',     desc: 'Account created and crawl queued' },
-    { id: 'crawling',    label: 'Crawling Pages',          desc: statusText || 'Discovering and downloading pages...' },
-    { id: 'processing',  label: 'Processing Content',      desc: 'Classifying, extracting, intent analysis...' },
-    { id: 'analysis',    label: 'AI Analysis',             desc: 'Embeddings, entities, topic mapping...' },
-    { id: 'strategy',    label: 'SEO Strategy Generation', desc: 'Authority scoring, gap detection, content plan...' },
+  // ─── Loading splash ────────────────────────────────────────────────────────
+  if (state === 'loading') {
+    return (
+      <div style={{
+        minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
+        fontFamily: 'system-ui, sans-serif', backgroundColor: T.bg, color: T.textPrimary,
+      }}>
+        <div style={{ textAlign: 'center', color: T.textSecondary }}>
+          <div style={{
+            width: 36, height: 36,
+            border: `3px solid ${T.border}`, borderTopColor: T.green,
+            borderRadius: '50%', animation: 'spin 0.8s linear infinite',
+            margin: '0 auto 12px',
+          }} />
+          <div style={{ fontSize: 14 }}>Loading…</div>
+          <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
+        </div>
+      </div>
+    );
+  }
+
+  // ─── Idle (no website yet) — landing page with URL form ───────────────────
+  if (state === 'idle') {
+    return (
+      <Landing
+        url={url} setUrl={setUrl}
+        onSubmit={handleSubmit}
+        error={null}
+        onReset={handleReset}
+        onSignOut={handleLogoutClick}
+        companyName={currentUser?.company_name}
+        email={currentUser?.email}
+      />
+    );
+  }
+
+  // ─── Error state (with no website yet) — use Landing form ─────────────────
+  if (state === 'error' && !summary) {
+    return (
+      <Landing
+        url={url} setUrl={setUrl}
+        onSubmit={handleSubmit}
+        error={error}
+        onReset={handleReset}
+        onSignOut={handleLogoutClick}
+        companyName={currentUser?.company_name}
+        email={currentUser?.email}
+      />
+    );
+  }
+
+  // ─── Processing stepper (full-screen, dark) ───────────────────────────────
+  if (isProcessing) {
+    const domainLabel = summary?.website?.domain ?? url ?? 'your website';
+    return (
+      <PipelineStepper
+        domain={domainLabel}
+        state={state}
+        statusText={statusText}
+        progress={progress}
+        phase3HasData={phase3HasData}
+        phase3Loading={phase3Loading}
+        pagesCrawled={summary?.summary?.total_pages}
+        onSignOut={handleLogoutClick}
+      />
+    );
+  }
+
+  // ─── Dashboard (shell-based) ──────────────────────────────────────────────
+  // Sidebar slots
+  const websiteInfo = summary ? (
+    <>
+      <div style={{
+        fontSize: 14, fontWeight: 700, color: T.textStrong,
+        marginBottom: 4, wordBreak: 'break-all', lineHeight: 1.3,
+      }}>
+        {summary.website.domain}
+      </div>
+      <a href={summary.website.root_url} target="_blank" rel="noreferrer"
+        style={{ fontSize: 11, color: T.greenFaded, textDecoration: 'none', wordBreak: 'break-all' }}>
+        {summary.website.root_url}
+      </a>
+    </>
+  ) : (
+    <div style={{ fontSize: 13, color: T.textMuted }}>—</div>
+  );
+
+  const pipelineStatus = (
+    <>
+      <SidebarStatusRow label="Crawled"  done={!!summary} value={summary ? `${summary.summary.total_pages} pages` : null} />
+      <SidebarStatusRow label="Analyzed" done={!!intelligence?.analysis_ready} />
+      <SidebarStatusRow label="Phase 3"  done={phase3HasData} value={authority?.topics_scored ? `${authority.topics_scored} topics` : null} />
+    </>
+  );
+
+  const footer = (
+    <>
+      <SidebarButton onClick={handleReset}>New analysis</SidebarButton>
+      <SidebarButton emphasis="subtle" onClick={handleLogoutClick}>Sign out</SidebarButton>
+    </>
+  );
+
+  const breadcrumb = [
+    { label: currentUser?.company_name ?? 'Dashboard' },
+    { label: summary?.website.domain ?? '…' },
+    { label: TAB_TITLES[activeTab] },
   ];
-  const getStepStatus = (stepId: string): 'done' | 'active' | 'pending' => {
-    if (state === 'done') {
-      if (stepId === 'strategy') return phase3HasData ? 'done' : (phase3Loading ? 'active' : 'pending');
-      return 'done';
-    }
-    const stateIdx = pipelineOrder.indexOf(state);
-    if (stepId === 'submitted')  return stateIdx >= 0 ? 'done' : 'pending';
-    if (stepId === 'crawling')   return stateIdx > 1 ? 'done' : stateIdx === 1 ? 'active' : 'pending';
-    if (stepId === 'processing') return stateIdx > 2 ? 'done' : (stateIdx === 2 || stateIdx === 3) ? 'active' : 'pending';
-    if (stepId === 'analysis')   return stateIdx === 4 ? 'active' : stateIdx > 4 ? 'done' : 'pending';
-    if (stepId === 'strategy')   return phase3Loading ? 'active' : phase3HasData ? 'done' : 'pending';
-    return 'pending';
-  };
+
+  const topbarRight = summary ? (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+      <TopbarStatStrip stats={[
+        { label: 'Pages',    value: summary.summary.total_pages },
+        { label: 'Words',    value: `${(summary.summary.total_words / 1000).toFixed(0)}k` },
+        { label: 'Entities', value: intelligence?.entity_count ?? '—' },
+      ]} />
+      <ThemeToggle />
+    </div>
+  ) : (
+    <ThemeToggle />
+  );
 
   return (
-    <div style={{ maxWidth: 1100, margin: '0 auto', padding: '32px 24px', fontFamily: 'system-ui, sans-serif' }}>
-
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 32 }}>
-        <div>
-          <h1 style={{ margin: '0 0 4px', fontSize: 24, fontWeight: 700, color: '#1e293b' }}>AI SEO Operating System</h1>
-          {currentUser && (
-            <p style={{ margin: 0, color: '#64748b', fontSize: 14 }}>
-              {currentUser.company_name} · {currentUser.email}
-            </p>
-          )}
-        </div>
-        <button onClick={handleLogoutClick}
-          style={{ padding: '7px 16px', fontSize: 13, backgroundColor: 'transparent', color: '#64748b', border: '1px solid #e2e8f0', borderRadius: 7, cursor: 'pointer' }}>
-          Sign out
-        </button>
-      </div>
-
-      {/* URL Submit form (idle state) */}
-      {state === 'idle' && (
-        <form onSubmit={handleSubmit} style={{ display: 'flex', gap: 10, marginBottom: 32 }}>
-          <input
-            type="text" value={url} onChange={e => setUrl(e.target.value)}
-            placeholder="https://yourwebsite.com"
-            style={{ flex: 1, padding: '12px 16px', fontSize: 15, border: '1px solid #e2e8f0', borderRadius: 8, outline: 'none' }}
-          />
-          <button type="submit"
-            style={{ padding: '12px 24px', fontSize: 15, fontWeight: 600, backgroundColor: '#2563eb', color: 'white', border: 'none', borderRadius: 8, cursor: 'pointer' }}>
-            Analyse
-          </button>
-        </form>
+    <DashboardShell
+      brand="AI SEO OS"
+      brandSubtitle={currentUser?.company_name ?? undefined}
+      websiteInfo={websiteInfo}
+      pipelineStatus={pipelineStatus}
+      tabs={TABS}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      footer={footer}
+      breadcrumb={breadcrumb}
+      topbarRight={topbarRight}
+      error={state === 'error' ? error : null}
+    >
+      {summary && activeTab === 'overview' && (
+        <OverviewTab
+          summary={summary}
+          intelligence={intelligence}
+          aiReadiness={aiReadiness}
+          authority={authority}
+          funnelRisk={funnelRisk}
+          strategicGaps={strategicGaps}
+          entityOptimization={entityOptimization}
+          contentPlan={contentPlan}
+          strategy={strategy}
+          onJumpToTab={setActiveTab}
+        />
       )}
-
-      {/* Pipeline Progress */}
-      {isProcessing && (
-        <div style={{ marginBottom: 32, padding: '20px 24px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-            <span style={{ fontSize: 14, fontWeight: 600, color: '#1e293b' }}>Pipeline Running</span>
-            <span style={{ fontSize: 13, color: '#64748b' }}>{Math.round(progress)}%</span>
-          </div>
-          <div style={{ width: '100%', height: 6, backgroundColor: '#e2e8f0', borderRadius: 99, marginBottom: 20 }}>
-            <div style={{ width: `${progress}%`, height: '100%', backgroundColor: state === 'analyzing' ? '#7c3aed' : '#2563eb', borderRadius: 99, transition: 'width 0.5s ease' }} />
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {PIPELINE_STEPS.map(step => {
-              const status = getStepStatus(step.id);
-              return (
-                <div key={step.id} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <div style={{
-                    width: 28, height: 28, borderRadius: '50%', flexShrink: 0,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700,
-                    backgroundColor: status === 'done' ? '#dcfce7' : status === 'active' ? '#dbeafe' : '#f1f5f9',
-                    color: status === 'done' ? '#15803d' : status === 'active' ? '#2563eb' : '#94a3b8',
-                    border: `2px solid ${status === 'done' ? '#86efac' : status === 'active' ? '#93c5fd' : '#e2e8f0'}`,
-                  }}>
-                    {status === 'done' ? '✓' : status === 'active' ? '⟳' : '·'}
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: status === 'pending' ? '#94a3b8' : '#1e293b' }}>{step.label}</div>
-                    {status === 'active' && <div style={{ fontSize: 11, color: '#64748b', marginTop: 1 }}>{step.desc}</div>}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+      {summary && activeTab === 'intelligence' && (
+        <IntelligenceTab
+          intelligence={intelligence}
+          entityOptimization={entityOptimization}
+          websiteId={websiteId}
+          onRefreshIntelligence={async () => {
+            if (!websiteId) return;
+            setIntelligence(await getIntelligence(websiteId));
+            const eo = await getEntityOptimization(websiteId);
+            if (eo) setEntityOptimization(eo);
+          }}
+          onResumePipeline={async () => {
+            if (!websiteId) return;
+            try {
+              setState('analyzing'); setStatusText('Resuming...');
+              await resumePipeline(websiteId);
+              setIntelligence(await pollIntelligence(websiteId));
+              setState('done'); setStatusText('Complete!');
+            } catch (e) {
+              setState('error'); setError(e instanceof Error ? e.message : 'Resume failed');
+            }
+          }}
+        />
       )}
-
-      {/* Error */}
-      {state === 'error' && (
-        <div style={{ padding: 16, backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, marginBottom: 24 }}>
-          <strong style={{ color: '#dc2626' }}>Error: </strong>{error}
-          <button onClick={handleReset} style={{ marginLeft: 12, fontSize: 13, color: '#2563eb', background: 'none', border: 'none', cursor: 'pointer' }}>
-            Try again
-          </button>
-        </div>
+      {summary && activeTab === 'authority' && (
+        <AuthorityTab
+          authority={authority}
+          funnelRisk={funnelRisk}
+          phase3HasData={phase3HasData}
+          phase3Loading={phase3Loading}
+          onRunPhase3={handleRunPhase3}
+          onRefresh={() => websiteId && loadPhase3Data(websiteId)}
+        />
       )}
-
-      {/* Dashboard */}
-      {state === 'done' && summary && (
-        <div>
-          {/* Website header */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, padding: '16px 20px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10 }}>
-            <div>
-              <h2 style={{ margin: '0 0 4px', fontSize: 20 }}>{summary.website.domain}</h2>
-              <a href={summary.website.root_url} target="_blank" rel="noreferrer" style={{ fontSize: 13, color: '#2563eb' }}>
-                {summary.website.root_url}
-              </a>
-            </div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              {intelligence?.analysis_ready && (
-                <div style={{ padding: '6px 14px', backgroundColor: '#dcfce7', border: '1px solid #86efac', borderRadius: 99, fontSize: 13, fontWeight: 600, color: '#15803d' }}>
-                  ✓ Phase 2 Complete
-                </div>
-              )}
-              {phase3HasData && (
-                <div style={{ padding: '6px 14px', backgroundColor: '#ede9fe', border: '1px solid #c4b5fd', borderRadius: 99, fontSize: 13, fontWeight: 600, color: '#7c3aed' }}>
-                  ✓ Phase 3 Complete
-                </div>
-              )}
-              <button onClick={handleReset}
-                style={{ padding: '6px 14px', fontSize: 13, backgroundColor: 'transparent', color: '#64748b', border: '1px solid #e2e8f0', borderRadius: 7, cursor: 'pointer' }}>
-                New analysis
-              </button>
-            </div>
-          </div>
-
-          {/* Tab Navigation */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 0, marginBottom: 24, borderBottom: '2px solid #e2e8f0' }}>
-            {TABS.map(({ key, label, badge }) => (
-              <button key={key} onClick={() => setActiveTab(key)}
-                style={{
-                  padding: '10px 18px', fontSize: 13, fontWeight: 500,
-                  background: 'none', border: 'none', cursor: 'pointer',
-                  borderBottom: activeTab === key ? '2px solid #2563eb' : '2px solid transparent',
-                  color: activeTab === key ? '#2563eb' : '#64748b',
-                  marginBottom: -2, whiteSpace: 'nowrap',
-                }}
-              >
-                {label}
-                {badge != null && badge > 0 && (
-                  <span style={{
-                    marginLeft: 5, padding: '1px 6px',
-                    backgroundColor: activeTab === key ? '#dbeafe' : '#f1f5f9',
-                    color: activeTab === key ? '#1d4ed8' : '#475569',
-                    borderRadius: 99, fontSize: 11, fontWeight: 600,
-                  }}>{badge}</span>
-                )}
-              </button>
-            ))}
-          </div>
-
-          {/* Tab content */}
-          {activeTab === 'overview' && (
-            <OverviewTab summary={summary} intelligence={intelligence} />
-          )}
-          {activeTab === 'intelligence' && (
-            <IntelligenceTab
-              intelligence={intelligence}
-              websiteId={websiteId}
-              onRefreshIntelligence={async () => { if (websiteId) setIntelligence(await getIntelligence(websiteId)); }}
-              onResumePipeline={async () => {
-                if (!websiteId) return;
-                try {
-                  setState('analyzing'); setStatusText('Resuming...');
-                  await resumePipeline(websiteId);
-                  setIntelligence(await pollIntelligence(websiteId));
-                  setState('done'); setStatusText('Complete!');
-                } catch (e) {
-                  setState('error'); setError(e instanceof Error ? e.message : 'Resume failed');
-                }
-              }}
-            />
-          )}
-          {activeTab === 'entities' && <EntitiesTab intelligence={intelligence} />}
-          {activeTab === 'topics' && (
-            <TopicsTab
-              topics={topics}
-              websiteId={websiteId}
-              onRefresh={async () => { if (websiteId) setTopics(await getTopics(websiteId)); }}
-            />
-          )}
-          {activeTab === 'authority' && (
-            <AuthorityTab
-              authority={authority}
-              phase3HasData={phase3HasData}
-              phase3Loading={phase3Loading}
-              onRunPhase3={handleRunPhase3}
-              onRefresh={() => websiteId && loadPhase3Data(websiteId)}
-            />
-          )}
-          {activeTab === 'gaps' && (
-            <GapsTab
-              contentGaps={contentGaps}
-              phase3HasData={phase3HasData}
-              phase3Loading={phase3Loading}
-              gapFilter={gapFilter}
-              onFilterChange={partial => setGapFilter(f => ({ ...f, ...partial }))}
-              onRunPhase3={handleRunPhase3}
-              onRefresh={async () => { if (websiteId) setContentGaps(await getContentGaps(websiteId)); }}
-              websiteId={websiteId}
-            />
-          )}
-          {activeTab === 'links' && (
-            <LinksTab
-              linkSuggestions={linkSuggestions}
-              phase3HasData={phase3HasData}
-              phase3Loading={phase3Loading}
-              onRunPhase3={handleRunPhase3}
-              onRefresh={async () => { if (websiteId) setLinkSuggestions(await getLinkSuggestions(websiteId)); }}
-              websiteId={websiteId}
-            />
-          )}
-          {activeTab === 'strategy' && (
-            <StrategyTab
-              strategy={strategy}
-              phase3HasData={phase3HasData}
-              phase3Loading={phase3Loading}
-              onRunPhase3={handleRunPhase3}
-              onRefresh={async () => { if (websiteId) setStrategy(await getSeoStrategy(websiteId)); }}
-              websiteId={websiteId}
-            />
-          )}
-          {activeTab === 'plan' && (
-            <PlanTab
-              contentPlan={contentPlan}
-              phase3HasData={phase3HasData}
-              phase3Loading={phase3Loading}
-              onRunPhase3={handleRunPhase3}
-              onRefresh={async () => { if (websiteId) setContentPlan(await getContentPlan(websiteId)); }}
-              websiteId={websiteId}
-            />
-          )}
-          {activeTab === 'audit' && (
-            <AuditTab
-              seoAudit={seoAudit}
-              auditRunning={auditRunning}
-              websiteId={websiteId}
-              error={error}
-              onRunAudit={handleRunAudit}
-              onRefreshAudit={async () => { if (websiteId) { const d = await getSeoAudit(websiteId); if (d) setSeoAudit(d); } }}
-            />
-          )}
-        </div>
+      {summary && activeTab === 'gaps' && (
+        <GapsTab
+          contentGaps={contentGaps}
+          strategicGaps={strategicGaps}
+          phase3HasData={phase3HasData}
+          phase3Loading={phase3Loading}
+          gapFilter={gapFilter}
+          onFilterChange={partial => setGapFilter(f => ({ ...f, ...partial }))}
+          onRunPhase3={handleRunPhase3}
+          onRefresh={async () => {
+            if (!websiteId) return;
+            setContentGaps(await getContentGaps(websiteId));
+            const sg = await getStrategicContentGaps(websiteId);
+            if (sg) setStrategicGaps(sg);
+          }}
+          websiteId={websiteId}
+        />
       )}
-    </div>
+      {summary && activeTab === 'strategy' && (
+        <StrategyTab
+          strategy={strategy}
+          phase3HasData={phase3HasData}
+          phase3Loading={phase3Loading}
+          onRunPhase3={handleRunPhase3}
+          onRefresh={async () => { if (websiteId) setStrategy(await getSeoStrategy(websiteId)); }}
+          websiteId={websiteId}
+        />
+      )}
+      {summary && activeTab === 'plan' && (
+        <PlanTab
+          contentPlan={contentPlan}
+          phase3HasData={phase3HasData}
+          phase3Loading={phase3Loading}
+          onRunPhase3={handleRunPhase3}
+          onRefresh={async () => { if (websiteId) setContentPlan(await getContentPlan(websiteId)); }}
+          websiteId={websiteId}
+        />
+      )}
+      {summary && activeTab === 'ai_readiness' && (
+        <AiReadinessTab
+          aiReadiness={aiReadiness}
+          websiteId={websiteId}
+          onRefresh={async () => { if (websiteId) { const d = await getAiReadiness(websiteId); if (d) setAiReadiness(d); } }}
+        />
+      )}
+    </DashboardShell>
   );
 }

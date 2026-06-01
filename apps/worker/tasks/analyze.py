@@ -24,6 +24,7 @@ from core.database.models import (
     Website,
     Topic,
     PageTopic,
+    EntityOptimizationPlan,
 )
 from core.logging import get_logger
 
@@ -228,11 +229,30 @@ def start_analysis(self, website_id: str) -> dict:
                     conversion_goals=analysis.get("conversion_goals"),
                     core_offers=analysis.get("core_offers"),
                     raw_analysis=analysis.get("raw_analysis"),
+                    # Phase 3 — AEO/GEO fields
+                    entity_type=analysis.get("entity_type"),
+                    ai_search_query_types=analysis.get("ai_search_query_types"),
+                    citation_content_types=analysis.get("citation_content_types"),
+                    brand_entity_strength=analysis.get("brand_entity_strength"),
+                    brand_entity_strength_reason=analysis.get("brand_entity_strength_reason"),
+                    ai_protected_query_types=analysis.get("ai_protected_query_types"),
                 )
                 session.add(bu)
                 session.commit()
 
         logger.info("Business understanding analysis complete", website_id=website_id)
+
+        # 6.5 Entity Optimization Plan (spec Module 3) — Phase 3 AEO/GEO.
+        # Runs entity gap analysis (LLM), brand entity plan (LLM), and homepage
+        # Organization JSON-LD (rule-based). Best-effort; non-fatal on failure.
+        try:
+            _run_entity_optimization(engine, website_id)
+        except Exception as exc:
+            logger.warning(
+                "Entity optimization step failed (non-fatal)",
+                website_id=website_id,
+                error=str(exc),
+            )
 
         # 7. Intent classification (rule-based, fast, all pages)
         from modules.classification.intent_classifier import IntentClassifier
@@ -369,6 +389,26 @@ def start_analysis(self, website_id: str) -> dict:
 
         logger.info("Topics saved", topic_count=len(site_topics))
 
+        # 10. AI Readiness pass (rule-based, zero API cost) — spec Modules 1, 5, 10, 12.
+        #     Schema detection, content-structure metrics, per-page citability score,
+        #     site-wide E-E-A-T score, and a before/after progress snapshot.
+        from modules.ai_readiness.readiness_engine import AIReadinessEngine
+
+        ai_readiness_result: dict = {}
+        try:
+            with Session(engine) as session:
+                ai_readiness_result = AIReadinessEngine().run(
+                    session=session, website_id=uuid.UUID(website_id)
+                )
+            logger.info(
+                "AI readiness pass complete",
+                website_id=website_id,
+                **{k: v for k, v in ai_readiness_result.items() if k != "metrics"},
+            )
+        except Exception as exc:
+            # Non-fatal: rule-based readiness shouldn't block the rest of the pipeline.
+            logger.error("AI readiness pass failed", website_id=website_id, error=str(exc))
+
         result = {
             "status": "completed",
             "website_id": website_id,
@@ -378,6 +418,9 @@ def start_analysis(self, website_id: str) -> dict:
             "intent_counts": intent_counts,
             "funnel_counts": funnel_counts,
             "topics_created": len(site_topics),
+            "ai_readiness": {
+                k: v for k, v in ai_readiness_result.items() if k != "metrics"
+            },
         }
         logger.info("Analysis pipeline complete", **result)
 
@@ -397,3 +440,155 @@ def start_analysis(self, website_id: str) -> dict:
         raise self.retry(exc=exc, countdown=120)
     finally:
         engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# Entity Optimization (spec Module 3) — Phase 3 helper
+# ---------------------------------------------------------------------------
+
+def _run_entity_optimization(engine, website_id: str) -> None:
+    """
+    Build the Entity Optimization Plan for a website:
+      - Entity gap analysis (LLM, gpt-4.1-mini)
+      - Brand entity strengthening plan (LLM, gpt-4.1-mini)
+      - Homepage Organization JSON-LD (rule-based, zero cost)
+
+    Persists one row to entity_optimization_plans (upsert).
+    """
+    from modules.entity_optimization import (
+        EntityGapAnalyzer,
+        BrandEntityPlanner,
+        build_homepage_org_schema,
+    )
+
+    wid = uuid.UUID(website_id)
+
+    with Session(engine) as session:
+        bu = session.query(BusinessUnderstanding).filter(
+            BusinessUnderstanding.website_id == wid
+        ).one_or_none()
+        website = session.query(Website).filter(Website.id == wid).one_or_none()
+        homepage = (
+            session.query(Page)
+            .filter(Page.website_id == wid, Page.page_classification == "homepage")
+            .order_by(Page.depth.asc(), Page.created_at.asc())
+            .first()
+        )
+        # Fallback — use root_url page if no classified homepage
+        if homepage is None and website is not None:
+            homepage = (
+                session.query(Page)
+                .filter(Page.website_id == wid)
+                .order_by(Page.depth.asc(), Page.created_at.asc())
+                .first()
+            )
+
+        existing_entities = [
+            {"entity_name": e.entity_name, "entity_type": e.entity_type}
+            for e in session.query(Entity).filter(Entity.website_id == wid).all()
+        ]
+
+        # Aggregate signals — same approach as eeat_signals
+        all_pages = session.query(Page).filter(Page.website_id == wid).all()
+        from modules.ai_readiness.eeat_signals import extract_page_eeat_signals
+
+        page_signals = [
+            extract_page_eeat_signals(
+                classification=p.page_classification,
+                url=p.url,
+                title=p.title,
+                extracted_text=p.extracted_text,
+                has_author_byline=bool(p.has_author_byline),
+            )
+            for p in all_pages
+        ]
+        has_about = any(s.get("is_about_page") for s in page_signals)
+        about_word_count = max(
+            (s.get("word_count", 0) for s in page_signals if s.get("is_about_page")),
+            default=0,
+        )
+        has_team = any(s.get("is_team_page") for s in page_signals)
+        has_contact = any(s.get("is_contact_page") for s in page_signals)
+        contact_page_url = next(
+            (p.url for p, s in zip(all_pages, page_signals) if s.get("is_contact_page")),
+            None,
+        )
+        has_org_schema_on_homepage = bool(homepage and homepage.has_organization_schema)
+
+    if bu is None or homepage is None:
+        logger.info(
+            "Entity optimization skipped — missing business_understanding or homepage",
+            website_id=website_id,
+        )
+        return
+
+    raw = bu.raw_analysis or {}
+    industry_vertical = raw.get("industry_vertical") if isinstance(raw, dict) else None
+    brand_name = (
+        (raw.get("brand_name") if isinstance(raw, dict) else None)
+        or (homepage.title or "").split("|")[0].split("-")[0].strip()
+        or website.domain if website else "Site"
+    )
+    description = (
+        homepage.meta_description
+        or homepage.first_paragraph_text
+        or bu.target_audience
+        or ""
+    )
+
+    # 1) Entity gap analysis (LLM)
+    gap_analyzer = EntityGapAnalyzer()
+    entity_gaps = gap_analyzer.analyze(
+        business_model=bu.business_model,
+        industry_vertical=industry_vertical,
+        entity_type=bu.entity_type,
+        core_offers=bu.core_offers or [],
+        existing_entities=existing_entities,
+    )
+
+    # 2) Brand entity plan (LLM)
+    brand_planner = BrandEntityPlanner()
+    brand_plan = brand_planner.plan(
+        brand_entity_strength=bu.brand_entity_strength,
+        brand_entity_strength_reason=bu.brand_entity_strength_reason,
+        entity_type=bu.entity_type,
+        business_model=bu.business_model,
+        industry_vertical=industry_vertical,
+        has_about_page=has_about,
+        about_page_word_count=about_word_count,
+        has_team_page=has_team,
+        has_contact_page=has_contact,
+        has_organization_schema_on_homepage=has_org_schema_on_homepage,
+    )
+
+    # 3) Homepage Organization JSON-LD (rule-based, zero cost)
+    homepage_schema = build_homepage_org_schema(
+        entity_type=bu.entity_type,
+        brand_name=brand_name,
+        homepage_url=homepage.url,
+        description=description,
+        contact_page_url=contact_page_url,
+    )
+
+    # Persist (upsert)
+    with Session(engine) as session:
+        session.query(EntityOptimizationPlan).filter(
+            EntityOptimizationPlan.website_id == wid
+        ).delete(synchronize_session=False)
+        session.commit()
+        session.add(EntityOptimizationPlan(
+            website_id=wid,
+            entity_gaps=entity_gaps,
+            brand_plan=brand_plan,
+            homepage_org_schema=homepage_schema,
+        ))
+        session.commit()
+
+    logger.info(
+        "Entity optimization plan saved",
+        website_id=website_id,
+        missing_entities=len(entity_gaps.get("missing_entities", [])),
+        weak_entities=len(entity_gaps.get("weakly_defined_entities", [])),
+        brand_recommendations=len(brand_plan.get("recommendations", [])),
+        homepage_schema_type=homepage_schema.get("schema_type"),
+    )

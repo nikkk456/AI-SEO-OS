@@ -31,34 +31,49 @@ logger = get_logger(__name__)
 MAX_WEEKS = 12          # plan horizon
 MAX_ITEMS_PER_WEEK = 2  # content pieces per week
 
-PLAN_SYSTEM = """You are a content strategist and SEO planner.
-Given a list of content items — each with a real target keyword, monthly search volume,
-keyword difficulty (0–100), and CPC — assign each a week number and write a
-compelling, search-intent-aligned headline that NATURALLY INCLUDES the target keyword.
+PLAN_SYSTEM = """You are a content strategist and AEO/GEO planner (Answer Engine Optimisation).
+Given a list of content items — each with a target keyword, monthly volume, KD, CPC — you must:
+  1. Assign each item a week_number and write a click-worthy headline naturally including the keyword.
+  2. Produce per-piece AEO fields that tell the writer EXACTLY what to ship.
 
-Return ONLY a valid JSON object with a single key "plan" containing the array:
+Return ONLY a valid JSON object — `{ "plan": [...] }` — where each item is:
 {
-  "plan": [
-    {
-      "week_number": 1,
-      "content_title": "SEO headline that targets the keyword",
-      "content_type": "pillar|supporting|faq|comparison|case_study",
-      "target_topic": "parent topic name",
-      "target_funnel_stage": "TOFU|MOFU|BOFU",
-      "target_intent": "informational|commercial|transactional|navigational",
-      "priority": 1,
-      "rationale": "one sentence: mention the keyword, its monthly volume, and why it matters"
-    }
-  ]
+  "week_number": 1,
+  "content_title": "SEO headline that targets the keyword",
+  "content_type": "pillar | supporting | faq | comparison | case_study",
+  "target_topic": "parent topic name",
+  "target_funnel_stage": "TOFU | MOFU | BOFU",
+  "target_intent": "informational | commercial | transactional | navigational",
+  "priority": 1,
+  "rationale": "one sentence: keyword, monthly volume, and why it matters",
+
+  "aeo_content_format": "comparison | research | how_to | case_study | opinion | local | data_driven | news | guide | faq",
+  "zero_click_risk": "high | medium | low",
+  "schema_to_implement": ["Article | FAQPage | HowTo | Product | Review | NewsArticle  — pick 1-3 most relevant"],
+  "answer_first_opening_suggestion": "the EXACT first paragraph of the article (40–80 words, answer-first, no fluff)",
+  "faq_questions_to_include": [
+    {"question": "real searchable question?", "answer": "1-2 sentence direct answer"}
+  ],
+  "author_signal_needed": true,
+  "author_signal_reason": "ONE sentence — why this topic needs E-E-A-T author signal (e.g. YMYL, expert opinion)",
+  "estimated_citability_score_target": 78
 }
 
 Rules:
-- Title MUST include or closely match the target keyword — make it click-worthy
-- High-volume, low-difficulty keywords should be scheduled earlier (weeks 1–4)
-- High CPC (>$2) keywords indicate commercial intent — prioritise MOFU/BOFU placement
-- If volume is null or 0, schedule later and note low demand in rationale
-- week_number must be 1–12; priority is an integer (1 = highest) within each week
-- Distribute TOFU/MOFU/BOFU across weeks to build a complete funnel"""
+- Title MUST include or closely match the target keyword — make it click-worthy.
+- High-volume, low-difficulty keywords get earlier weeks (1–4).
+- High CPC (>$2) → MOFU/BOFU placement.
+- week_number must be 1–12; priority is an integer (1 = highest) within each week.
+- Distribute TOFU/MOFU/BOFU across weeks to build a complete funnel.
+
+AEO RULES (Phase 3 — non-negotiable):
+- answer_first_opening_suggestion MUST be a complete, ready-to-paste paragraph that opens with a direct answer.
+  Bad: "In this article we'll discuss..."  Good: "Cricket scoring on mobile takes 4 steps: enter the over, log each ball..."
+- faq_questions_to_include MUST be 2–3 questions a real user would type into Google in this niche, each with a 1–2 sentence answer.
+- author_signal_needed = true for YMYL / expert topics / opinion / case studies; false for purely instructional/factual.
+- estimated_citability_score_target should be 65+ for citation-aimed pieces; 40-65 for click-protected pieces.
+- schema_to_implement MUST pair with the format: HowTo for how_to, FAQPage for faq, NewsArticle for news, Product for product reviews, etc.
+- zero_click_risk='high' is acceptable IF the format is built to be cited (research, how-to, data-driven). It is NOT acceptable for a generic guide."""
 
 
 class ContentPlanEngine:
@@ -443,25 +458,80 @@ def _validate_plan(items: list[dict]) -> list[dict]:
     valid_content_types = {"pillar", "supporting", "faq", "comparison", "case_study"}
     valid_funnels = {"TOFU", "MOFU", "BOFU"}
     valid_intents = {"informational", "commercial", "transactional", "navigational"}
+    valid_aeo_formats = {
+        "comparison", "research", "how_to", "case_study", "opinion",
+        "local", "data_driven", "news", "guide", "faq",
+    }
+    valid_zc_risk = {"high", "medium", "low"}
+    valid_schemas = {
+        "Article", "FAQPage", "HowTo", "NewsArticle", "Product",
+        "Review", "BreadcrumbList", "Organization",
+    }
 
     cleaned = []
     for item in items:
-        cleaned.append(
-            {
-                "week_number": max(1, min(int(item.get("week_number", 1)), MAX_WEEKS)),
-                "content_title": str(item.get("content_title", "Untitled"))[:512],
-                "content_type": item.get("content_type", "supporting")
-                if item.get("content_type") in valid_content_types
-                else "supporting",
-                "target_topic": str(item.get("target_topic", ""))[:256],
-                "target_funnel_stage": item.get("target_funnel_stage", "TOFU")
-                if item.get("target_funnel_stage") in valid_funnels
-                else "TOFU",
-                "target_intent": item.get("target_intent", "informational")
-                if item.get("target_intent") in valid_intents
-                else "informational",
-                "priority": max(1, int(item.get("priority", 1))),
-                "rationale": str(item.get("rationale", ""))[:2048],
-            }
+        # --- legacy fields ---
+        row: dict = {
+            "week_number": max(1, min(int(item.get("week_number", 1)), MAX_WEEKS)),
+            "content_title": str(item.get("content_title", "Untitled"))[:512],
+            "content_type": item.get("content_type", "supporting")
+            if item.get("content_type") in valid_content_types
+            else "supporting",
+            "target_topic": str(item.get("target_topic", ""))[:256],
+            "target_funnel_stage": item.get("target_funnel_stage", "TOFU")
+            if item.get("target_funnel_stage") in valid_funnels
+            else "TOFU",
+            "target_intent": item.get("target_intent", "informational")
+            if item.get("target_intent") in valid_intents
+            else "informational",
+            "priority": max(1, int(item.get("priority", 1))),
+            "rationale": str(item.get("rationale", ""))[:2048],
+        }
+
+        # --- Phase 3 Module 12 AEO fields ---
+        fmt = (item.get("aeo_content_format") or "").strip().lower()
+        row["aeo_content_format"] = fmt if fmt in valid_aeo_formats else None
+
+        zc = (item.get("zero_click_risk") or "").strip().lower()
+        row["zero_click_risk"] = zc if zc in valid_zc_risk else None
+
+        schemas = item.get("schema_to_implement") or []
+        if isinstance(schemas, list):
+            row["schema_to_implement"] = [s for s in schemas if s in valid_schemas][:3]
+        else:
+            row["schema_to_implement"] = []
+
+        row["answer_first_opening_suggestion"] = (
+            str(item.get("answer_first_opening_suggestion", ""))[:1200] or None
         )
+
+        faqs = item.get("faq_questions_to_include") or []
+        if isinstance(faqs, list):
+            clean_faqs = []
+            for f in faqs[:5]:
+                if not isinstance(f, dict):
+                    continue
+                q = str(f.get("question", "")).strip()[:400]
+                a = str(f.get("answer", "")).strip()[:600]
+                if q and a:
+                    clean_faqs.append({"question": q, "answer": a})
+            row["faq_questions_to_include"] = clean_faqs
+        else:
+            row["faq_questions_to_include"] = []
+
+        ans = item.get("author_signal_needed")
+        row["author_signal_needed"] = bool(ans) if ans is not None else None
+        row["author_signal_reason"] = (
+            str(item.get("author_signal_reason", ""))[:600] or None
+        )
+
+        target = item.get("estimated_citability_score_target")
+        try:
+            row["estimated_citability_score_target"] = (
+                max(0, min(int(target), 100)) if target is not None else None
+            )
+        except (TypeError, ValueError):
+            row["estimated_citability_score_target"] = None
+
+        cleaned.append(row)
     return cleaned

@@ -106,7 +106,8 @@ class PageFetcher:
 
     def _extract_links(self, soup: BeautifulSoup, base_url: str) -> tuple[list[str], list[str]]:
         """Extract and categorize links as internal or external."""
-        base_domain = urlparse(base_url).netloc
+        base_netloc = urlparse(base_url).netloc.lower()
+        base_bare = base_netloc[4:] if base_netloc.startswith("www.") else base_netloc
         internal: list[str] = []
         external: list[str] = []
 
@@ -121,7 +122,9 @@ class PageFetcher:
             if parsed.scheme not in ("http", "https"):
                 continue
 
-            if parsed.netloc == base_domain:
+            link_bare = parsed.netloc.lower()
+            link_bare = link_bare[4:] if link_bare.startswith("www.") else link_bare
+            if link_bare == base_bare:
                 internal.append(absolute)
             else:
                 external.append(absolute)

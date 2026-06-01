@@ -20,6 +20,8 @@ from core.database.models import (
     InternalLinkSuggestion,
     ContentPlan,
     Page,
+    StrategicContentGaps,
+    FunnelRiskReport,
 )
 from core.logging import get_logger
 
@@ -49,9 +51,20 @@ async def get_authority_scores(
     )
     scores = scores_r.scalars().all()
 
+    # Phase 3 Module 4 — Zone Matrix summary (counts per zone for the FE grid)
+    zone_counts = {"A": 0, "B": 0, "C": 0, "D": 0}
+    for s in scores:
+        if s.zone in zone_counts:
+            zone_counts[s.zone] += 1
+    zones_computed = any(s.zone for s in scores)
+
     return {
         "website_id": str(website_id),
         "topics_scored": len(scores),
+        "zone_matrix": {
+            "computed": zones_computed,
+            "counts": zone_counts,
+        },
         "authority_scores": [
             {
                 "topic_id": str(s.topic_id) if s.topic_id else None,
@@ -71,6 +84,11 @@ async def get_authority_scores(
                 "missing_subtopics": s.missing_subtopics or [],
                 "weak_pages": s.weak_pages or [],
                 "llm_assessment": s.llm_assessment,
+                # Phase 3 Module 4 — Zone Matrix
+                "zone": s.zone,
+                "zone_reason": s.zone_reason,
+                "citability_potential": s.citability_potential,
+                "action_priority": s.action_priority,
                 "computed_at": s.computed_at.isoformat() if s.computed_at else None,
             }
             for s in scores
@@ -134,6 +152,129 @@ async def get_content_gaps(
             }
             for g in gaps_sorted
         ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /{website_id}/strategic-content-gaps  (Phase 3 Module 8)
+# ---------------------------------------------------------------------------
+
+@router.get("/{website_id}/strategic-content-gaps")
+async def get_strategic_content_gaps(
+    website_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    Return the three LLM-generated strategic gap buckets:
+      - ai_citation_gaps  : topics to build for AI citation
+      - click_worthy_gaps : topics with low zero-click risk
+      - quick_win_gaps    : page-level fixes for existing URLs
+
+    Always 200. Returns `computed: false` with empty lists if the LLM pass
+    hasn't run yet (FE renders an empty state).
+    """
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    row_r = await db.execute(
+        select(StrategicContentGaps).where(StrategicContentGaps.website_id == website_id)
+    )
+    row = row_r.scalar_one_or_none()
+
+    if row is None:
+        return {
+            "website_id": str(website_id),
+            "computed": False,
+            "summary": "",
+            "ai_citation_gaps": [],
+            "click_worthy_gaps": [],
+            "quick_win_gaps": [],
+            "computed_at": None,
+        }
+
+    return {
+        "website_id": str(website_id),
+        "computed": True,
+        "summary": row.summary or "",
+        "ai_citation_gaps": row.ai_citation_gaps or [],
+        "click_worthy_gaps": row.click_worthy_gaps or [],
+        "quick_win_gaps": row.quick_win_gaps or [],
+        "computed_at": row.computed_at.isoformat() if row.computed_at else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /{website_id}/funnel-risk  (Phase 3 Module 7)
+# ---------------------------------------------------------------------------
+
+@router.get("/{website_id}/funnel-risk")
+async def get_funnel_risk(
+    website_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    Return the Funnel/TOFU Risk Report:
+      - rule-based counts of TOFU/MOFU/BOFU pages + risk subsets
+      - LLM-generated TOFU action plan (4 URL buckets)
+      - MOFU/BOFU protection score + reasoning
+
+    Always 200. `computed: false` with zero counts if the worker hasn't run yet.
+    """
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    row_r = await db.execute(
+        select(FunnelRiskReport).where(FunnelRiskReport.website_id == website_id)
+    )
+    row = row_r.scalar_one_or_none()
+
+    if row is None:
+        return {
+            "website_id": str(website_id),
+            "computed": False,
+            "stats": {
+                "total_tofu_pages": 0,
+                "total_mofu_pages": 0,
+                "total_bofu_pages": 0,
+                "high_risk_tofu_pages": 0,
+                "tofu_citation_ready": 0,
+                "tofu_neither_citable_nor_click_worthy": 0,
+            },
+            "urgent_message": "",
+            "tofu_action_plan": {
+                "optimise_for_citation": [],
+                "add_unique_data_to_protect_clicks": [],
+                "rebuild_as_comparison": [],
+                "consolidate_or_remove": [],
+            },
+            "mofu_bofu_protection_score": None,
+            "mofu_bofu_reasoning": "",
+            "computed_at": None,
+        }
+
+    return {
+        "website_id": str(website_id),
+        "computed": True,
+        "stats": {
+            "total_tofu_pages": row.total_tofu_pages,
+            "total_mofu_pages": row.total_mofu_pages,
+            "total_bofu_pages": row.total_bofu_pages,
+            "high_risk_tofu_pages": row.high_risk_tofu_pages,
+            "tofu_citation_ready": row.tofu_citation_ready,
+            "tofu_neither_citable_nor_click_worthy": row.tofu_neither_citable_nor_click_worthy,
+        },
+        "urgent_message": row.urgent_message or "",
+        "tofu_action_plan": row.tofu_action_plan or {
+            "optimise_for_citation": [],
+            "add_unique_data_to_protect_clicks": [],
+            "rebuild_as_comparison": [],
+            "consolidate_or_remove": [],
+        },
+        "mofu_bofu_protection_score": row.mofu_bofu_protection_score,
+        "mofu_bofu_reasoning": row.mofu_bofu_reasoning or "",
+        "computed_at": row.computed_at.isoformat() if row.computed_at else None,
     }
 
 
@@ -273,6 +414,8 @@ async def get_seo_strategy(
         "news_insights": (analysis_payload or {}).get("news_insights") or [],
         "calendar_opportunities": (analysis_payload or {}).get("calendar_opportunities") or [],
         "funnel_distribution": (analysis_payload or {}).get("funnel_distribution"),
+        # Phase 3 Module 11 — Monthly Content Mix
+        "recommended_monthly_mix": (analysis_payload or {}).get("recommended_monthly_mix"),
         "recommendations": [
             {
                 "id": str(r.id),
@@ -283,6 +426,13 @@ async def get_seo_strategy(
                 "payload": r.payload,
                 "status": r.status,
                 "created_at": r.created_at.isoformat(),
+                # Phase 3 Module 11 — surface AEO fields at top level for FE convenience
+                "zero_click_risk": (r.payload or {}).get("zero_click_risk"),
+                "zero_click_risk_reason": (r.payload or {}).get("zero_click_risk_reason"),
+                "recommended_angle": (r.payload or {}).get("recommended_angle"),
+                "content_format": (r.payload or {}).get("content_format"),
+                "schema_to_implement": (r.payload or {}).get("schema_to_implement") or [],
+                "citation_vs_clicks": (r.payload or {}).get("citation_vs_clicks"),
             }
             for r in recs_sorted
         ],
@@ -331,6 +481,15 @@ async def get_content_plan(
                 "trend_score": plan.trend_score,
                 "related_keywords": plan.related_keywords or [],
                 "keyword_source": plan.keyword_source,
+                # Phase 3 Module 12 — AEO/GEO fields per content piece
+                "aeo_content_format": plan.aeo_content_format,
+                "zero_click_risk": plan.zero_click_risk,
+                "schema_to_implement": plan.schema_to_implement or [],
+                "answer_first_opening_suggestion": plan.answer_first_opening_suggestion,
+                "faq_questions_to_include": plan.faq_questions_to_include or [],
+                "author_signal_needed": plan.author_signal_needed,
+                "author_signal_reason": plan.author_signal_reason,
+                "estimated_citability_score_target": plan.estimated_citability_score_target,
             }
         )
 
