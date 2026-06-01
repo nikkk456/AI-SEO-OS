@@ -66,13 +66,13 @@ type ActiveTab =
   | 'gaps' | 'strategy' | 'plan' | 'ai_readiness';
 
 const TAB_TITLES: Record<ActiveTab, string> = {
-  overview:     'Overview',
-  intelligence: 'Intelligence',
-  authority:    'Authority',
-  gaps:         'Content Gaps',
-  strategy:     'Strategy',
-  plan:         'Content Plan',
-  ai_readiness: 'AI Readiness',
+  overview:     'Dashboard',
+  intelligence: 'Business Intel',
+  authority:    'Topical Authority',
+  gaps:         'Gap Analysis',
+  strategy:     'SEO Strategy',
+  plan:         'Content Roadmap',
+  ai_readiness: 'AEO Audit',
 };
 
 // ---------------------------------------------------------------------------
@@ -673,13 +673,13 @@ export default function DashboardPage() {
   // Tab list (Entities / Topics / Links hidden from client view)
   // -----------------------------------------------------------------------
   const TABS: ReadonlyArray<SidebarTab<ActiveTab>> = [
-    { key: 'overview',     label: 'Overview' },
-    { key: 'intelligence', label: 'Intelligence' },
-    { key: 'authority',    label: 'Authority',    badge: authority?.topics_scored },
-    { key: 'gaps',         label: 'Content Gaps', badge: contentGaps?.total_gaps },
-    { key: 'strategy',     label: 'Strategy',     badge: strategy?.total_recommendations },
-    { key: 'plan',         label: 'Content Plan', badge: contentPlan?.total_items },
-    { key: 'ai_readiness', label: 'AI Readiness', badge: aiReadiness?.citability_summary?.pages_scored },
+    { key: 'overview',     label: 'Dashboard' },
+    { key: 'intelligence', label: 'Business Intel' },
+    { key: 'authority',    label: 'Topical Authority', badge: authority?.topics_scored },
+    { key: 'gaps',         label: 'Gap Analysis',      badge: contentGaps?.total_gaps },
+    { key: 'strategy',     label: 'SEO Strategy',      badge: strategy?.total_recommendations },
+    { key: 'plan',         label: 'Content Roadmap',   badge: contentPlan?.total_items },
+    { key: 'ai_readiness', label: 'AEO Audit',         badge: aiReadiness?.citability_summary?.pages_scored },
   ];
 
   // ─── Loading splash ────────────────────────────────────────────────────────
