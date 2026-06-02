@@ -130,156 +130,315 @@ function PipelineStepper({
   };
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      backgroundColor: T.bg,
-      fontFamily: 'system-ui, sans-serif',
-      display: 'flex',
-      flexDirection: 'column',
-      color: T.textPrimary,
-    }}>
-      {/* Top bar */}
+    <>
+      <style>{`
+        @keyframes _ps_spin {
+          from { transform: rotate(0deg); }
+          to   { transform: rotate(360deg); }
+        }
+        @keyframes _ps_pulse {
+          0%, 100% { opacity: 1; }
+          50%       { opacity: 0.35; }
+        }
+        @keyframes _ps_shimmer {
+          0%   { transform: translateX(-120%) skewX(-15deg); }
+          100% { transform: translateX(220%)  skewX(-15deg); }
+        }
+        @keyframes _ps_fadein {
+          from { opacity: 0; transform: translateY(12px); }
+          to   { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes _ps_dot {
+          0%, 80%, 100% { transform: scale(0.5); opacity: 0.3; }
+          40%            { transform: scale(1);   opacity: 1; }
+        }
+      `}</style>
+
       <div style={{
-        padding: '16px 32px',
-        borderBottom: `1px solid ${T.border}`,
-        backgroundColor: T.topbar,
+        minHeight: '100vh',
+        backgroundColor: T.bg,
+        fontFamily: 'system-ui, -apple-system, sans-serif',
         display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
+        flexDirection: 'column',
+        color: T.textPrimary,
       }}>
-        <span style={{
-          fontSize: 12, fontWeight: 800, letterSpacing: '0.12em',
-          textTransform: 'uppercase', color: T.green,
-        }}>
-          AI SEO OS
-        </span>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <ThemeToggle />
-          <button onClick={onSignOut} style={{
-            padding: '6px 14px', fontSize: 13,
-            backgroundColor: 'transparent', color: T.textMuted,
-            border: `1px solid ${T.border}`, borderRadius: 7,
-            cursor: 'pointer',
-          }}>
-            Sign out
-          </button>
-        </div>
-      </div>
 
-      {/* Stepper card */}
-      <div style={{
-        flex: 1, display: 'flex',
-        alignItems: 'center', justifyContent: 'center',
-        padding: '40px 24px',
-      }}>
+        {/* ── Top bar ───────────────────────────────────────────── */}
         <div style={{
-          width: '100%', maxWidth: 520,
-          backgroundColor: 'var(--shell-bg-elevated, #111)',
-          border: `1px solid ${T.border}`,
-          borderRadius: 16,
-          padding: '36px 40px',
-          boxShadow: '0 4px 24px rgba(0,0,0,0.3)',
+          padding: '0 32px',
+          height: 56,
+          borderBottom: `1px solid ${T.border}`,
+          backgroundColor: T.topbar,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexShrink: 0,
         }}>
-          {/* Domain header */}
-          <div style={{ marginBottom: 28 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{
-              fontSize: 12, fontWeight: 600,
-              color: T.textMuted, textTransform: 'uppercase',
-              letterSpacing: '0.06em', marginBottom: 6,
-            }}>Analysing</div>
-            <div style={{ fontSize: 22, fontWeight: 700, color: T.textStrong }}>{domain}</div>
-          </div>
-
-          {/* Progress bar */}
-          <div style={{ marginBottom: 28 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-              <span style={{ fontSize: 12, color: T.textSecondary }}>
-                {statusText || 'Running pipeline...'}
-              </span>
-              <span style={{ fontSize: 12, fontWeight: 600, color: T.green }}>
-                {Math.round(progress)}%
-              </span>
-            </div>
-            <div style={{
-              width: '100%', height: 8,
-              backgroundColor: 'rgba(255,255,255,0.06)',
-              borderRadius: 99,
+              width: 28, height: 28, borderRadius: 7,
+              background: 'linear-gradient(135deg, #00d97e22, #00d97e44)',
+              border: '1px solid rgba(0,217,126,0.3)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
             }}>
-              <div style={{
-                width: `${Math.max(progress, 4)}%`, height: '100%',
-                borderRadius: 99,
-                background: `linear-gradient(90deg, ${T.green}, #34d399)`,
-                transition: 'width 0.6s ease',
-              }} />
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                <path d="M7 1.5C3.96 1.5 1.5 3.96 1.5 7S3.96 12.5 7 12.5 12.5 10.04 12.5 7 10.04 1.5 7 1.5z" stroke="#00d97e" strokeWidth="1.2"/>
+                <path d="M7 4v3l2 1.5" stroke="#00d97e" strokeWidth="1.2" strokeLinecap="round"/>
+              </svg>
             </div>
+            <span style={{
+              fontSize: 12, fontWeight: 800, letterSpacing: '0.14em',
+              textTransform: 'uppercase', color: T.green,
+            }}>
+              AI SEO OS
+            </span>
           </div>
 
-          {/* Steps */}
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            {steps.map((step, idx) => {
-              const status = getStatus(step.id);
-              const isLast = idx === steps.length - 1;
-              const circleColors = status === 'done'
-                ? { bg: 'rgba(0,217,126,0.12)', fg: T.green, border: T.green }
-                : status === 'active'
-                  ? { bg: 'rgba(0,217,126,0.08)', fg: T.green, border: 'rgba(0,217,126,0.5)' }
-                  : { bg: 'rgba(255,255,255,0.04)', fg: T.textMuted, border: T.border };
-              return (
-                <div key={step.id} style={{
-                  display: 'flex', gap: 16,
-                  paddingBottom: isLast ? 0 : 20,
-                  position: 'relative',
-                }}>
-                  {!isLast && (
-                    <div style={{
-                      position: 'absolute', left: 16, top: 32, bottom: 0, width: 2,
-                      backgroundColor: status === 'done' ? T.greenSofter : T.border,
-                    }} />
-                  )}
-                  <div style={{
-                    width: 32, height: 32, borderRadius: '50%',
-                    flexShrink: 0, zIndex: 1,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: 14, fontWeight: 700,
-                    backgroundColor: circleColors.bg,
-                    color: circleColors.fg,
-                    border: `2px solid ${circleColors.border}`,
-                  }}>
-                    {status === 'done' ? '✓' : status === 'active' ? '⟳' : String(idx + 1)}
-                  </div>
-                  <div style={{ paddingTop: 4 }}>
-                    <div style={{
-                      fontSize: 14,
-                      fontWeight: status === 'pending' ? 400 : 600,
-                      color: status === 'pending' ? T.textMuted : '#fff',
-                    }}>
-                      {step.label}
-                    </div>
-                    {status === 'active' && (
-                      <div style={{ fontSize: 12, color: T.textSecondary, marginTop: 3 }}>{step.desc}</div>
-                    )}
-                    {status === 'done' && step.id === 'crawling' && pagesCrawled != null && (
-                      <div style={{ fontSize: 12, color: T.green, marginTop: 3 }}>
-                        {pagesCrawled} pages crawled
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            <ThemeToggle />
+            <button
+              onClick={onSignOut}
+              style={{
+                padding: '5px 14px', fontSize: 12, fontWeight: 500,
+                backgroundColor: 'transparent', color: T.textMuted,
+                border: `1px solid ${T.border}`, borderRadius: 7,
+                cursor: 'pointer', transition: 'color 0.15s, border-color 0.15s',
+              }}
+              onMouseEnter={e => {
+                (e.currentTarget as HTMLButtonElement).style.color = T.textSecondary;
+                (e.currentTarget as HTMLButtonElement).style.borderColor = T.borderStrong;
+              }}
+              onMouseLeave={e => {
+                (e.currentTarget as HTMLButtonElement).style.color = T.textMuted;
+                (e.currentTarget as HTMLButtonElement).style.borderColor = T.border;
+              }}
+            >
+              Sign out
+            </button>
           </div>
+        </div>
 
+        {/* ── Main content ─────────────────────────────────────── */}
+        <div style={{
+          flex: 1,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '48px 24px',
+          position: 'relative',
+          overflow: 'hidden',
+        }}>
+          {/* Ambient glow behind card */}
           <div style={{
-            marginTop: 28, padding: '12px 16px',
-            backgroundColor: 'rgba(255,255,255,0.03)',
-            border: `1px solid ${T.border}`,
-            borderRadius: 8, fontSize: 12, color: T.textSecondary,
+            position: 'absolute',
+            width: 700, height: 700,
+            borderRadius: '50%',
+            background: 'radial-gradient(circle, rgba(0,217,126,0.045) 0%, transparent 65%)',
+            top: '50%', left: '50%',
+            transform: 'translate(-50%, -50%)',
+            pointerEvents: 'none',
+          }} />
+
+          {/* ── Card ──────────────────────────────────────────── */}
+          <div style={{
+            width: '100%', maxWidth: 560,
+            backgroundColor: 'var(--shell-bg-elevated, #111111)',
+            border: '1px solid rgba(0,217,126,0.14)',
+            borderRadius: 20,
+            padding: '40px 44px',
+            boxShadow: '0 0 0 1px rgba(255,255,255,0.03), 0 8px 48px rgba(0,0,0,0.5), 0 0 80px rgba(0,217,126,0.06)',
+            animation: '_ps_fadein 0.45s cubic-bezier(0.16,1,0.3,1)',
+            position: 'relative',
+            overflow: 'hidden',
           }}>
-            This typically takes 2–5 minutes depending on site size. You can leave this tab open.
+            {/* Top accent line */}
+            <div style={{
+              position: 'absolute', top: 0, left: '8%', right: '8%', height: 1,
+              background: 'linear-gradient(90deg, transparent, rgba(0,217,126,0.5), transparent)',
+            }} />
+
+            {/* ── Header ──────────────────────────────────────── */}
+            <div style={{ marginBottom: 32 }}>
+              <div style={{
+                display: 'inline-flex', alignItems: 'center', gap: 7,
+                padding: '4px 10px',
+                backgroundColor: 'rgba(0,217,126,0.08)',
+                border: '1px solid rgba(0,217,126,0.18)',
+                borderRadius: 99,
+                marginBottom: 16,
+              }}>
+                <div style={{
+                  width: 6, height: 6, borderRadius: '50%',
+                  backgroundColor: T.green,
+                  animation: '_ps_pulse 1.8s ease-in-out infinite',
+                }} />
+                <span style={{ fontSize: 11, fontWeight: 600, color: T.green, letterSpacing: '0.07em' }}>
+                  LIVE ANALYSIS
+                </span>
+              </div>
+
+              <div style={{ fontSize: 22, fontWeight: 700, color: T.textStrong, letterSpacing: '-0.02em', wordBreak: 'break-all' }}>
+                {domain}
+              </div>
+              <div style={{ fontSize: 13, color: T.textMuted, marginTop: 4 }}>
+                AI-powered SEO intelligence pipeline running
+              </div>
+            </div>
+
+            {/* ── Progress bar ────────────────────────────────── */}
+            <div style={{ marginBottom: 36 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
+                <span style={{ fontSize: 12, color: T.textSecondary, flex: 1, marginRight: 12 }}>
+                  {statusText || 'Running pipeline…'}
+                </span>
+                <span style={{
+                  fontSize: 14, fontWeight: 700, color: T.green,
+                  fontVariantNumeric: 'tabular-nums',
+                }}>
+                  {Math.round(progress)}%
+                </span>
+              </div>
+
+              <div style={{
+                width: '100%', height: 5,
+                backgroundColor: 'rgba(255,255,255,0.06)',
+                borderRadius: 99,
+                overflow: 'hidden',
+              }}>
+                <div style={{
+                  position: 'relative',
+                  width: `${Math.max(progress, 3)}%`, height: '100%',
+                  borderRadius: 99,
+                  background: 'linear-gradient(90deg, #00d97e, #34d399)',
+                  transition: 'width 0.9s cubic-bezier(0.4,0,0.2,1)',
+                  overflow: 'hidden',
+                }}>
+                  <div style={{
+                    position: 'absolute', inset: 0,
+                    background: 'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.3) 50%, transparent 100%)',
+                    animation: '_ps_shimmer 2.2s ease-in-out infinite',
+                  }} />
+                </div>
+              </div>
+            </div>
+
+            {/* ── Steps ───────────────────────────────────────── */}
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              {steps.map((step, idx) => {
+                const status = getStatus(step.id);
+                const isLast = idx === steps.length - 1;
+
+                return (
+                  <div key={step.id} style={{ display: 'flex', gap: 14, position: 'relative' }}>
+                    {/* Connector */}
+                    {!isLast && (
+                      <div style={{
+                        position: 'absolute', left: 15, top: 34, bottom: 0, width: 2,
+                        background: status === 'done'
+                          ? 'linear-gradient(180deg, rgba(0,217,126,0.35), rgba(0,217,126,0.1))'
+                          : 'rgba(255,255,255,0.05)',
+                        borderRadius: 2,
+                      }} />
+                    )}
+
+                    {/* Step icon */}
+                    <div style={{
+                      width: 32, height: 32, borderRadius: '50%',
+                      flexShrink: 0, zIndex: 1, marginTop: 2,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      fontSize: 11, fontWeight: 700,
+                      backgroundColor:
+                        status === 'done'   ? 'rgba(0,217,126,0.15)' :
+                        status === 'active' ? 'rgba(0,217,126,0.08)' :
+                                              'rgba(255,255,255,0.03)',
+                      color:
+                        status === 'done'   ? T.green :
+                        status === 'active' ? T.green :
+                                              T.textFaint,
+                      border: `1.5px solid ${
+                        status === 'done'   ? 'rgba(0,217,126,0.45)' :
+                        status === 'active' ? 'rgba(0,217,126,0.25)' :
+                                              'rgba(255,255,255,0.06)'
+                      }`,
+                      boxShadow: status === 'active' ? '0 0 0 4px rgba(0,217,126,0.08)' : 'none',
+                    }}>
+                      {status === 'done' ? (
+                        <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                          <path d="M2.5 6l2.5 2.5 4.5-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
+                        </svg>
+                      ) : status === 'active' ? (
+                        <svg width="13" height="13" viewBox="0 0 13 13" fill="none" style={{ animation: '_ps_spin 1s linear infinite' }}>
+                          <circle cx="6.5" cy="6.5" r="5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeDasharray="20 11"/>
+                        </svg>
+                      ) : (
+                        String(idx + 1)
+                      )}
+                    </div>
+
+                    {/* Step text */}
+                    <div style={{ paddingTop: 6, paddingBottom: isLast ? 0 : 22, flex: 1 }}>
+                      <div style={{
+                        fontSize: 13, lineHeight: 1,
+                        fontWeight: status === 'done' ? 500 : status === 'active' ? 600 : 400,
+                        color:
+                          status === 'active' ? T.textStrong :
+                          status === 'done'   ? T.textSecondary :
+                                                T.textFaint,
+                      }}>
+                        {step.label}
+                      </div>
+
+                      {status === 'active' && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 5 }}>
+                          <span style={{ display: 'inline-flex', gap: 3, alignItems: 'center' }}>
+                            {[0, 160, 320].map(delay => (
+                              <span key={delay} style={{
+                                width: 3, height: 3, borderRadius: '50%',
+                                backgroundColor: T.green, display: 'inline-block',
+                                animation: `_ps_dot 1.2s ease-in-out ${delay}ms infinite`,
+                              }} />
+                            ))}
+                          </span>
+                          <span style={{ fontSize: 11, color: T.textMuted }}>{step.desc}</span>
+                        </div>
+                      )}
+
+                      {status === 'done' && step.id === 'crawling' && pagesCrawled != null && (
+                        <div style={{ fontSize: 11, color: T.green, marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                            <path d="M5 1.5C3.07 1.5 1.5 3.07 1.5 5S3.07 8.5 5 8.5 8.5 6.93 8.5 5 6.93 1.5 5 1.5z" stroke="currentColor" strokeWidth="1"/>
+                            <path d="M5 3v2l1.5 1" stroke="currentColor" strokeWidth="1" strokeLinecap="round"/>
+                          </svg>
+                          {pagesCrawled.toLocaleString()} pages crawled
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* ── Footer note ─────────────────────────────────── */}
+            <div style={{
+              marginTop: 32,
+              padding: '12px 16px',
+              backgroundColor: 'rgba(255,255,255,0.02)',
+              border: '1px solid rgba(255,255,255,0.05)',
+              borderRadius: 10,
+              display: 'flex', gap: 10, alignItems: 'flex-start',
+            }}>
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" style={{ flexShrink: 0, marginTop: 1 }}>
+                <circle cx="7" cy="7" r="5.5" stroke="rgba(255,255,255,0.2)" strokeWidth="1.2"/>
+                <path d="M7 6.5v3M7 4.5v.5" stroke="rgba(255,255,255,0.2)" strokeWidth="1.3" strokeLinecap="round"/>
+              </svg>
+              <span style={{ fontSize: 12, color: T.textMuted, lineHeight: 1.6 }}>
+                This typically takes 2–5 minutes depending on site size. You can safely leave this tab open — we'll keep going in the background.
+              </span>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 }
 
