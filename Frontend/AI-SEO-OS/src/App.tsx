@@ -11,6 +11,7 @@ import DashboardPage from './pages/DashboardPage';
 import AdminLoginPage from './pages/admin/AdminLoginPage';
 import AdminOverviewPage from './pages/admin/AdminOverviewPage';
 import AdminWebsitePage from './pages/admin/AdminWebsitePage';
+import GscCallbackPage from './pages/GscCallbackPage';
 import './App.css';
 
 function AppRoutes() {
@@ -41,6 +42,9 @@ function AppRoutes() {
 
       {/* Client dashboard */}
       <Route path="/dashboard" element={isAuthenticated ? <DashboardPage /> : <Navigate to="/auth" replace />} />
+
+      {/* GSC OAuth callback — must be public so Google can redirect here */}
+      <Route path="/gsc/callback" element={<GscCallbackPage />} />
 
       {/* Admin — login */}
       <Route path="/admin" element={isAdmin ? <Navigate to="/admin/dashboard" replace /> : <AdminLoginPage />} />

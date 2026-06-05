@@ -11,6 +11,7 @@ import { useState } from 'react';
 import type { CitabilityPage } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
 import { scoreColor, scoreBg } from './ReadinessHero';
+import { PageRestructureModal } from './PageRestructureModal';
 
 interface Props {
   pages: CitabilityPage[];
@@ -64,6 +65,7 @@ const EFFORT_META: Record<string, { fg: string; bg: string }> = {
 export function PageCitabilitySection({ pages }: Props) {
   const ref = useFadeIn(200);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [restructuringPage, setRestructuringPage] = useState<{ id: string; title: string } | null>(null);
   if (!pages || pages.length === 0) return null;
 
   return (
@@ -159,6 +161,23 @@ export function PageCitabilitySection({ pages }: Props) {
                 <span style={{ fontSize: 12, color: 'var(--text-faint)', flexShrink: 0 }}>
                   {isOpen ? '▲' : '▼'}
                 </span>
+
+                {/* Restructure button — stops row click propagation */}
+                <button
+                  onClick={e => {
+                    e.stopPropagation();
+                    setRestructuringPage({ id: page.page_id, title: page.title || page.url });
+                  }}
+                  title="AI Restructure for citation"
+                  style={{
+                    padding: '5px 12px', fontSize: 11, fontWeight: 700, flexShrink: 0,
+                    background: 'var(--shell-green)', color: '#000',
+                    border: 'none', borderRadius: 7, cursor: 'pointer',
+                    letterSpacing: '-0.01em',
+                  }}
+                >
+                  Restructure
+                </button>
               </div>
 
               {/* Expanded content */}
@@ -318,6 +337,15 @@ export function PageCitabilitySection({ pages }: Props) {
           );
         })}
       </div>
+
+      {/* Restructure modal — rendered outside the list so it overlays everything */}
+      {restructuringPage && (
+        <PageRestructureModal
+          pageId={restructuringPage.id}
+          pageTitle={restructuringPage.title}
+          onClose={() => setRestructuringPage(null)}
+        />
+      )}
     </div>
   );
 }

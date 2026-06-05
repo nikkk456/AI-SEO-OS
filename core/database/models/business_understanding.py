@@ -43,6 +43,8 @@ class BusinessUnderstanding(Base):
     # Query types where AI does NOT fully answer (pricing, comparisons, local results)
     # These are the click-safe query patterns this site can still win.
     ai_protected_query_types: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Competitor websites: [{name, url, why_competitor}]
+    competitors: Mapped[list | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

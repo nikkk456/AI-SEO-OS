@@ -1,0 +1,152 @@
+"""
+Page restructure routes.
+
+POST /api/v1/page-restructure/{page_id}
+    Trigger AI restructure for an existing page. Returns immediately with status.
+
+GET  /api/v1/page-restructure/{page_id}
+    Poll restructure status. Returns full structured result when ready.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from apps.api.routes.auth import get_current_user
+from core.database import get_db
+from core.database.models import User, Website
+from core.database.models.page import Page
+from core.database.models.page_restructure import PageRestructure
+from core.logging import get_logger
+
+logger = get_logger(__name__)
+
+router = APIRouter(prefix="/api/v1/page-restructure", tags=["page-restructure"])
+
+
+async def _verify_page_ownership(
+    page_id: uuid.UUID,
+    user: User,
+    db: AsyncSession,
+) -> tuple[Page, Website]:
+    """Confirm the page belongs to this user's website."""
+    website_r = await db.execute(select(Website).where(Website.user_id == user.id))
+    website = website_r.scalar_one_or_none()
+    if not website:
+        raise HTTPException(status_code=404, detail="No website found for this account")
+
+    page_r = await db.execute(
+        select(Page).where(Page.id == page_id, Page.website_id == website.id)
+    )
+    page = page_r.scalar_one_or_none()
+    if not page:
+        raise HTTPException(status_code=404, detail="Page not found")
+
+    return page, website
+
+
+@router.post("/{page_id}", status_code=202)
+async def trigger_restructure(
+    page_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    Trigger AI restructure for a page.
+    Creates or resets the page_restructures record, dispatches the Celery task.
+    """
+    page, website = await _verify_page_ownership(page_id, current_user, db)
+
+    # Upsert a restructure record in 'generating' state
+    existing_r = await db.execute(
+        select(PageRestructure).where(PageRestructure.page_id == page_id)
+    )
+    existing = existing_r.scalar_one_or_none()
+
+    if existing:
+        existing.status = "generating"
+        existing.error_message = None
+        existing.restructured_sections = None
+        existing.schema_jsonld = None
+        existing.estimated_citability_score = None
+        existing.fixes_applied = None
+        existing.restructure_meta = None
+        existing.page_title = page.title
+        existing.page_url = page.url
+        record = existing
+    else:
+        record = PageRestructure(
+            page_id=page_id,
+            website_id=website.id,
+            status="generating",
+            page_title=page.title,
+            page_url=page.url,
+        )
+        db.add(record)
+
+    await db.commit()
+    await db.refresh(record)
+
+    # Dispatch Celery task
+    from apps.worker.tasks.page_restructure import restructure_page
+    restructure_page.delay(str(page_id))
+
+    logger.info("page_restructure_triggered", page_id=str(page_id), website_id=str(website.id))
+
+    return {
+        "page_id": str(page_id),
+        "status": "generating",
+        "message": "Restructure started. Poll GET /api/v1/page-restructure/{page_id} for status.",
+    }
+
+
+@router.get("/{page_id}")
+async def get_restructure(
+    page_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    Poll restructure status and retrieve result.
+    Also returns the page's original extracted_text for the side-by-side view.
+    """
+    page, _ = await _verify_page_ownership(page_id, current_user, db)
+
+    result_r = await db.execute(
+        select(PageRestructure).where(PageRestructure.page_id == page_id)
+    )
+    record = result_r.scalar_one_or_none()
+
+    if not record:
+        raise HTTPException(status_code=404, detail="No restructure found for this page. POST first.")
+
+    return _serialize(record, page)
+
+
+def _serialize(r: PageRestructure, page: Page | None = None) -> dict:
+    meta = r.restructure_meta or {}
+    return {
+        "page_id":               str(r.page_id),
+        "status":                r.status,
+        "error":                 r.error_message,
+        "page_title":            r.page_title,
+        "page_url":              r.page_url,
+        "original_text":         (page.extracted_text or "") if page else "",
+        "current_citability_score": (page.citability_score or 0) if page else 0,
+        # Strategist analysis
+        "page_analysis":         meta.get("page_analysis") or {},
+        "recommended_changes":   meta.get("recommended_changes") or [],
+        "changes_to_skip":       meta.get("changes_to_skip") or [],
+        "estimated_impact":      meta.get("estimated_impact") or {},
+        # Full page, each section tagged preserved/modified/new/reordered
+        "restructured_sections": r.restructured_sections or [],
+        "schema_jsonld":         r.schema_jsonld,
+        "estimated_word_count":  r.estimated_word_count,
+        "fixes_applied":         r.fixes_applied or [],
+        "model_used":            r.model_used,
+        "generated_at":          r.generated_at.isoformat() if r.generated_at else None,
+    }

@@ -18,6 +18,12 @@ class ContentPlan(Base):
         UUID(as_uuid=True), ForeignKey("websites.id", ondelete="CASCADE"), nullable=False, index=True
     )
 
+    # When this plan row was created from a validated gap topic, this links back.
+    # NULL for old plan-engine rows. Used by /drafts/by-topic/{topic_id}.
+    source_topic_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("topics.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
     week_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     content_title: Mapped[str] = mapped_column(String(512), nullable=False)
     content_type: Mapped[str] = mapped_column(

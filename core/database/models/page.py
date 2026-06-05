@@ -2,12 +2,18 @@ import enum
 import uuid
 from datetime import datetime
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import Boolean, DateTime, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import ForeignKey
 
 from core.database.base import Base
+
+# Page-identity embedding dimensionality — mirrors the Topic Registry
+# (text-embedding-3-small = 1536). Used by the Validation Gate's existing-page
+# coverage check (Rule 3): a candidate gap topic is compared against these.
+PAGE_EMBEDDING_DIM = 1536
 
 
 class PageStatus(str, enum.Enum):
@@ -101,6 +107,12 @@ class Page(Base):
     # Per-page citability fix plan (spec 5.2) — Phase 2, gpt-4.1-mini.
     # Stored as JSON: {fix_priority, estimated_lift, fixes: [...]}
     citability_fix_plan: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    # Page-identity embedding (Validation Gate Rule 3). Generated from a short
+    # identity text (title + first paragraph + headings — NOT full body, per the
+    # cost mandate), once at analyze time. NULL = not yet embedded; Rule 3 then
+    # cannot run for this page.
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(PAGE_EMBEDDING_DIM), nullable=True)
 
     # Relationships
     website = relationship("Website", back_populates="pages")

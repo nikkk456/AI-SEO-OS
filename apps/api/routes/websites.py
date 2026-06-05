@@ -402,6 +402,7 @@ async def get_intelligence(
             "brand_entity_strength": bu.brand_entity_strength if bu else None,
             "brand_entity_strength_reason": bu.brand_entity_strength_reason if bu else None,
             "ai_protected_query_types": bu.ai_protected_query_types if bu else [],
+            "competitors": bu.competitors if bu else [],
             "raw_analysis": bu.raw_analysis if bu else {},
         } if bu else None,
         "entities": entity_groups,

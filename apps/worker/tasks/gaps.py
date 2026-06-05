@@ -31,12 +31,8 @@ def detect_content_gaps(self, website_id: str) -> dict:
     3. Delete stale gaps, insert new ones
     4. Auto-trigger internal link analysis
     """
-    from modules.gaps.content_gap_engine import ContentGapEngine
-    from core.database.models import (
-        BusinessUnderstanding,
-        ContentGap,
-        Website,
-    )
+    from modules.gaps.structural_collector import StructuralCollector
+    from core.database.models import ContentGap
 
     logger.info("Starting content gap detection", website_id=website_id)
     engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
@@ -44,49 +40,38 @@ def detect_content_gaps(self, website_id: str) -> dict:
     try:
         wid = uuid.UUID(website_id)
 
+        # Structural signal collection (Component 3A): detect missing-subtopic /
+        # funnel / FAQ gaps, register each gap-topic into the Topic Registry with
+        # signal="structural". No LLM prioritisation call (dropped — cost mandate).
         with Session(engine) as session:
-            bu = (
-                session.query(BusinessUnderstanding)
-                .filter(BusinessUnderstanding.website_id == wid)
-                .first()
-            )
-            website = session.query(Website).filter(Website.id == wid).first()
-            domain = website.domain if website else website_id
+            structural = StructuralCollector(session, wid).collect()
+            raw_gaps = structural["raw_gaps"]
 
-            if bu:
-                parts = [
-                    f"Business: {bu.business_model or 'unknown'}",
-                    f"Audience: {bu.target_audience or 'unknown'}",
-                    f"Core offers: {', '.join((bu.core_offers or [])[:3])}",
-                ]
-                business_context = "; ".join(p for p in parts if p)
-            else:
-                business_context = f"Website: {domain}"
+        logger.info(
+            "Structural signals collected",
+            raw_gaps=len(raw_gaps),
+            registered=structural["registered"],
+            website_id=website_id,
+        )
 
-        gap_engine = ContentGapEngine()
-        with Session(engine) as session:
-            gaps = gap_engine.detect(
-                session=session,
-                website_id=wid,
-                business_context=business_context,
-            )
-
-        logger.info("Content gaps detected", count=len(gaps), website_id=website_id)
-
-        # Idempotent: clear existing then insert
+        # Persist the raw gaps as `coverage_hypothesis` ContentGap rows — an
+        # admin/debug trail, NOT client-facing. They are promoted to
+        # `validated_gap` only after passing the Validation Gate (Phase 4).
+        # detection_type preserves how each was found (subtopic|funnel|faq).
         with Session(engine) as session:
             session.query(ContentGap).filter(
                 ContentGap.website_id == wid
             ).delete(synchronize_session=False)
             session.commit()
 
-            for gap in gaps:
+            for gap in raw_gaps:
                 session.add(
                     ContentGap(
                         website_id=wid,
                         topic=gap["topic"],
                         subtopic=gap.get("subtopic"),
-                        gap_type=gap["gap_type"],
+                        gap_type="coverage_hypothesis",
+                        detection_type=gap["gap_type"],
                         intent=gap["intent"],
                         funnel_stage=gap["funnel_stage"],
                         priority=gap["priority"],
@@ -96,7 +81,7 @@ def detect_content_gaps(self, website_id: str) -> dict:
                 )
             session.commit()
 
-        logger.info("Content gaps saved", count=len(gaps), website_id=website_id)
+        logger.info("Coverage hypotheses saved", count=len(raw_gaps), website_id=website_id)
 
         # Phase 3 Module 8 — Strategic content gaps (LLM, 3 buckets). Best-effort.
         try:
@@ -119,6 +104,43 @@ def detect_content_gaps(self, website_id: str) -> dict:
                 error=str(exc),
             )
 
+        # Competitor keyword-gap (DataForSEO Domain Intersection vs #1 competitor).
+        # Best-effort, non-fatal — degrades to no competitor gaps on any failure.
+        try:
+            _run_competitor_gap_analysis(engine, wid)
+        except Exception as exc:
+            logger.warning(
+                "Competitor gap analysis step failed (non-fatal)",
+                website_id=website_id,
+                error=str(exc),
+            )
+
+        # Community signal collection (Component 3C). Mines Reddit/Quora/forums
+        # for pain-pattern discussions and gives the business's REAL topics a
+        # demand signal they otherwise lack. Runs before demand scoring so its
+        # frequency scores are weighed. Best-effort, non-fatal.
+        try:
+            _run_community_collector(engine, wid)
+        except Exception as exc:
+            logger.warning(
+                "Community signal collection failed (non-fatal)",
+                website_id=website_id,
+                error=str(exc),
+            )
+
+        # Market Demand Scorer (Component 4) + Validation Gate (Component 5).
+        # Runs AFTER all collectors have registered their signals, so every
+        # registry topic gets a demand score + a gate verdict
+        # (validated_gap | enhancement | rejected | pending_demand). Best-effort.
+        try:
+            _run_demand_and_gate(engine, wid)
+        except Exception as exc:
+            logger.warning(
+                "Demand scoring / validation gate failed (non-fatal)",
+                website_id=website_id,
+                error=str(exc),
+            )
+
         # Auto-trigger internal link analysis
         from apps.worker.tasks.links import analyze_internal_links
         analyze_internal_links.apply_async(args=[website_id], queue="links")
@@ -127,7 +149,7 @@ def detect_content_gaps(self, website_id: str) -> dict:
         return {
             "status": "completed",
             "website_id": website_id,
-            "gaps_detected": len(gaps),
+            "coverage_hypotheses": len(raw_gaps),
         }
 
     except Exception as exc:
@@ -135,6 +157,83 @@ def detect_content_gaps(self, website_id: str) -> dict:
         raise self.retry(exc=exc, countdown=60)
     finally:
         engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# Community signal collector (Component 3C)
+# ---------------------------------------------------------------------------
+
+def _run_community_collector(engine, wid: uuid.UUID) -> None:
+    """Mine community discussions for pain-pattern demand and register
+    signal="community" + frequency scores on matching registry topics."""
+    from modules.gaps.community_collector import CommunityCollector
+    from core.database.models import BusinessUnderstanding
+
+    with Session(engine) as session:
+        bu = (
+            session.query(BusinessUnderstanding)
+            .filter(BusinessUnderstanding.website_id == wid)
+            .first()
+        )
+        if bu:
+            parts = [
+                f"Business: {bu.business_model or 'unknown'}",
+                f"Audience: {bu.target_audience or 'unknown'}",
+                f"Core offers: {', '.join((bu.core_offers or [])[:3])}",
+            ]
+            business_context = "; ".join(p for p in parts if p)
+        else:
+            business_context = ""
+
+        result = CommunityCollector(session, wid).collect(business_context=business_context)
+
+    logger.info(
+        "Community signals collected",
+        website_id=str(wid),
+        queries=result["queries"],
+        results=result["results"],
+        topics_signalled=result["topics_signalled"],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 — Market Demand Scorer + Validation Gate
+# ---------------------------------------------------------------------------
+
+def _run_demand_and_gate(engine, wid: uuid.UUID) -> None:
+    """Score market demand for every registry topic, run the Validation Gate to
+    classify each, then run the Unified Gap Scorer to rank the validated gaps."""
+    from modules.registry import DemandScorer, ValidationGate, UnifiedGapScorer
+
+    with Session(engine) as session:
+        DemandScorer(session, wid).score_all()
+        result = ValidationGate(session, wid).run()
+
+    logger.info(
+        "Demand + gate complete",
+        website_id=str(wid),
+        validated=result["counts"].get("validated_gap"),
+        enhancement=result["counts"].get("enhancement"),
+        rejected=result["counts"].get("rejected"),
+        pending=result["counts"].get("pending_demand"),
+    )
+
+    # Unified Gap Scorer (Component 6) — rank validated gaps, cut to top 15.
+    with Session(engine) as session:
+        scored = UnifiedGapScorer(session, wid).score_all()
+    logger.info(
+        "Unified gap scoring complete",
+        website_id=str(wid),
+        brief=scored.get("brief"),
+        reserve=scored.get("reserve"),
+        dropped=scored.get("dropped"),
+    )
+
+    # Content Brief Generator (Component 7) — top-5 only, premium model, one call.
+    from modules.content_generation.brief_generator import BriefGenerator
+    with Session(engine) as session:
+        briefs = BriefGenerator(session, wid).generate()
+    logger.info("Content briefs generated", website_id=str(wid), briefs=briefs.get("briefs"))
 
 
 # ---------------------------------------------------------------------------
@@ -235,6 +334,104 @@ def _run_strategic_gaps(engine, wid: uuid.UUID) -> None:
         ai_citation=len(result["ai_citation_gaps"]),
         click_worthy=len(result["click_worthy_gaps"]),
         quick_wins=len(result["quick_win_gaps"]),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Competitor keyword-gap helper (DataForSEO Domain Intersection)
+# ---------------------------------------------------------------------------
+
+def _run_competitor_gap_analysis(engine, wid: uuid.UUID) -> None:
+    """
+    Compare the client's domain against their #1 competitor
+    (BusinessUnderstanding.competitors[0]) via the DataForSEO Domain Intersection
+    endpoint, score + cap the result, and upsert into competitor_gap_analysis.
+
+    Skips silently if there's no competitor on record or DataForSEO returns
+    nothing. Uses the website's own location_code / language_code.
+    """
+    from core.database.models import (
+        BusinessUnderstanding,
+        CompetitorGapAnalysis,
+        Website,
+    )
+    from infrastructure.dataforseo.client import DataForSEOClient
+    from modules.gaps.competitor_gap_engine import build_competitor_gaps
+
+    if not settings.dataforseo_login or not settings.dataforseo_password:
+        logger.info("Competitor gap skipped — DataForSEO not configured", website_id=str(wid))
+        return
+
+    with Session(engine) as session:
+        website = session.query(Website).filter(Website.id == wid).first()
+        bu = (
+            session.query(BusinessUnderstanding)
+            .filter(BusinessUnderstanding.website_id == wid)
+            .first()
+        )
+        if website is None:
+            return
+
+        our_domain = website.domain
+        location_code = website.location_code
+        language_code = website.language_code
+
+        competitors = (bu.competitors if bu else None) or []
+        top_competitor = competitors[0] if competitors else None
+
+    if not top_competitor or not top_competitor.get("url"):
+        logger.info("Competitor gap skipped — no competitor on record", website_id=str(wid))
+        return
+
+    competitor_domain = top_competitor["url"]
+    competitor_name = top_competitor.get("name") or competitor_domain
+
+    client = DataForSEOClient()
+    raw_gaps = client.get_competitor_keyword_gap(
+        our_domain=our_domain,
+        competitor_domain=competitor_domain,
+        location_code=location_code,
+        language_code=language_code,
+    )
+
+    scored = build_competitor_gaps(raw_gaps)
+
+    with Session(engine) as session:
+        session.query(CompetitorGapAnalysis).filter(
+            CompetitorGapAnalysis.website_id == wid
+        ).delete(synchronize_session=False)
+        session.commit()
+        session.add(CompetitorGapAnalysis(
+            website_id=wid,
+            competitor_domain=competitor_domain,
+            competitor_name=competitor_name,
+            gaps=scored["gaps"],
+            total_gaps_found=scored["total_gaps_found"],
+            summary=scored["summary"],
+        ))
+        session.commit()
+
+    logger.info(
+        "Competitor gap analysis saved",
+        website_id=str(wid),
+        competitor=competitor_domain,
+        shown=len(scored["gaps"]),
+        total_found=scored["total_gaps_found"],
+    )
+
+    # SERP signal collection (Component 3B): register the competitor-gap keywords
+    # into the Topic Registry with signal="serp" + real volume/KD payload. The
+    # legacy competitor_gap_analysis table above keeps the existing dashboard
+    # working; this adds the registry signal the demand scorer will weigh.
+    from modules.gaps.serp_collector import SerpCollector
+
+    with Session(engine) as session:
+        serp = SerpCollector(session, wid).collect(raw_gaps, competitor_domain=competitor_domain)
+    logger.info(
+        "SERP signals registered",
+        website_id=str(wid),
+        registered=serp["registered"],
+        candidates=serp["candidates"],
     )
 
 

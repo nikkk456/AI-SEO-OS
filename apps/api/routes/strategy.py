@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.database import get_db
 from core.database.models import (
     Website,
+    Topic,
     TopicalAuthorityScore,
     ContentGap,
     SeoRecommendation,
@@ -22,6 +23,7 @@ from core.database.models import (
     Page,
     StrategicContentGaps,
     FunnelRiskReport,
+    CompetitorGapAnalysis,
 )
 from core.logging import get_logger
 
@@ -201,6 +203,232 @@ async def get_strategic_content_gaps(
         "click_worthy_gaps": row.click_worthy_gaps or [],
         "quick_win_gaps": row.quick_win_gaps or [],
         "computed_at": row.computed_at.isoformat() if row.computed_at else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /{website_id}/competitor-gaps  (DataForSEO Domain Intersection)
+# ---------------------------------------------------------------------------
+
+@router.get("/{website_id}/competitor-gaps")
+async def get_competitor_gaps(
+    website_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    Return the competitor keyword-gap: keywords the client's #1 competitor ranks
+    for that the client doesn't, scored and capped (≤15) for the dashboard.
+
+    Always 200. Returns `computed: false` with an empty list if the analysis
+    hasn't run yet (FE renders an empty state).
+    """
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    row_r = await db.execute(
+        select(CompetitorGapAnalysis).where(CompetitorGapAnalysis.website_id == website_id)
+    )
+    row = row_r.scalar_one_or_none()
+
+    if row is None:
+        return {
+            "website_id": str(website_id),
+            "computed": False,
+            "competitor_domain": None,
+            "competitor_name": None,
+            "summary": "",
+            "total_gaps_found": 0,
+            "gaps": [],
+            "computed_at": None,
+        }
+
+    return {
+        "website_id": str(website_id),
+        "computed": True,
+        "competitor_domain": row.competitor_domain,
+        "competitor_name": row.competitor_name,
+        "summary": row.summary or "",
+        "total_gaps_found": row.total_gaps_found or 0,
+        "gaps": row.gaps or [],
+        "computed_at": row.computed_at.isoformat() if row.computed_at else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /{website_id}/validated-gaps  (Signal-Validated Gap Architecture)
+# ---------------------------------------------------------------------------
+
+def _gap_row(t: Topic) -> dict:
+    """Serialise a scored registry topic for the dashboard."""
+    prov = t.demand_score_provenance or {}
+    detail = t.gap_score_detail or {}
+    return {
+        "topic_id": str(t.id),
+        "rank": t.gap_rank,
+        "topic": t.canonical_name or t.name,
+        "intent": t.intent,
+        "unified_score": round(t.unified_score, 1) if t.unified_score is not None else None,
+        "business_fit": round(t.business_fit, 2) if t.business_fit is not None else None,
+        "market_demand_score": round(t.market_demand_score, 1) if t.market_demand_score is not None else None,
+        "signals": [k for k, v in (t.signals or {}).items() if v],
+        "score_breakdown": {
+            "demand": detail.get("demand"),
+            "kd": detail.get("kd"),
+            "business_fit_points": detail.get("business_fit_points"),
+            "signal_bonus": detail.get("signal_bonus"),
+        },
+        "demand_provenance": {
+            "present_signals": prov.get("present_signals"),
+            "coverage_weight": prov.get("coverage_weight"),
+        },
+        "brief": t.content_brief,
+    }
+
+
+@router.get("/{website_id}/validated-gaps")
+async def get_validated_gaps(
+    website_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    Signal-Validated Gap Architecture output: a single ranked list of validated
+    content gaps, replacing the disconnected gap sections.
+
+      - top_gaps      : rank 1-5, each carrying a full content brief
+      - reserve_gaps  : rank 6-15, validated but not this cycle's focus
+      - enhancement   : existing pages to strengthen (Validation Gate Rule 3)
+
+    Always 200. `computed: false` if the gap pipeline hasn't produced scored
+    topics yet (FE renders an empty state).
+    """
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    scored_r = await db.execute(
+        select(Topic)
+        .where(Topic.website_id == website_id, Topic.gap_tier.in_(("brief", "reserve")))
+        .order_by(Topic.gap_rank)
+    )
+    scored = scored_r.scalars().all()
+
+    enh_r = await db.execute(
+        select(Topic)
+        .where(Topic.website_id == website_id, Topic.validation_status == "enhancement")
+        .order_by(Topic.market_demand_score.desc())
+    )
+    enhancement = enh_r.scalars().all()
+
+    top_gaps = [_gap_row(t) for t in scored if t.gap_tier == "brief"]
+    reserve_gaps = [_gap_row(t) for t in scored if t.gap_tier == "reserve"]
+
+    return {
+        "website_id": str(website_id),
+        "computed": bool(scored),
+        "top_gaps": top_gaps,
+        "reserve_gaps": reserve_gaps,
+        "enhancement_gaps": [
+            {
+                "topic": t.canonical_name or t.name,
+                "intent": t.intent,
+                "max_page_similarity": ((t.validation_detail or {}).get("rule3_coverage") or {}).get("max_similarity"),
+                "signals": [k for k, v in (t.signals or {}).items() if v],
+            }
+            for t in enhancement
+        ],
+        "counts": {
+            "top": len(top_gaps),
+            "reserve": len(reserve_gaps),
+            "enhancement": len(enhancement),
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# GET /{website_id}/content-roadmap  (validated-gap weekly plan)
+# ---------------------------------------------------------------------------
+
+@router.get("/{website_id}/content-roadmap")
+async def get_content_roadmap(
+    website_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    Return the validated-gap top-5 as a weekly content roadmap.
+
+    Rank 1 → Week 1, Rank 2 → Week 2, etc. Each item carries the full content
+    brief plus a topic_id for the generate-from-topic draft endpoint.
+
+    Returns ContentPlanData-compatible shape so the existing PlanTab/WeekSection
+    components work without changes. When this endpoint returns data the
+    dashboard uses it instead of the old content_plans table.
+    """
+    result = await db.execute(select(Website.id).where(Website.id == website_id))
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    topics_r = await db.execute(
+        select(Topic)
+        .where(Topic.website_id == website_id, Topic.gap_tier == "brief")
+        .order_by(Topic.gap_rank)
+    )
+    topics = topics_r.scalars().all()
+
+    if not topics:
+        return {
+            "website_id": str(website_id),
+            "source": "validated_gaps",
+            "total_items": 0,
+            "weeks": [],
+        }
+
+    weeks = []
+    for t in topics:
+        brief = t.content_brief or {}
+        payload = t.signal_payload or {}
+        serp = payload.get("serp") or {}
+        schema = brief.get("schema_to_implement")
+
+        item = {
+            "id": str(t.id),
+            "topic_id": str(t.id),
+            "content_title": brief.get("primary_keyword") or t.canonical_name or t.name,
+            "content_type": brief.get("content_format") or "guide",
+            "target_topic": t.canonical_name or t.name,
+            "target_funnel_stage": brief.get("funnel_stage") or "TOFU",
+            "target_intent": t.intent or "informational",
+            "priority": t.gap_rank or 1,
+            "rationale": brief.get("rationale"),
+            "status": "pending",
+            "target_keyword": brief.get("primary_keyword") or t.canonical_name,
+            "search_volume": serp.get("search_volume"),
+            "keyword_difficulty": serp.get("keyword_difficulty"),
+            "cpc": serp.get("cpc"),
+            "trend_score": None,
+            "related_keywords": brief.get("entity_cluster") or [],
+            "keyword_source": "community" if not serp.get("search_volume") else "dataforseo",
+            "aeo_content_format": brief.get("content_format") or "guide",
+            "zero_click_risk": None,
+            "schema_to_implement": [schema] if isinstance(schema, str) else (schema or ["Article"]),
+            "answer_first_opening_suggestion": brief.get("answer_first_opening"),
+            "faq_questions_to_include": [],
+            "author_signal_needed": False,
+            "author_signal_reason": None,
+            "estimated_citability_score_target": 70,
+            "unified_score": round(t.unified_score, 1) if t.unified_score else None,
+            "business_fit": round(t.business_fit, 2) if t.business_fit else None,
+            "aeo_classification": brief.get("aeo_classification"),
+            "conversion_logic": brief.get("conversion_logic"),
+            "entity_cluster_coverage_instruction": brief.get("entity_cluster_coverage_instruction"),
+        }
+        weeks.append({"week_number": t.gap_rank or 1, "items": [item]})
+
+    return {
+        "website_id": str(website_id),
+        "source": "validated_gaps",
+        "total_items": len(topics),
+        "weeks": weeks,
     }
 
 
@@ -426,13 +654,21 @@ async def get_seo_strategy(
                 "payload": r.payload,
                 "status": r.status,
                 "created_at": r.created_at.isoformat(),
-                # Phase 3 Module 11 — surface AEO fields at top level for FE convenience
+                # AEO fields
                 "zero_click_risk": (r.payload or {}).get("zero_click_risk"),
                 "zero_click_risk_reason": (r.payload or {}).get("zero_click_risk_reason"),
                 "recommended_angle": (r.payload or {}).get("recommended_angle"),
                 "content_format": (r.payload or {}).get("content_format"),
                 "schema_to_implement": (r.payload or {}).get("schema_to_implement") or [],
                 "citation_vs_clicks": (r.payload or {}).get("citation_vs_clicks"),
+                "urgency": (r.payload or {}).get("urgency"),
+                # Keyword intelligence from DataForSEO (new — populated after re-run)
+                "content_mix_type": (r.payload or {}).get("content_mix_type"),
+                "target_keyword": (r.payload or {}).get("target_keyword"),
+                "search_volume": (r.payload or {}).get("search_volume"),
+                "keyword_difficulty": (r.payload or {}).get("keyword_difficulty"),
+                "long_tail_variants": (r.payload or {}).get("long_tail_variants") or [],
+                "featured_snippet_opportunity": (r.payload or {}).get("featured_snippet_opportunity"),
             }
             for r in recs_sorted
         ],

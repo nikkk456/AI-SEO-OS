@@ -12,7 +12,7 @@
  * All sections gracefully degrade when their backing data is absent.
  * Sub-components live in ./aireadiness/ for clarity.
  */
-import type { AiReadinessData } from '../../../lib/api';
+import type { AiReadinessData, GscCtrCitabilityRow } from '../../../lib/api';
 
 import { ReadinessHero }          from './aireadiness/ReadinessHero';
 import { CitabilityBandsSection } from './aireadiness/CitabilityBandsSection';
@@ -25,9 +25,10 @@ interface Props {
   aiReadiness: AiReadinessData | null;
   websiteId: string | null;
   onRefresh: () => void;
+  gscCtrCitability?: GscCtrCitabilityRow[];
 }
 
-export function AiReadinessTab({ aiReadiness, onRefresh }: Props) {
+export function AiReadinessTab({ aiReadiness, onRefresh, gscCtrCitability = [] }: Props) {
   if (!aiReadiness || !aiReadiness.computed) {
     return (
       <div style={{
@@ -80,7 +81,96 @@ export function AiReadinessTab({ aiReadiness, onRefresh }: Props) {
 
       <SchemaSection schemaAudit={aiReadiness.schema_audit} />
 
+      {gscCtrCitability.length > 0 && (
+        <CtrCitabilitySection rows={gscCtrCitability} />
+      )}
+
       <PageCitabilitySection pages={aiReadiness.pages} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// CTR vs Citability cross-analysis — shown when GSC is connected
+// ---------------------------------------------------------------------------
+
+const LABEL_META: Record<string, { fg: string; bg: string; label: string }> = {
+  at_risk:             { fg: '#f87171', bg: '#f8717118', label: 'At Risk' },
+  zero_click_confirmed:{ fg: '#fb923c', bg: '#fb923c18', label: 'Zero-Click' },
+  performing:          { fg: '#4ade80', bg: '#4ade8018', label: 'Performing' },
+  needs_work:          { fg: '#94a3b8', bg: '#94a3b818', label: 'Needs Work' },
+};
+
+function CtrCitabilitySection({ rows }: { rows: GscCtrCitabilityRow[] }) {
+  return (
+    <div style={{
+      background: 'var(--surface)',
+      border: '1px solid var(--surface-border)',
+      borderRadius: 14, overflow: 'hidden',
+    }}>
+      <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--surface-border)' }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-strong)', marginBottom: 3 }}>
+          CTR vs Citability
+        </div>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+          Pages where real click-through rate diverges from AI citability score. Powered by Google Search Console.
+        </div>
+      </div>
+
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <thead>
+            <tr style={{ background: 'var(--surface-mute)' }}>
+              {['Page', 'Status', 'Citability', 'Avg CTR', 'Impressions', 'Action'].map(h => (
+                <th key={h} style={{
+                  padding: '8px 14px', textAlign: 'left',
+                  fontWeight: 600, color: 'var(--text-muted)',
+                  borderBottom: '1px solid var(--surface-border)',
+                }}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, i) => {
+              const meta = LABEL_META[row.label] ?? LABEL_META.needs_work;
+              return (
+                <tr key={i} style={{ borderBottom: '1px solid var(--surface-border)' }}>
+                  <td style={{ padding: '10px 14px', color: 'var(--text-muted)', maxWidth: 260 }}>
+                    <div style={{
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                      fontSize: 11,
+                    }}>
+                      {row.page_url.replace(/^https?:\/\/[^/]+/, '') || '/'}
+                    </div>
+                  </td>
+                  <td style={{ padding: '10px 14px' }}>
+                    <span style={{
+                      padding: '2px 8px', borderRadius: 99, fontSize: 10, fontWeight: 700,
+                      background: meta.bg, color: meta.fg,
+                    }}>
+                      {meta.label}
+                    </span>
+                  </td>
+                  <td style={{ padding: '10px 14px', color: 'var(--text-strong)', fontWeight: 600 }}>
+                    {row.citability_score}
+                  </td>
+                  <td style={{ padding: '10px 14px', color: 'var(--text-muted)' }}>
+                    {row.avg_ctr}%
+                  </td>
+                  <td style={{ padding: '10px 14px', color: 'var(--text-muted)' }}>
+                    {row.total_impressions.toLocaleString()}
+                  </td>
+                  <td style={{ padding: '10px 14px', color: 'var(--text-muted)', fontSize: 11, maxWidth: 220 }}>
+                    {row.note}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

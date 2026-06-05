@@ -31,6 +31,17 @@ logger = get_logger(__name__)
 MAX_WEEKS = 12          # plan horizon
 MAX_ITEMS_PER_WEEK = 2  # content pieces per week
 
+# Minimum search volume a keyword must have to be included in the plan
+MIN_SEARCH_VOLUME = 100
+
+# KD ceiling by site size (page count tiers)
+# Small sites need easy wins; larger sites can compete on harder keywords
+KD_TIERS = [
+    (15,  20),   # < 15 pages  → KD <= 20
+    (50,  28),   # 15–49 pages → KD <= 28
+    (999, 35),   # 50+ pages   → KD <= 35
+]
+
 PLAN_SYSTEM = """You are a content strategist and AEO/GEO planner (Answer Engine Optimisation).
 Given a list of content items — each with a target keyword, monthly volume, KD, CPC — you must:
   1. Assign each item a week_number and write a click-worthy headline naturally including the keyword.
@@ -90,8 +101,8 @@ class ContentPlanEngine:
     ) -> list[dict]:
         """
         Returns a list of ContentPlan dicts ready for DB insertion.
-        Keyword fields (target_keyword, trend_score, related_keywords, keyword_source)
-        are included on every item.
+        Only includes gaps that have verified search volume and pass the
+        dynamic KD threshold for this site's size.
         """
         items = self._build_raw_items(session, website_id)
 
@@ -106,6 +117,25 @@ class ContentPlanEngine:
         )
 
         items = self._enrich_with_keywords(items)
+
+        kd_ceiling = _compute_kd_ceiling(session, website_id)
+        items = _filter_by_opportunity(items, kd_ceiling)
+
+        logger.info(
+            "Items after keyword opportunity filter",
+            count=len(items),
+            kd_ceiling=kd_ceiling,
+            min_volume=MIN_SEARCH_VOLUME,
+            website_id=str(website_id),
+        )
+
+        if not items:
+            logger.warning(
+                "No items passed keyword filter — plan will be empty",
+                website_id=str(website_id),
+            )
+            return []
+
         planned = self._call_llm(items, business_context)
         return planned
 
@@ -239,9 +269,9 @@ class ContentPlanEngine:
         volume_map: dict[str, dict] = {}
         if dfs and all_candidates:
             try:
-                volume_map = dfs.get_search_volumes(all_candidates)
+                volume_map = dfs.get_search_volumes(all_candidates, location_code=2356)  # India
                 logger.info(
-                    "Batch volume lookup complete",
+                    "Batch volume lookup complete (India)",
                     queried=len(all_candidates),
                     found=len(volume_map),
                 )
@@ -253,9 +283,14 @@ class ContentPlanEngine:
         bofu_keys = [k for k in unique_keys if k[2] == "BOFU"][:3]
         labs_best: dict[tuple, dict] = {}
         if dfs:
+            # DataForSEO Labs returns 0 results for long topic-cluster labels
+            # (e.g. "Cricket Community and Networking"). Shorten to a 2-4 word
+            # keyword seed first — same helper the strategy engine uses.
+            from modules.strategy.seo_strategy_engine import _shorten_seed
+
             for key in bofu_keys:
                 topic, subtopic, funnel, intent = key
-                seed = (subtopic or topic).strip()
+                seed = _shorten_seed((subtopic or topic).strip())
                 try:
                     suggestions = dfs.get_keyword_suggestions(seed, limit=15)
                     if suggestions:
@@ -284,10 +319,9 @@ class ContentPlanEngine:
                 r = resolved[key]
             elif key in labs_best:
                 b = labs_best[key]
+                # Use free autocomplete candidates as related — no second Labs call
                 candidates = gap_candidates.get(key, [])
-                related = [s["keyword"] for s in
-                           dfs.get_keyword_suggestions((item.get("_subtopic") or item["target_topic"]).strip(), limit=15)
-                           if s["keyword"] != b["keyword"]][:8] if dfs else candidates[1:8]
+                related = [c for c in candidates if c != b["keyword"]][:8]
                 r = {
                     "target_keyword": b["keyword"],
                     "search_volume": b.get("search_volume"),
@@ -295,7 +329,7 @@ class ContentPlanEngine:
                     "cpc": b.get("cpc"),
                     "trend_score": None,
                     "related_keywords": related,
-                    "keyword_source": "dataforseo_labs",
+                    "keyword_source": "dataforseo_labs_IN",
                 }
             else:
                 candidates = gap_candidates.get(key, [])
@@ -425,6 +459,40 @@ def _draft_title(gap) -> str:
     if gap.subtopic:
         return f"Complete Guide to {gap.subtopic}"
     return f"Everything You Need to Know About {gap.topic}"
+
+
+def _compute_kd_ceiling(session: Session, website_id: uuid.UUID) -> int:
+    """Return the max acceptable KD based on how many pages the site has."""
+    from core.database.models import Page
+    page_count = session.query(Page).filter(Page.website_id == website_id).count()
+    for threshold, ceiling in KD_TIERS:
+        if page_count < threshold:
+            return ceiling
+    return KD_TIERS[-1][1]
+
+
+def _filter_by_opportunity(items: list[dict], kd_ceiling: int) -> list[dict]:
+    """
+    Drop items that have no confirmed search demand or are too competitive.
+
+    Rules:
+      - keyword_source == "fallback" → always drop (no real keyword found)
+      - search_volume < MIN_SEARCH_VOLUME → drop
+      - keyword_difficulty > kd_ceiling AND keyword_difficulty is not None → drop
+    """
+    kept = []
+    for item in items:
+        source = item.get("keyword_source") or ""
+        if source == "fallback":
+            continue
+        vol = item.get("search_volume")
+        if not vol or vol < MIN_SEARCH_VOLUME:
+            continue
+        kd = item.get("keyword_difficulty")
+        if kd is not None and kd > kd_ceiling:
+            continue
+        kept.append(item)
+    return kept
 
 
 def _item_opportunity(item: dict) -> float:

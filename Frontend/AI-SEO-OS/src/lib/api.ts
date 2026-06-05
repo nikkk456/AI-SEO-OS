@@ -157,6 +157,12 @@ export interface EntityItem {
   page_count: number;
 }
 
+export interface Competitor {
+  name: string;
+  url: string;
+  why_competitor: string;
+}
+
 export interface BusinessUnderstanding {
   business_model: string | null;
   target_audience: string | null;
@@ -172,6 +178,7 @@ export interface BusinessUnderstanding {
   brand_entity_strength: 'weak' | 'medium' | 'strong' | null;
   brand_entity_strength_reason: string | null;
   ai_protected_query_types: string[];
+  competitors: Competitor[];
   raw_analysis: Record<string, unknown>;
 }
 
@@ -325,6 +332,89 @@ export interface StrategicContentGapsData {
   computed_at: string | null;
 }
 
+// ---------------------------------------------------------------------------
+// Competitor Gap (DataForSEO Domain Intersection vs #1 competitor)
+// ---------------------------------------------------------------------------
+
+export interface CompetitorGapItem {
+  keyword: string;
+  search_volume: number;
+  keyword_difficulty: number | null;
+  cpc: number;
+  competitor_position: number | null;
+  our_position: number | null;
+  priority: 'high' | 'medium' | 'low';
+  is_easy_win: boolean;
+  opportunity_type: 'easy_win' | 'high_volume' | 'standard';
+}
+
+export interface CompetitorGapData {
+  website_id: string;
+  computed: boolean;
+  competitor_domain: string | null;
+  competitor_name: string | null;
+  summary: string;
+  total_gaps_found: number;
+  gaps: CompetitorGapItem[];
+  computed_at: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Signal-Validated Gap Architecture — validated gaps + content briefs
+// ---------------------------------------------------------------------------
+
+export interface ContentBrief {
+  topic: string;
+  entity_cluster?: string[];
+  primary_keyword?: string;
+  search_volume?: number | null;
+  keyword_difficulty?: number | null;
+  data_confidence?: 'high' | 'medium' | 'low';
+  content_format?: string;
+  aeo_classification?: { type: 'citation' | 'click_protection'; reason: string };
+  answer_first_opening?: string;
+  schema_to_implement?: string;
+  funnel_stage?: 'TOFU' | 'MOFU' | 'BOFU';
+  conversion_logic?: string;
+  entity_cluster_coverage_instruction?: string;
+  rationale?: string;
+}
+
+export interface ValidatedGap {
+  topic_id: string;
+  rank: number;
+  topic: string;
+  intent: string | null;
+  unified_score: number | null;
+  business_fit: number | null;
+  market_demand_score: number | null;
+  signals: string[];
+  score_breakdown: {
+    demand?: number;
+    kd?: number;
+    business_fit_points?: number;
+    signal_bonus?: number;
+  };
+  demand_provenance: { present_signals?: string[]; coverage_weight?: number };
+  brief: ContentBrief | null;
+}
+
+export interface EnhancementGap {
+  topic: string;
+  intent: string | null;
+  max_page_similarity: number | null;
+  signals: string[];
+}
+
+export interface ValidatedGapsData {
+  website_id: string;
+  computed: boolean;
+  top_gaps: ValidatedGap[];
+  reserve_gaps: ValidatedGap[];
+  enhancement_gaps: EnhancementGap[];
+  counts: { top: number; reserve: number; enhancement: number };
+}
+
 export interface LinkSuggestion {
   id: string;
   source_page: { id: string; url: string; title: string | null };
@@ -339,6 +429,12 @@ export interface LinkSuggestionsData {
   website_id: string;
   total_suggestions: number;
   link_suggestions: LinkSuggestion[];
+}
+
+export interface FeaturedSnippetOpportunity {
+  viable: boolean;
+  snippet_type: 'definition' | 'numbered_list' | 'table' | 'paragraph' | 'none';
+  approach: string | null;
 }
 
 export interface SeoRecommendation {
@@ -358,13 +454,20 @@ export interface SeoRecommendation {
   event_hook?: string | null;
   target_audience_fit?: string;
   estimated_impact?: string;
-  // Phase 3 Module 11 — AEO fields surfaced at top level by API
+  // AEO fields
   zero_click_risk?: 'high' | 'medium' | 'low' | null;
   zero_click_risk_reason?: string | null;
   recommended_angle?: string | null;
   content_format?: string | null;
   schema_to_implement?: string[];
   citation_vs_clicks?: 'optimise_for_citation' | 'optimise_for_clicks' | 'both' | null;
+  // New — keyword + snippet + content mix type
+  content_mix_type?: 'trending' | 'long_tail' | 'aeo_driven' | 'authority' | null;
+  target_keyword?: string | null;
+  search_volume?: number | null;
+  keyword_difficulty?: number | null;
+  long_tail_variants?: string[];
+  featured_snippet_opportunity?: FeaturedSnippetOpportunity | null;
 }
 
 // Phase 3 Module 11 — Monthly content mix recommendation
@@ -461,6 +564,7 @@ export interface FaqQA {
 
 export interface ContentPlanItem {
   id: string;
+  topic_id?: string;                  // set when item comes from validated-gap architecture
   content_title: string;
   content_type: string;
   target_topic: string;
@@ -489,6 +593,7 @@ export interface ContentPlanItem {
 
 export interface ContentPlanData {
   website_id: string;
+  source?: 'validated_gaps' | 'content_plan_engine';
   total_items: number;
   weeks: Array<{ week_number: number; items: ContentPlanItem[] }>;
 }
@@ -585,6 +690,20 @@ export async function getStrategicContentGaps(websiteId: string): Promise<Strate
   return res.json();
 }
 
+export async function getCompetitorGaps(websiteId: string): Promise<CompetitorGapData | null> {
+  const res = await fetch(`${API_BASE}/${websiteId}/competitor-gaps`, { headers: authHeaders() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Failed to fetch competitor gaps`);
+  return res.json();
+}
+
+export async function getValidatedGaps(websiteId: string): Promise<ValidatedGapsData | null> {
+  const res = await fetch(`${API_BASE}/${websiteId}/validated-gaps`, { headers: authHeaders() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Failed to fetch validated gaps`);
+  return res.json();
+}
+
 // ---------------------------------------------------------------------------
 // Phase 3 Module 7 — Funnel Risk Report
 // ---------------------------------------------------------------------------
@@ -636,6 +755,13 @@ export async function getLinkSuggestions(
 export async function getSeoStrategy(websiteId: string): Promise<SeoStrategyData> {
   const res = await fetch(`${API_BASE}/${websiteId}/seo-strategy`);
   if (!res.ok) throw new Error(`Failed to fetch SEO strategy`);
+  return res.json();
+}
+
+export async function getContentRoadmap(websiteId: string): Promise<ContentPlanData | null> {
+  const res = await fetch(`${API_BASE}/${websiteId}/content-roadmap`, { headers: authHeaders() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error('Failed to fetch content roadmap');
   return res.json();
 }
 
@@ -848,5 +974,354 @@ export async function getEntityOptimization(websiteId: string): Promise<EntityOp
   const res = await fetch(`${API_BASE}/${websiteId}/entity-optimization`, { headers: authHeaders() });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Failed to fetch entity optimization`);
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Google Search Console
+// ---------------------------------------------------------------------------
+
+const GSC_BASE = '/api/v1/gsc';
+
+export interface GscStatus {
+  connected: boolean;
+  oauth_done: boolean;       // token saved but property not yet chosen
+  property_url: string | null;
+  connected_at: string | null;
+  last_synced_at: string | null;
+}
+
+export interface GscQuickWin {
+  page_url: string;
+  keyword: string;
+  position: number;
+  impressions: number;
+  clicks: number;
+  ctr: number;
+  leverage_score: number;
+  recommended_action: string;
+}
+
+export interface GscBleedingPage {
+  page_url: string;
+  top_keyword: string;
+  position: number;
+  impressions: number;
+  clicks: number;
+  ctr: number;
+  recommended_action: string;
+}
+
+export interface GscCtrCitabilityRow {
+  page_url: string;
+  citability_score: number;
+  avg_ctr: number;
+  total_impressions: number;
+  label: 'at_risk' | 'zero_click_confirmed' | 'performing' | 'needs_work';
+  note: string;
+}
+
+export interface GscInsights {
+  connected: boolean;
+  quick_wins: GscQuickWin[];
+  bleeding_pages: GscBleedingPage[];
+  ctr_vs_citability: GscCtrCitabilityRow[];
+  roadmap_enrichment: Record<string, {
+    position: number;
+    impressions: number;
+    ctr: number;
+    page_url: string;
+    urgency_boost: 'quick_win' | 'tracking';
+  }>;
+  summary: {
+    total_keywords: number;
+    total_pages_tracked: number;
+    quick_win_count: number;
+    bleeding_count: number;
+  };
+}
+
+export async function getGscStatus(): Promise<GscStatus> {
+  const res = await fetch(`${GSC_BASE}/status`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to fetch GSC status');
+  return res.json();
+}
+
+export async function getGscAuthUrl(): Promise<{ auth_url: string }> {
+  const res = await fetch(`${GSC_BASE}/auth-url`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to get GSC auth URL');
+  return res.json();
+}
+
+export async function getGscProperties(): Promise<{ properties: string[]; connected: boolean }> {
+  const res = await fetch(`${GSC_BASE}/properties`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to fetch GSC properties');
+  return res.json();
+}
+
+export async function connectGscProperty(propertyUrl: string): Promise<{ status: string; message: string }> {
+  const res = await fetch(`${GSC_BASE}/connect`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ property_url: propertyUrl }),
+  });
+  if (!res.ok) throw new Error('Failed to connect GSC property');
+  return res.json();
+}
+
+export async function disconnectGsc(): Promise<{ status: string }> {
+  const res = await fetch(`${GSC_BASE}/disconnect`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error('Failed to disconnect GSC');
+  return res.json();
+}
+
+export async function triggerGscSync(): Promise<{ status: string; task_id?: string }> {
+  const res = await fetch(`${GSC_BASE}/sync`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error('Failed to trigger GSC sync');
+  return res.json();
+}
+
+export async function getGscInsights(): Promise<GscInsights> {
+  const res = await fetch(`${GSC_BASE}/insights`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to fetch GSC insights');
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Article Draft Generator
+// ---------------------------------------------------------------------------
+
+const DRAFT_BASE = '/api/v1/content-generation';
+
+export interface ArticleDraftMeta {
+  title_tag: string;
+  meta_description: string;
+  slug: string;
+  estimated_word_count: number;
+  estimated_citability_score: number;
+}
+
+export interface ArticleSection {
+  heading: string;
+  content: string;
+}
+
+export interface ArticleFaq {
+  question: string;
+  answer: string;
+}
+
+export interface ArticleContent {
+  h1: string;
+  introduction: string;
+  sections: ArticleSection[];
+  faq: ArticleFaq[];
+  conclusion: string;
+  author_note: string;
+}
+
+export interface ArticleDraft {
+  draft_id: string;
+  plan_id: string;
+  status: 'not_started' | 'generating' | 'ready' | 'failed';
+  model_used?: string;
+  generated_at?: string;
+  meta?: ArticleDraftMeta;
+  article?: ArticleContent;
+  schema_jsonld?: Record<string, unknown>;
+  error?: string;
+}
+
+export async function generateDraft(planId: string): Promise<ArticleDraft> {
+  const res = await fetch(`${DRAFT_BASE}/drafts/${planId}`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error('Failed to start draft generation');
+  return res.json();
+}
+
+export async function getDraft(planId: string): Promise<ArticleDraft> {
+  const res = await fetch(`${DRAFT_BASE}/drafts/${planId}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to fetch draft');
+  return res.json();
+}
+
+// Generate an article from a validated-gap topic (Gap Analysis → top-5 cards).
+export async function generateDraftFromTopic(topicId: string): Promise<ArticleDraft & { topic_id?: string }> {
+  const res = await fetch(`${DRAFT_BASE}/drafts/from-topic/${topicId}`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error('Failed to start draft generation from topic');
+  return res.json();
+}
+
+export async function getDraftByTopic(topicId: string): Promise<ArticleDraft & { topic_id?: string }> {
+  const res = await fetch(`${DRAFT_BASE}/drafts/by-topic/${topicId}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to fetch draft by topic');
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Page Restructure — Feature 3
+// ---------------------------------------------------------------------------
+
+const RESTRUCTURE_BASE = '/api/v1/page-restructure';
+
+export interface RestructureSection {
+  type: 'introduction' | 'heading_section' | 'faq' | 'conclusion' | 'schema_note';
+  heading: string | null;
+  content: string | null;
+  items: { question: string; answer: string }[] | null;
+  change_type: 'preserved' | 'modified' | 'new' | 'reordered';
+  change_note: string | null;
+}
+
+export interface PageAnalysis {
+  page_type: string;
+  primary_intent: string;
+  primary_topic: string | null;
+  target_query: string | null;
+  content_quality: 'poor' | 'fair' | 'good' | 'excellent';
+  existing_structure_quality: 'poor' | 'fair' | 'good' | 'excellent';
+}
+
+export interface RecommendedChange {
+  fix: string;
+  status: 'apply' | 'optional';
+  reason: string;
+}
+
+export interface SkippedChange {
+  fix: string;
+  reason: string;
+}
+
+export interface EstimatedImpact {
+  ai_extractability: 'improved' | 'unchanged';
+  seo_risk: 'none' | 'low' | 'medium' | 'high';
+  citation_potential: 'higher' | 'unchanged';
+  effort: 'low' | 'medium' | 'high';
+  summary: string | null;
+}
+
+export interface PageRestructure {
+  page_id: string;
+  status: 'generating' | 'ready' | 'failed';
+  error: string | null;
+  page_title: string | null;
+  page_url: string | null;
+  original_text: string;
+  current_citability_score: number;
+  page_analysis: PageAnalysis | Record<string, never>;
+  recommended_changes: RecommendedChange[];
+  changes_to_skip: SkippedChange[];
+  estimated_impact: EstimatedImpact | Record<string, never>;
+  restructured_sections: RestructureSection[];
+  schema_jsonld: Record<string, unknown> | null;
+  estimated_word_count: number | null;
+  fixes_applied: string[];
+  model_used: string | null;
+  generated_at: string | null;
+}
+
+export async function triggerRestructure(pageId: string): Promise<{ status: string }> {
+  const res = await fetch(`${RESTRUCTURE_BASE}/${pageId}`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error('Failed to start restructure');
+  return res.json();
+}
+
+export async function getRestructure(pageId: string): Promise<PageRestructure> {
+  const res = await fetch(`${RESTRUCTURE_BASE}/${pageId}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to fetch restructure');
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Content Calendar (4-week monthly calendar)
+// ---------------------------------------------------------------------------
+
+export interface CalendarItem {
+  id: string;
+  week_number: number;
+  week_start_date: string | null;
+  month_year: string | null;
+  source: 'strategy' | 'gap';
+  source_priority: number;
+  title: string;
+  content_type: string | null;
+  content_format: string | null;
+  funnel_stage: string;
+  target_segment: string | null;
+  target_keyword: string | null;
+  search_volume: number | null;
+  keyword_difficulty: number | null;
+  long_tail_variants: string[];
+  zero_click_risk: 'high' | 'medium' | 'low' | null;
+  schema_to_implement: string[];
+  citation_vs_clicks: string | null;
+  content_mix_type: 'trending' | 'long_tail' | 'aeo_driven' | 'authority' | null;
+  recommended_angle: string | null;
+  featured_snippet_viable: boolean | null;
+  featured_snippet_type: string | null;
+  featured_snippet_approach: string | null;
+  urgency: 'publish_now' | 'this_month' | 'evergreen' | null;
+  reason: string | null;
+  news_hook: string | null;
+  event_hook: string | null;
+  estimated_impact: string | null;
+  article_draft_id: string | null;
+  status: 'planned' | 'generating' | 'draft_ready' | 'published';
+}
+
+export interface CalendarWeek {
+  week_number: number;
+  items: CalendarItem[];
+}
+
+export interface ContentCalendarData {
+  website_id: string;
+  month: string;
+  total_items: number;
+  strategy_items: number;
+  gap_items: number;
+  weeks: CalendarWeek[];
+}
+
+export async function getContentCalendar(websiteId: string): Promise<ContentCalendarData> {
+  const res = await fetch(`${API_BASE}/${websiteId}/content-calendar`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to fetch content calendar');
+  return res.json();
+}
+
+export async function rebuildCalendar(websiteId: string): Promise<{ status: string; total_items: number }> {
+  const res = await fetch(`${API_BASE}/${websiteId}/content-calendar/rebuild`, {
+    method: 'POST', headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error('Failed to rebuild calendar');
+  return res.json();
+}
+
+export async function updateCalendarItemStatus(
+  websiteId: string,
+  itemId: string,
+  status: string,
+): Promise<{ id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/${websiteId}/content-calendar/${itemId}/status`, {
+    method: 'PATCH',
+    headers: authHeaders(),
+    body: JSON.stringify({ status }),
+  });
+  if (!res.ok) throw new Error('Failed to update calendar item status');
   return res.json();
 }

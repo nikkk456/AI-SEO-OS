@@ -9,12 +9,13 @@ Extracts structured entities from page content chunks:
 - Industries & verticals
 """
 
-from infrastructure.llm.gemini_client import GeminiClient
+from infrastructure.llm.openai_client import OpenAIClient
+from core.config import settings
 from core.logging import get_logger
 
 logger = get_logger(__name__)
 
-EXTRACTION_SYSTEM = """You are an expert SEO and business analyst. 
+EXTRACTION_SYSTEM = """You are an expert SEO and business analyst.
 Extract all meaningful entities from the given web page content.
 Categorize each entity with a type and provide a brief description.
 
@@ -40,10 +41,10 @@ Rules:
 
 
 class EntityExtractor:
-    """Extract entities from page content using Gemini."""
+    """Extract entities from page content using OpenAI."""
 
     def __init__(self):
-        self.client = GeminiClient()
+        self.client = OpenAIClient()
 
     def extract_from_chunks(
         self,
@@ -89,7 +90,7 @@ Page Title: {page_title or 'unknown'}
 Extract all entities from this page content."""
 
         try:
-            result = self.client.chat_json(prompt, system=EXTRACTION_SYSTEM)
+            result = self.client.chat_json(prompt, system=EXTRACTION_SYSTEM, model=settings.model_structured)
             entities = result.get("entities", [])
 
             # Validate entity structure

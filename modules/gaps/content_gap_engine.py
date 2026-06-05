@@ -64,20 +64,22 @@ class ContentGapEngine:
     # Public entry point
     # ------------------------------------------------------------------
 
-    def detect(
+    def detect_raw(
         self,
         session: Session,
         website_id: uuid.UUID,
-        business_context: str,
     ) -> list[dict]:
         """
-        Run all four gap detection strategies.
+        Run the three rule-based detections and return the RAW gaps — no LLM call.
 
-        Returns:
-            List of gap dicts ready to insert as ContentGap rows.
+        This is the signal-collector entry point (Signal-Validated Gap
+        Architecture): the structural collector takes these raw gaps, registers
+        each gap-topic into the Topic Registry with a structural signal, and the
+        expensive LLM prioritisation that used to run here is dropped (cost
+        mandate). `detect()` is kept for the legacy path and simply prioritises
+        on top of this.
         """
         raw_gaps: list[dict] = []
-
         raw_gaps.extend(self._detect_subtopic_gaps(session, website_id))
         raw_gaps.extend(self._detect_funnel_gaps(session, website_id))
         raw_gaps.extend(self._detect_faq_gaps(session, website_id))
@@ -89,7 +91,21 @@ class ContentGapEngine:
             faq=sum(1 for g in raw_gaps if g["gap_type"] == GAP_FAQ),
             website_id=str(website_id),
         )
+        return raw_gaps
 
+    def detect(
+        self,
+        session: Session,
+        website_id: uuid.UUID,
+        business_context: str,
+    ) -> list[dict]:
+        """
+        Legacy path: detect raw gaps then run the LLM prioritisation pass.
+
+        Returns:
+            List of gap dicts ready to insert as ContentGap rows.
+        """
+        raw_gaps = self.detect_raw(session, website_id)
         if not raw_gaps:
             return []
 

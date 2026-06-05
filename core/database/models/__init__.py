@@ -22,6 +22,11 @@ from core.database.models.analysis_snapshot import AnalysisSnapshot, SnapshotTyp
 from core.database.models.entity_optimization_plan import EntityOptimizationPlan
 from core.database.models.strategic_content_gaps import StrategicContentGaps
 from core.database.models.funnel_risk_report import FunnelRiskReport
+from core.database.models.gsc_keyword_snapshot import GscKeywordSnapshot
+from core.database.models.article_draft import ArticleDraft
+from core.database.models.content_calendar_item import ContentCalendarItem
+from core.database.models.page_restructure import PageRestructure
+from core.database.models.competitor_gap_analysis import CompetitorGapAnalysis
 
 __all__ = [
     # Auth
@@ -51,4 +56,9 @@ __all__ = [
     "EntityOptimizationPlan",
     "StrategicContentGaps",
     "FunnelRiskReport",
+    "GscKeywordSnapshot",
+    "ArticleDraft",
+    "ContentCalendarItem",
+    "PageRestructure",
+    "CompetitorGapAnalysis",
 ]

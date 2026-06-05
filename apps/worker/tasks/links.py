@@ -76,10 +76,28 @@ def analyze_internal_links(self, website_id: str) -> dict:
             "Link suggestions saved", count=len(suggestions), website_id=website_id
         )
 
-        # Auto-trigger SEO strategy generation
+        # Auto-trigger SEO strategy generation — skip if good recs already exist
+        # to prevent duplicate parallel runs from overwriting each other.
+        from core.database.models import SeoRecommendation
         from apps.worker.tasks.strategy import generate_seo_strategy
-        generate_seo_strategy.apply_async(args=[website_id], queue="strategy")
-        logger.info("SEO strategy generation triggered", website_id=website_id)
+        with Session(engine) as session:
+            existing_recs = (
+                session.query(SeoRecommendation)
+                .filter(
+                    SeoRecommendation.website_id == wid,
+                    SeoRecommendation.recommendation_type != "strategy_analysis",
+                )
+                .count()
+            )
+        if existing_recs > 0:
+            logger.info(
+                "SEO strategy generation skipped — recommendations already exist",
+                existing_count=existing_recs,
+                website_id=website_id,
+            )
+        else:
+            generate_seo_strategy.apply_async(args=[website_id], queue="strategy")
+            logger.info("SEO strategy generation triggered", website_id=website_id)
 
         return {
             "status": "completed",

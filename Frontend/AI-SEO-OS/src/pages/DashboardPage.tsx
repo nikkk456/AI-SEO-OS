@@ -18,16 +18,22 @@ import { useAuth } from '../contexts/AuthContext';
 import { sleep } from '../lib/utils';
 import type {
   WebsiteSummary, IntelligenceData, TopicsData,
-  AuthorityData, ContentGapsData, LinkSuggestionsData,
+  AuthorityData, LinkSuggestionsData,
   SeoStrategyData, ContentPlanData, AiReadinessData,
   EntityOptimizationData, StrategicContentGapsData, FunnelRiskData,
+  CompetitorGapData, ValidatedGapsData,
 } from '../lib/api';
 import {
   submitWebsite, getCrawlJobs, getWebsiteSummary, getIntelligence,
   getTopics, resumePipeline,
-  getAuthorityScores, getContentGaps, getStrategicContentGaps, getFunnelRisk,
-  getLinkSuggestions, getSeoStrategy, getContentPlan, runPhase3,
+  getAuthorityScores, getValidatedGaps, getStrategicContentGaps, getCompetitorGaps, getFunnelRisk,
+  getContentRoadmap,
+  getLinkSuggestions, getSeoStrategy, runPhase3,
   getMe, getAiReadiness, getEntityOptimization,
+  getGscStatus, getGscInsights, getGscAuthUrl,
+  getGscProperties, connectGscProperty,
+  getContentCalendar, rebuildCalendar,
+  type GscInsights, type ContentCalendarData,
 } from '../lib/api';
 
 import {
@@ -44,9 +50,10 @@ import { OverviewTab }     from '../components/dashboard/tabs/OverviewTab';
 import { IntelligenceTab } from '../components/dashboard/tabs/IntelligenceTab';
 import { AuthorityTab }    from '../components/dashboard/tabs/AuthorityTab';
 import { GapsTab }         from '../components/dashboard/tabs/GapsTab';
-import { StrategyTab }     from '../components/dashboard/tabs/StrategyTab';
-import { PlanTab }         from '../components/dashboard/tabs/PlanTab';
-import { AiReadinessTab }  from '../components/dashboard/tabs/AiReadinessTab';
+import { StrategyTab }          from '../components/dashboard/tabs/StrategyTab';
+import { PlanTab }              from '../components/dashboard/tabs/PlanTab';
+import { AiReadinessTab }       from '../components/dashboard/tabs/AiReadinessTab';
+import { ContentCalendarTab }   from '../components/dashboard/tabs/ContentCalendarTab';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -63,7 +70,7 @@ type AppState =
  */
 type ActiveTab =
   | 'overview' | 'intelligence' | 'authority'
-  | 'gaps' | 'strategy' | 'plan' | 'ai_readiness';
+  | 'gaps' | 'strategy' | 'plan' | 'ai_readiness' | 'calendar';
 
 const TAB_TITLES: Record<ActiveTab, string> = {
   overview:     'Dashboard',
@@ -71,6 +78,7 @@ const TAB_TITLES: Record<ActiveTab, string> = {
   authority:    'Topical Authority',
   gaps:         'Gap Analysis',
   strategy:     'SEO Strategy',
+  calendar:     'Content Calendar',
   plan:         'Content Roadmap',
   ai_readiness: 'AEO Audit',
 };
@@ -573,8 +581,9 @@ export default function DashboardPage() {
   const [intelligence, setIntelligence] = useState<IntelligenceData | null>(null);
   const [topics, setTopics] = useState<TopicsData | null>(null);
   const [authority, setAuthority] = useState<AuthorityData | null>(null);
-  const [contentGaps, setContentGaps] = useState<ContentGapsData | null>(null);
+  const [validatedGaps, setValidatedGaps] = useState<ValidatedGapsData | null>(null);
   const [strategicGaps, setStrategicGaps] = useState<StrategicContentGapsData | null>(null);
+  const [competitorGaps, setCompetitorGaps] = useState<CompetitorGapData | null>(null);
   const [funnelRisk, setFunnelRisk] = useState<FunnelRiskData | null>(null);
   const [linkSuggestions, setLinkSuggestions] = useState<LinkSuggestionsData | null>(null);
   const [strategy, setStrategy] = useState<SeoStrategyData | null>(null);
@@ -582,7 +591,16 @@ export default function DashboardPage() {
   const [aiReadiness, setAiReadiness] = useState<AiReadinessData | null>(null);
   const [entityOptimization, setEntityOptimization] = useState<EntityOptimizationData | null>(null);
   const [phase3Loading, setPhase3Loading] = useState(false);
-  const [gapFilter, setGapFilter] = useState<{ priority: string; funnel: string; type: string }>({ priority: '', funnel: '', type: '' });
+
+  // Content calendar state
+  const [contentCalendar, setContentCalendar] = useState<ContentCalendarData | null>(null);
+  const [calendarRebuilding, setCalendarRebuilding] = useState(false);
+
+  // GSC state
+  const [gscConnected, setGscConnected] = useState(false);
+  const [gscOauthDone, setGscOauthDone] = useState(false);   // token saved, awaiting property pick
+  const [gscProperties, setGscProperties] = useState<string[]>([]);
+  const [gscInsights, setGscInsights] = useState<GscInsights | null>(null);
 
   const phase3HasData = (authority?.topics_scored ?? 0) > 0;
   const isProcessing = state !== 'idle' && state !== 'loading' && state !== 'done' && state !== 'error';
@@ -629,6 +647,12 @@ export default function DashboardPage() {
             loadPhase3Data(website_id);
             getAiReadiness(website_id).then(d => { if (d) setAiReadiness(d); }).catch(() => {});
             getEntityOptimization(website_id).then(d => { if (d) setEntityOptimization(d); }).catch(() => {});
+            getGscStatus().then(s => {
+              setGscConnected(s.connected);
+              setGscOauthDone(s.oauth_done);
+              if (s.connected) getGscInsights().then(ins => setGscInsights(ins)).catch(() => {});
+              if (s.oauth_done && !s.connected) getGscProperties().then(r => setGscProperties(r.properties)).catch(() => {});
+            }).catch(() => {});
             if (!cancelled) { setState('done'); setActiveTab('overview'); }
             return;
           }
@@ -659,6 +683,10 @@ export default function DashboardPage() {
           getTopics(website_id).then(t => setTopics(t)).catch(() => {});
           getAiReadiness(website_id).then(d => { if (d) setAiReadiness(d); }).catch(() => {});
           getEntityOptimization(website_id).then(d => { if (d) setEntityOptimization(d); }).catch(() => {});
+          getGscStatus().then(s => {
+            setGscConnected(s.connected);
+            if (s.connected) getGscInsights().then(ins => setGscInsights(ins)).catch(() => {});
+          }).catch(() => {});
           setState('done');
           setActiveTab('overview');
           loadPhase3Data(website_id);
@@ -683,22 +711,26 @@ export default function DashboardPage() {
 
   const loadPhase3Data = async (wId: string) => {
     try {
-      const [auth, gaps, strategicG, funnelR, links, strat, plan] = await Promise.allSettled([
+      const [auth, validatedG, roadmapG, strategicG, competitorG, funnelR, links, strat, cal] = await Promise.allSettled([
         getAuthorityScores(wId),
-        getContentGaps(wId),
+        getValidatedGaps(wId),
+        getContentRoadmap(wId),
         getStrategicContentGaps(wId),
+        getCompetitorGaps(wId),
         getFunnelRisk(wId),
         getLinkSuggestions(wId),
         getSeoStrategy(wId),
-        getContentPlan(wId),
+        getContentCalendar(wId),
       ]);
       if (auth.status === 'fulfilled') setAuthority(auth.value);
-      if (gaps.status === 'fulfilled') setContentGaps(gaps.value);
+      if (validatedG.status === 'fulfilled' && validatedG.value) setValidatedGaps(validatedG.value);
+      if (roadmapG.status === 'fulfilled' && roadmapG.value) setContentPlan(roadmapG.value);
       if (strategicG.status === 'fulfilled' && strategicG.value) setStrategicGaps(strategicG.value);
+      if (competitorG.status === 'fulfilled' && competitorG.value) setCompetitorGaps(competitorG.value);
       if (funnelR.status === 'fulfilled' && funnelR.value) setFunnelRisk(funnelR.value);
       if (links.status === 'fulfilled') setLinkSuggestions(links.value);
       if (strat.status === 'fulfilled') setStrategy(strat.value);
-      if (plan.status === 'fulfilled') setContentPlan(plan.value);
+      if (cal.status === 'fulfilled') setContentCalendar(cal.value);
     } catch { /* silent */ }
   };
 
@@ -814,6 +846,41 @@ export default function DashboardPage() {
     }
   };
 
+  const handleRebuildCalendar = async () => {
+    if (!websiteId) return;
+    setCalendarRebuilding(true);
+    try {
+      await rebuildCalendar(websiteId);
+      const cal = await getContentCalendar(websiteId);
+      setContentCalendar(cal);
+    } catch { /* non-fatal */ } finally {
+      setCalendarRebuilding(false);
+    }
+  };
+
+  const handleConnectGsc = async () => {
+    try {
+      const { auth_url } = await getGscAuthUrl();
+      window.location.href = auth_url;
+    } catch {
+      // silently ignore — user will see no redirect
+    }
+  };
+
+  const handleSelectGscProperty = async (propertyUrl: string) => {
+    try {
+      await connectGscProperty(propertyUrl);
+      setGscConnected(true);
+      setGscOauthDone(true);
+      setGscProperties([]);
+      // Wait for the Celery sync task to complete before fetching insights
+      await sleep(4000);
+      getGscInsights().then(ins => setGscInsights(ins)).catch(() => {});
+    } catch {
+      // non-fatal — user can retry
+    }
+  };
+
   const handleLogoutClick = () => {
     handleLogout();
     navigate('/');
@@ -835,8 +902,9 @@ export default function DashboardPage() {
     { key: 'overview',     label: 'Dashboard' },
     { key: 'intelligence', label: 'Business Intel' },
     { key: 'authority',    label: 'Topical Authority', badge: authority?.topics_scored },
-    { key: 'gaps',         label: 'Gap Analysis',      badge: contentGaps?.total_gaps },
+    { key: 'gaps',         label: 'Gap Analysis',      badge: validatedGaps?.top_gaps?.length ?? competitorGaps?.gaps?.length },
     { key: 'strategy',     label: 'SEO Strategy',      badge: strategy?.total_recommendations },
+    { key: 'calendar',     label: 'Content Calendar',  badge: contentCalendar?.total_items },
     { key: 'plan',         label: 'Content Roadmap',   badge: contentPlan?.total_items },
     { key: 'ai_readiness', label: 'AEO Audit',         badge: aiReadiness?.citability_summary?.pages_scored },
   ];
@@ -987,6 +1055,12 @@ export default function DashboardPage() {
           entityOptimization={entityOptimization}
           contentPlan={contentPlan}
           strategy={strategy}
+          gscInsights={gscInsights}
+          gscConnected={gscConnected}
+          gscOauthDone={gscOauthDone}
+          gscProperties={gscProperties}
+          onConnectGsc={handleConnectGsc}
+          onSelectGscProperty={handleSelectGscProperty}
           onJumpToTab={setActiveTab}
         />
       )}
@@ -1026,18 +1100,20 @@ export default function DashboardPage() {
       )}
       {summary && activeTab === 'gaps' && (
         <GapsTab
-          contentGaps={contentGaps}
+          validatedGaps={validatedGaps}
           strategicGaps={strategicGaps}
+          competitorGaps={competitorGaps}
           phase3HasData={phase3HasData}
           phase3Loading={phase3Loading}
-          gapFilter={gapFilter}
-          onFilterChange={partial => setGapFilter(f => ({ ...f, ...partial }))}
           onRunPhase3={handleRunPhase3}
           onRefresh={async () => {
             if (!websiteId) return;
-            setContentGaps(await getContentGaps(websiteId));
+            const vg = await getValidatedGaps(websiteId);
+            if (vg) setValidatedGaps(vg);
             const sg = await getStrategicContentGaps(websiteId);
             if (sg) setStrategicGaps(sg);
+            const cg = await getCompetitorGaps(websiteId);
+            if (cg) setCompetitorGaps(cg);
           }}
           websiteId={websiteId}
         />
@@ -1052,14 +1128,27 @@ export default function DashboardPage() {
           websiteId={websiteId}
         />
       )}
+      {summary && activeTab === 'calendar' && (
+        <ContentCalendarTab
+          calendar={contentCalendar}
+          websiteId={websiteId}
+          onRebuild={handleRebuildCalendar}
+          rebuilding={calendarRebuilding}
+        />
+      )}
       {summary && activeTab === 'plan' && (
         <PlanTab
           contentPlan={contentPlan}
           phase3HasData={phase3HasData}
           phase3Loading={phase3Loading}
           onRunPhase3={handleRunPhase3}
-          onRefresh={async () => { if (websiteId) setContentPlan(await getContentPlan(websiteId)); }}
+          onRefresh={async () => {
+            if (!websiteId) return;
+            const roadmap = await getContentRoadmap(websiteId);
+            if (roadmap) setContentPlan(roadmap);
+          }}
           websiteId={websiteId}
+          gscInsights={gscInsights}
         />
       )}
       {summary && activeTab === 'ai_readiness' && (
@@ -1067,6 +1156,7 @@ export default function DashboardPage() {
           aiReadiness={aiReadiness}
           websiteId={websiteId}
           onRefresh={async () => { if (websiteId) { const d = await getAiReadiness(websiteId); if (d) setAiReadiness(d); } }}
+          gscCtrCitability={gscInsights?.ctr_vs_citability}
         />
       )}
     </DashboardShell>

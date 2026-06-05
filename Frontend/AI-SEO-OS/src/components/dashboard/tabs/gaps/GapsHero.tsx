@@ -5,25 +5,26 @@
  *   Left  : "X content gaps identified" + subtitle + 4 sub-stats
  *   Right : Callout showing quick-win count (lowest friction wins)
  */
-import type { ContentGapsData, StrategicContentGapsData } from '../../../../lib/api';
+import type { StrategicContentGapsData, CompetitorGapData } from '../../../../lib/api';
 import { useFadeIn } from '../_primitives';
 
 interface Props {
-  contentGaps: ContentGapsData | null;
   strategicGaps: StrategicContentGapsData | null;
+  competitorGaps: CompetitorGapData | null;
 }
 
-export function GapsHero({ contentGaps, strategicGaps }: Props) {
+export function GapsHero({ strategicGaps, competitorGaps }: Props) {
   const ref = useFadeIn(0);
 
-  const totalRuleBased = contentGaps?.total_gaps ?? 0;
+  const competitorCount = competitorGaps?.gaps?.length ?? 0;
+  const easyWinCount = (competitorGaps?.gaps ?? []).filter(g => g.is_easy_win).length;
   const aiCitationCount = strategicGaps?.ai_citation_gaps?.length ?? 0;
   const clickWorthyCount = strategicGaps?.click_worthy_gaps?.length ?? 0;
   const quickWinCount = strategicGaps?.quick_win_gaps?.length ?? 0;
-  const totalStrategic = aiCitationCount + clickWorthyCount + quickWinCount;
-  const totalAll = totalRuleBased + totalStrategic;
+  const totalAll = competitorCount + aiCitationCount + clickWorthyCount + quickWinCount;
 
   const highPriorityCount = [
+    ...(competitorGaps?.gaps ?? []),
     ...(strategicGaps?.ai_citation_gaps ?? []),
     ...(strategicGaps?.click_worthy_gaps ?? []),
   ].filter(g => g.priority === 'high').length;
@@ -84,10 +85,10 @@ export function GapsHero({ contentGaps, strategicGaps }: Props) {
             gridTemplateColumns: 'repeat(4, max-content)',
             gap: 40,
           }}>
-            <SubStat label="AI Citation" value={aiCitationCount} color="var(--accent-success-text)" />
-            <SubStat label="Click-Worthy" value={clickWorthyCount} color="var(--accent-info-text)" />
-            <SubStat label="Quick Wins" value={quickWinCount} color="var(--accent-warning-text)" />
-            <SubStat label="Rule-Based" value={totalRuleBased} color="var(--text-default)" />
+            <SubStat label="Competitor" value={competitorCount} color="var(--accent-danger-text)" />
+            <SubStat label="Easy Wins" value={easyWinCount} color="var(--accent-success-text)" />
+            <SubStat label="AI Citation" value={aiCitationCount} color="var(--accent-info-text)" />
+            <SubStat label="Click-Worthy" value={clickWorthyCount} color="var(--accent-warning-text)" />
           </div>
         </div>
 

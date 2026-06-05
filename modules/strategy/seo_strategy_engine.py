@@ -27,6 +27,9 @@ from tools.web_search.tavily import TavilySearchTool
 from tools.calendar.events import CalendarTool
 from core.logging import get_logger
 
+# DataForSEO location code for India
+_DFS_LOCATION_INDIA = 2356
+
 logger = get_logger(__name__)
 
 MAX_AUTHORITY_ITEMS = 5
@@ -271,6 +274,16 @@ JSON SCHEMA — return ONLY this, no markdown, no commentary:
       "content_format": "research | comparison | case_study | how_to | opinion | local | news | data_driven | faq | guide",
       "schema_to_implement": ["Article | FAQPage | HowTo | NewsArticle | Product | Review (use 1-3 most appropriate)"],
       "citation_vs_clicks": "optimise_for_citation | optimise_for_clicks | both",
+      "content_mix_type": "trending | long_tail | aeo_driven | authority — trending=news/event driven, long_tail=evergreen low-competition, aeo_driven=Q&A/citability, authority=brand/expertise",
+      "target_keyword": "string — use the keyword data provided in KEYWORD_INTELLIGENCE if available for this topic, else suggest the best keyword",
+      "search_volume": "integer or null — from KEYWORD_INTELLIGENCE if available",
+      "keyword_difficulty": "integer 0-100 or null — from KEYWORD_INTELLIGENCE if available",
+      "long_tail_variants": ["2-4 long-tail keyword variants for this topic that are lower competition"],
+      "featured_snippet_opportunity": {
+        "viable": "true | false — is there a featured snippet position to win for this keyword?",
+        "snippet_type": "definition | numbered_list | table | paragraph | none",
+        "approach": "string — exact structural instruction to win the snippet (e.g. 'Open with a 40-60 word definition paragraph', 'Use a numbered list of exactly 5-7 steps'). null if not viable."
+      },
       "payload": {}
     }
   ],
@@ -381,10 +394,12 @@ class SeoStrategyEngine:
         # Site signals from DB
         db_context = self._build_db_context(session, website_id)
 
-        # Phase 3 AEO context — fed into the prompt so every priority_action
-        # has the information it needs to set zero_click_risk / citation_vs_clicks
-        # correctly, and the monthly mix can reason from real site state.
+        # Phase 3 AEO context
         aeo_context = self._build_aeo_context(session, website_id)
+
+        # DataForSEO keyword intelligence — runs BEFORE the LLM loop so
+        # the model gets real search volume + KD per topic recommendation.
+        keyword_context = self._research_strategy_keywords(session, website_id)
 
         # Build initial user message
         initial_message = self._build_initial_message(
@@ -394,6 +409,7 @@ class SeoStrategyEngine:
             calendar_context=calendar_context,
             today=today,
             aeo_context=aeo_context,
+            keyword_context=keyword_context,
         )
 
         messages: list[dict] = [
@@ -520,12 +536,29 @@ class SeoStrategyEngine:
                 temperature=0.1,
             )
 
-            result = json.loads(final_response.choices[0].message.content)
+            raw_content = final_response.choices[0].message.content
+            result = json.loads(raw_content)
 
             if not isinstance(result.get("priority_actions"), list):
+                logger.error(
+                    "strategy_llm_bad_structure",
+                    top_level_keys=list(result.keys()),
+                    priority_actions_value=str(result.get("priority_actions"))[:200],
+                    finish_reason=final_response.choices[0].finish_reason,
+                    response_chars=len(raw_content),
+                    website_id=str(website_id),
+                )
                 raise ValueError("LLM response missing priority_actions list")
 
             result["priority_actions"] = result["priority_actions"][:8]
+
+            # Post-strategy keyword enrichment:
+            # The LLM generates target_keywords dynamically from research — these
+            # rarely match the 5 pre-fetched seeds, so 7/8 blogs end up with no
+            # volume data. One cheap batch call fills them all in.
+            result["priority_actions"] = self._enrich_action_keywords(
+                result["priority_actions"]
+            )
 
             logger.info(
                 "strategy_complete",
@@ -649,8 +682,9 @@ class SeoStrategyEngine:
         calendar_context: str,
         today: date,
         aeo_context: str = "",
+        keyword_context: str = "",
     ) -> str:
-        return f"""You are generating a 1-month SEO content strategy.
+        return f"""You are generating a 1-month content strategy covering SEO, AEO (Answer Engine Optimisation), and GEO (Generative Engine Optimisation).
 Today's date: {today.strftime("%B %d, %Y")}
 Website domain: {domain or "unknown"}
 
@@ -665,8 +699,13 @@ SITE ANALYSIS (authority, gaps, link opportunities)
 {db_context}
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-SITE_AEO_CONTEXT (use this to set zero_click_risk, citation_vs_clicks,
-                  and recommended_monthly_mix on every priority_action)
+KEYWORD_INTELLIGENCE — DataForSEO India data (use these exact keyword/volume/KD
+values in target_keyword, search_volume, keyword_difficulty fields of priority_actions)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+{keyword_context or "No keyword data available — estimate based on industry knowledge."}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SITE_AEO_CONTEXT
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 {aeo_context}
 
@@ -676,11 +715,104 @@ CALENDAR — UPCOMING EVENTS & SPECIAL DAYS
 {calendar_context}
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CONTENT MIX MANDATE — your 8 priority_actions MUST span all four types:
+  • trending (2-3): news-driven or event-driven content for this month
+  • long_tail (2-3): evergreen low-competition keywords for lasting rankings
+  • aeo_driven (1-2): FAQ/Q&A structured content designed to be cited by AI
+  • authority (1-2): brand/expertise content that builds trust and domain authority
+The split above is a guide — adjust based on what your research finds, but cover all 4 types.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
 Start Phase 1: Use web_search to deeply research this business domain.
 Research industry, competitors, user psychology, cultural context, and trends.
 Go deep — especially on user psychology and community behaviour.
 When satisfied with your research, I will prompt you for signal extraction.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"""
+
+    # ------------------------------------------------------------------
+    # DataForSEO keyword research — pre-strategy phase
+    # ------------------------------------------------------------------
+
+    def _research_strategy_keywords(self, session: Session, website_id: uuid.UUID) -> str:
+        """
+        Fetch real India keyword data for the top content gap topics.
+        Capped at 5 topics × 1 Labs call each = max 5 API calls ($0.125).
+        Results are injected into the LLM prompt as KEYWORD_INTELLIGENCE.
+        """
+        from core.database.models import ContentGap, BusinessUnderstanding
+
+        try:
+            from infrastructure.dataforseo.client import DataForSEOClient
+            dfs = DataForSEOClient()
+        except Exception as exc:
+            logger.warning("DataForSEO unavailable for strategy keywords", error=str(exc))
+            return ""
+
+        # Use topic cluster names as seeds — NOT gap subtopics.
+        # Topic names (e.g. "Cricket Scoring Apps") are short, clean,
+        # and match what DataForSEO Labs India has indexed.
+        # Gap subtopics are LLM-generated instructional phrases that
+        # return 0 results every time.
+        from core.database.models import TopicalAuthorityScore
+        topics = (
+            session.query(TopicalAuthorityScore.topic_name)
+            .filter(TopicalAuthorityScore.website_id == website_id)
+            .order_by(TopicalAuthorityScore.overall_score.asc())  # weakest first — most actionable
+            .limit(5)
+            .all()
+        )
+
+        if not topics:
+            return ""
+
+        lines: list[str] = ["Keywords researched for India (location_code=2356):"]
+        seen_seeds: set[str] = set()
+
+        for (topic_name,) in topics:
+            seed = (topic_name or "").strip()
+            if not seed or seed.lower() in seen_seeds:
+                continue
+            seen_seeds.add(seed.lower())
+
+            try:
+                suggestions = dfs.get_keyword_suggestions(
+                    keyword=seed, limit=15, location_code=_DFS_LOCATION_INDIA
+                )
+                if not suggestions:
+                    continue
+
+                # Best keyword by opportunity
+                best = max(suggestions, key=lambda s: (s.get("search_volume") or 0) / (1 + (s.get("keyword_difficulty") or 50)))
+                # Top 3 long-tail (lower volume, lower KD)
+                long_tails = sorted(
+                    [s for s in suggestions if s["keyword"] != best["keyword"]],
+                    key=lambda s: (s.get("keyword_difficulty") or 50)
+                )[:3]
+
+                lt_str = " | ".join(
+                    f"{s['keyword']} (vol:{s.get('search_volume',0)}, kd:{s.get('keyword_difficulty','?')})"
+                    for s in long_tails
+                )
+
+                lines.append(
+                    f"\nTopic: {seed}"
+                    f"\n  Best keyword: \"{best['keyword']}\" — vol:{best.get('search_volume',0)}, "
+                    f"kd:{best.get('keyword_difficulty','?')}, cpc:${best.get('cpc',0):.2f}"
+                    f"\n  Long-tail variants: {lt_str or 'none found'}"
+                )
+
+                logger.info(
+                    "Strategy keyword researched",
+                    seed=seed,
+                    best=best["keyword"],
+                    volume=best.get("search_volume"),
+                    website_id=str(website_id),
+                )
+
+            except Exception as exc:
+                logger.warning("Strategy keyword lookup failed", seed=seed, error=str(exc))
+
+        return "\n".join(lines) if len(lines) > 1 else ""
 
     # ------------------------------------------------------------------
     # Phase 3 — AEO context builder
@@ -769,3 +901,120 @@ When satisfied with your research, I will prompt you for signal extraction.
             lines.append(f"Site E-E-A-T score: {eeat.score}/100 ({eeat.band})")
 
         return "\n".join(lines) if lines else "(no Phase 3 AEO context yet — make conservative assumptions)"
+
+
+    # ------------------------------------------------------------------
+    # Post-strategy keyword enrichment
+    # ------------------------------------------------------------------
+
+    def _enrich_action_keywords(self, actions: list[dict]) -> list[dict]:
+        """
+        After the LLM finalises 8 priority_actions, look up the exact
+        target_keywords it chose via one cheap batch volume call.
+
+        Only back-fills fields that are still null — existing data from
+        KEYWORD_INTELLIGENCE (Labs calls) is never overwritten.
+
+        Cost: ~$0.0075 per run (Google Ads volume endpoint).
+        KD is not returned by this endpoint; leave it null for items
+        that weren't covered by the pre-strategy Labs calls.
+        """
+        try:
+            from infrastructure.dataforseo.client import DataForSEOClient
+            dfs = DataForSEOClient()
+        except Exception as exc:
+            logger.warning("DataForSEO unavailable for post-strategy enrichment", error=str(exc))
+            return actions
+
+        # Collect keywords that still need volume data. Truncate to <=8 words
+        # so the Google Ads API doesn't reject long-tail phrases (error 40501).
+        # The truncated form is used for BOTH the API call and the result
+        # lookup so the volume_map keys line up.
+        missing: list[tuple[int, str]] = []
+        for i, action in enumerate(actions):
+            kw = _truncate_keyword((action.get("target_keyword") or "").strip())
+            if kw and (action.get("search_volume") is None):
+                missing.append((i, kw))
+
+        if not missing:
+            logger.info("post_strategy_enrichment_skipped", reason="all actions already have volume")
+            return actions
+
+        keywords_to_lookup = [kw for _, kw in missing]
+
+        try:
+            volume_map = dfs.get_search_volumes(
+                keywords_to_lookup, location_code=_DFS_LOCATION_INDIA
+            )
+        except Exception as exc:
+            logger.warning("Post-strategy batch volume lookup failed", error=str(exc))
+            return actions
+
+        enriched_count = 0
+        for idx, kw in missing:
+            data = volume_map.get(kw)
+            if not data:
+                continue
+            vol = data.get("search_volume") or None
+            cpc = data.get("cpc") or None
+            if vol:
+                actions[idx]["search_volume"] = vol
+                enriched_count += 1
+            if cpc and not actions[idx].get("cpc"):
+                actions[idx]["cpc"] = cpc
+
+        logger.info(
+            "post_strategy_keyword_enrichment",
+            looked_up=len(keywords_to_lookup),
+            enriched=enriched_count,
+            volume_map_hits=len(volume_map),
+        )
+        return actions
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _shorten_seed(raw: str) -> str:
+    """
+    Convert a long gap subtopic phrase to a short DataForSEO Labs seed.
+
+    DataForSEO Labs returns 0 results for long phrases like
+    'how to track cricket player statistics'. It works best with
+    2-4 word seeds like 'cricket player statistics'.
+
+    Strategy:
+    1. Strip leading stop words (how to, best, top, what is, etc.)
+    2. Take the first 4 words of what remains
+    3. Lower-case and strip extra whitespace
+    """
+    import re
+    # Remove leading question/instructional prefixes
+    cleaned = re.sub(
+        r'^(how to|what is|what are|best|top|guide to|tips for|'
+        r'introduction to|understanding|using|overview of|'
+        r'live|free|simple|easy|digital)\s+',
+        '', raw.lower().strip(), flags=re.IGNORECASE
+    )
+    # Take first 4 words
+    words = cleaned.split()[:4]
+    return " ".join(words).strip()
+
+
+def _truncate_keyword(raw: str, max_words: int = 8) -> str:
+    """
+    Truncate a keyword to at most `max_words` words for the Google Ads
+    search-volume API.
+
+    The LLM sometimes emits long-tail phrases like
+    'how to watch full cricket match replay online free in india'. The Google
+    Ads endpoint rejects anything over ~10 words (error 40501) and returns 0
+    keywords, so no volume is enriched. Keeping it at <=8 words is the safe
+    ceiling. (This is also the canonical seed-safety rule reused later by the
+    Validation Gate, Rule 2.)
+    """
+    words = (raw or "").strip().split()
+    if len(words) <= max_words:
+        return " ".join(words)
+    return " ".join(words[:max_words])

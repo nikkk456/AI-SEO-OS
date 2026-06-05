@@ -11,14 +11,22 @@
  *   - AEO brief section (format · zero-click risk · schema · answer-first · FAQs · author signal)
  *   - Rationale
  */
+import { useState } from 'react';
 import type { ContentPlanItem } from '../../../../lib/api';
 import { Card, useFadeIn } from '../_primitives';
 import { FUNNEL_COLORS } from '../../../../lib/constants';
+import { GapArticleDraftModal } from '../gaps/GapArticleDraftModal';
+
+type GscEnrichmentMap = Record<string, {
+  position: number; impressions: number; ctr: number;
+  page_url: string; urgency_boost: 'quick_win' | 'tracking';
+}>;
 
 interface WeekSectionProps {
   weekNumber: number;
   items: ContentPlanItem[];
   delay?: number;
+  gscEnrichment?: GscEnrichmentMap;
 }
 
 const TYPE_COLORS: Record<string, string> = {
@@ -35,7 +43,7 @@ const ZERO_CLICK_META: Record<string, { fg: string; bg: string }> = {
   low:    { fg: 'var(--accent-success-text)', bg: 'var(--accent-success-bg)' },
 };
 
-export function WeekSection({ weekNumber, items, delay = 0 }: WeekSectionProps) {
+export function WeekSection({ weekNumber, items, delay = 0, gscEnrichment = {} }: WeekSectionProps) {
   const ref = useFadeIn(delay);
 
   const itemsWithVolume = items.filter(i => i.search_volume != null);
@@ -96,7 +104,13 @@ export function WeekSection({ weekNumber, items, delay = 0 }: WeekSectionProps) 
         gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
         gap: 12,
       }}>
-        {items.map(item => <ContentBriefCard key={item.id} item={item} />)}
+        {items.map(item => (
+          <ContentBriefCard
+            key={item.id}
+            item={item}
+            gscData={item.target_keyword ? gscEnrichment[item.target_keyword] : undefined}
+          />
+        ))}
       </div>
     </div>
   );
@@ -104,7 +118,14 @@ export function WeekSection({ weekNumber, items, delay = 0 }: WeekSectionProps) 
 
 // ---------------------------------------------------------------------------
 
-function ContentBriefCard({ item }: { item: ContentPlanItem }) {
+function ContentBriefCard({ item, gscData }: {
+  item: ContentPlanItem;
+  gscData?: { position: number; impressions: number; ctr: number; urgency_boost: 'quick_win' | 'tracking' };
+}) {
+  const [showDraft, setShowDraft] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
+
+  const handleModalClose = () => setShowDraft(false);
   const fc = FUNNEL_COLORS[item.target_funnel_stage] ?? FUNNEL_COLORS.TOFU;
   const typeColor = TYPE_COLORS[item.content_type] ?? 'var(--text-muted)';
 
@@ -162,6 +183,18 @@ function ContentBriefCard({ item }: { item: ContentPlanItem }) {
         }}>
           {item.target_intent}
         </span>
+        {gscData && (
+          <span style={{
+            padding: '2px 8px', fontSize: 10, fontWeight: 700,
+            backgroundColor: gscData.urgency_boost === 'quick_win' ? '#16a34a22' : '#64748b18',
+            border: `1px solid ${gscData.urgency_boost === 'quick_win' ? '#16a34a55' : '#64748b44'}`,
+            color: gscData.urgency_boost === 'quick_win' ? '#4ade80' : '#94a3b8',
+            borderRadius: 99,
+          }}>
+            {gscData.urgency_boost === 'quick_win' ? 'Quick win · ' : ''}
+            #{gscData.position} GSC
+          </span>
+        )}
       </div>
 
       {/* Keyword data */}
@@ -222,7 +255,7 @@ function ContentBriefCard({ item }: { item: ContentPlanItem }) {
           border: '1px solid #fed7aa', borderRadius: 7,
           fontSize: 11, color: 'var(--accent-orange-text)',
         }}>
-          ⚠ No keyword data — DataForSEO may not be connected.
+          No keyword data — DataForSEO may not be connected.
         </div>
       )}
 
@@ -294,7 +327,7 @@ function ContentBriefCard({ item }: { item: ContentPlanItem }) {
                 backgroundColor: 'var(--accent-info-bg)', color: 'var(--accent-info-text)',
                 borderRadius: 5,
               }}>
-                📝 {item.aeo_content_format.replace(/_/g, ' ')}
+                {item.aeo_content_format.replace(/_/g, ' ')}
               </span>
             )}
 
@@ -317,7 +350,7 @@ function ContentBriefCard({ item }: { item: ContentPlanItem }) {
                 backgroundColor: 'var(--accent-success-bg)', color: 'var(--accent-success-text)',
                 border: '1px solid var(--accent-success-border)', borderRadius: 99,
               }}>
-                🎯 target {item.estimated_citability_score_target}/100
+                target {item.estimated_citability_score_target}/100
               </span>
             )}
 
@@ -345,7 +378,7 @@ function ContentBriefCard({ item }: { item: ContentPlanItem }) {
                 fontSize: 9, fontWeight: 700, color: 'var(--accent-ai-text)',
                 textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4,
               }}>
-                ⚡ Answer-First Opening
+                Answer-First Opening
               </div>
               <div style={{
                 fontSize: 12, color: 'var(--text-default)',
@@ -363,7 +396,7 @@ function ContentBriefCard({ item }: { item: ContentPlanItem }) {
                 fontSize: 9, fontWeight: 700, color: 'var(--text-faint)',
                 textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 5,
               }}>
-                ❓ FAQ Questions ({item.faq_questions_to_include.length})
+                FAQ Questions ({item.faq_questions_to_include.length})
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                 {item.faq_questions_to_include.map((qa, i) => (
@@ -396,12 +429,56 @@ function ContentBriefCard({ item }: { item: ContentPlanItem }) {
               <div style={{
                 fontSize: 11, color: 'var(--accent-orange-text)', lineHeight: 1.45,
               }}>
-                <strong>✍️ AUTHOR NEEDED: </strong>
+                <strong>AUTHOR NEEDED: </strong>
                 {item.author_signal_reason || 'Strong author byline required for E-E-A-T.'}
               </div>
             </div>
           )}
         </div>
+      )}
+
+      {/* Draft button */}
+      <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--surface-border)' }}>
+        {draftReady && (
+          <div style={{
+            fontSize: 10, fontWeight: 700, color: '#4ade80',
+            textAlign: 'center', marginBottom: 6, letterSpacing: '0.05em',
+          }}>
+            DRAFT READY
+          </div>
+        )}
+        <button
+          onClick={() => item.topic_id && setShowDraft(true)}
+          disabled={!item.topic_id}
+          style={{
+            width: '100%', padding: '9px 0', fontSize: 13, fontWeight: 700,
+            background: draftReady
+              ? 'linear-gradient(135deg, #15803d, #166534)'
+              : !item.topic_id
+              ? 'var(--surface-mute)'
+              : 'linear-gradient(135deg, #1d4ed8, #4f46e5)',
+            color: item.topic_id ? '#fff' : 'var(--text-muted)',
+            border: 'none', borderRadius: 8,
+            cursor: item.topic_id ? 'pointer' : 'not-allowed',
+            letterSpacing: '0.01em', display: 'flex', alignItems: 'center',
+            justifyContent: 'center', gap: 8,
+          }}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+          </svg>
+          {draftReady ? 'View Generated Article' : 'Generate Full Article Draft'}
+        </button>
+      </div>
+
+      {showDraft && item.topic_id && (
+        <GapArticleDraftModal
+          topicId={item.topic_id}
+          topicTitle={item.content_title}
+          onClose={handleModalClose}
+          onDraftReady={() => setDraftReady(true)}
+        />
       )}
     </Card>
   );

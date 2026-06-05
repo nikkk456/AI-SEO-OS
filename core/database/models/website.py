@@ -1,9 +1,10 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, func
+from sqlalchemy import DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from typing import Optional
 
 from core.database.base import Base
 
@@ -26,6 +27,17 @@ class Website(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
+    # Target market for DataForSEO volume + ranking data (per-website).
+    # 2356 = India (DataForSEO location_code). language_code is an ISO code.
+    location_code: Mapped[int] = mapped_column(Integer, nullable=False, server_default="2356")
+    language_code: Mapped[str] = mapped_column(String(8), nullable=False, server_default="en")
+
+    # Google Search Console integration
+    gsc_refresh_token: Mapped[Optional[str]] = mapped_column(String(2048), nullable=True)
+    gsc_property_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    gsc_connected_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    gsc_last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
     # Relationships — Phase 1 & 2
     crawl_jobs = relationship("CrawlJob", back_populates="website", lazy="selectin")
     pages = relationship("Page", back_populates="website", lazy="selectin")
@@ -47,4 +59,7 @@ class Website(Base):
     )
     content_plans = relationship(
         "ContentPlan", back_populates="website", cascade="all, delete-orphan", lazy="noload"
+    )
+    gsc_snapshots = relationship(
+        "GscKeywordSnapshot", back_populates="website", cascade="all, delete-orphan", lazy="noload"
     )

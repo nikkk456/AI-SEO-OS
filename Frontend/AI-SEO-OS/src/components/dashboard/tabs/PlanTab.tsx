@@ -7,7 +7,7 @@
  *
  * Sub-components live in ./plan/ for clarity.
  */
-import type { ContentPlanData } from '../../../lib/api';
+import type { ContentPlanData, GscInsights } from '../../../lib/api';
 import { Phase3Empty } from '../Phase3Empty';
 
 import { PlanHero }    from './plan/PlanHero';
@@ -20,11 +20,13 @@ interface Props {
   onRunPhase3: () => void;
   onRefresh: () => void;
   websiteId: string | null;
+  gscInsights?: GscInsights | null;
 }
 
 export function PlanTab({
   contentPlan, phase3HasData, phase3Loading,
   onRunPhase3, onRefresh, websiteId,
+  gscInsights = null,
 }: Props) {
   if (!phase3HasData) {
     return (
@@ -65,9 +67,26 @@ export function PlanTab({
     );
   }
 
+  const enrichment = gscInsights?.roadmap_enrichment ?? {};
+  const quickWinCount = Object.values(enrichment).filter(e => e.urgency_boost === 'quick_win').length;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
       <PlanHero contentPlan={contentPlan} />
+
+      {quickWinCount > 0 && (
+        <div style={{
+          padding: '12px 18px',
+          background: '#16a34a18',
+          border: '1px solid #16a34a44',
+          borderRadius: 10,
+          fontSize: 13,
+          color: '#4ade80',
+          display: 'flex', alignItems: 'center', gap: 8,
+        }}>
+          <strong>{quickWinCount} brief{quickWinCount > 1 ? 's' : ''}</strong> in your roadmap already rank positions 5–15 in Google — prioritise these first.
+        </div>
+      )}
 
       {contentPlan.weeks.map((week, i) => (
         <WeekSection
@@ -75,6 +94,7 @@ export function PlanTab({
           weekNumber={week.week_number}
           items={week.items}
           delay={Math.min(i * 60, 300)}
+          gscEnrichment={enrichment}
         />
       ))}
     </div>

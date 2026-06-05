@@ -7,6 +7,10 @@ from apps.api.routes.websites import router as websites_router
 from apps.api.routes.strategy import router as strategy_router
 from apps.api.routes.ai_readiness import router as ai_readiness_router
 from apps.api.routes.entity_optimization import router as entity_optimization_router
+from apps.api.routes.gsc import router as gsc_router
+from apps.api.routes.content_generation import router as content_generation_router
+from apps.api.routes.content_calendar import router as content_calendar_router
+from apps.api.routes.page_restructure import router as page_restructure_router
 
 router = APIRouter()
 router.include_router(admin_router)
@@ -16,3 +20,7 @@ router.include_router(websites_router, prefix="/api/v1/websites", tags=["website
 router.include_router(strategy_router, prefix="/api/v1/websites", tags=["phase3"])
 router.include_router(ai_readiness_router, prefix="/api/v1/websites", tags=["ai-readiness"])
 router.include_router(entity_optimization_router, prefix="/api/v1/websites", tags=["entity-optimization"])
+router.include_router(gsc_router)
+router.include_router(content_generation_router)
+router.include_router(content_calendar_router)
+router.include_router(page_restructure_router)

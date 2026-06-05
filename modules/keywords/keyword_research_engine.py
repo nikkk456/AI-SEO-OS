@@ -39,10 +39,18 @@ class KeywordResearchEngine:
     """
     Research the best keyword for a content gap.
     One instance is reused across many topics — the DataForSEO client is lazy-init.
+
+    Optimisation notes:
+    - Session cache (_cache) deduplicates API calls within one plan run.
+      Same seed keyword won't hit DataForSEO twice in the same pipeline execution.
+    - Location is India (2356) for all calls — no global data fetched.
+    - Caller should check ContentPlan.target_keyword before calling research()
+      to avoid re-fetching on Phase 3 re-runs.
     """
 
     def __init__(self) -> None:
         self._dfs = None
+        self._cache: dict[str, KeywordResult] = {}   # seed → result within this session
 
     def _client(self):
         if self._dfs is None:
@@ -51,7 +59,7 @@ class KeywordResearchEngine:
                 self._dfs = DataForSEOClient()
             except Exception as exc:
                 logger.warning("DataForSEO client unavailable", error=str(exc))
-                self._dfs = False   # sentinel — don't retry init
+                self._dfs = False
         return self._dfs if self._dfs else None
 
     def research(
@@ -64,10 +72,17 @@ class KeywordResearchEngine:
         """Return the best keyword to target for a given content gap."""
         base_term = subtopic.strip() if subtopic else topic.strip()
         seeds = _build_seeds(topic, subtopic, intent, funnel_stage)
+        primary_seed = seeds[0].lower()
+
+        # Session cache hit — no API call needed
+        if primary_seed in self._cache:
+            logger.info("Keyword cache hit — skipping DataForSEO call", seed=primary_seed)
+            return self._cache[primary_seed]
+
         dfs = self._client()
 
         # ------------------------------------------------------------------
-        # Path 1 — DataForSEO Labs suggestions (richest data)
+        # Path 1 — DataForSEO Labs suggestions (richest data, India)
         # ------------------------------------------------------------------
         if dfs:
             suggestions = dfs.get_keyword_suggestions(
@@ -80,21 +95,23 @@ class KeywordResearchEngine:
                     if s["keyword"] != best["keyword"]
                 ][:MAX_CANDIDATES]
                 logger.info(
-                    "Keyword selected via DataForSEO suggestions",
+                    "Keyword selected via DataForSEO suggestions (India)",
                     keyword=best["keyword"],
                     volume=best.get("search_volume"),
                     difficulty=best.get("keyword_difficulty"),
                     topic=topic,
                 )
-                return KeywordResult(
+                result = KeywordResult(
                     target_keyword=best["keyword"],
                     search_volume=best.get("search_volume"),
                     keyword_difficulty=best.get("keyword_difficulty"),
                     cpc=best.get("cpc"),
                     trend_score=None,
                     related_keywords=related,
-                    keyword_source="dataforseo_suggestions",
+                    keyword_source="dataforseo_suggestions_IN",
                 )
+                self._cache[primary_seed] = result
+                return result
 
         # ------------------------------------------------------------------
         # Path 2 — Autocomplete candidates + DataForSEO volume lookup
@@ -111,20 +128,22 @@ class KeywordResearchEngine:
                 )
                 v = volumes.get(best_kw, {})
                 logger.info(
-                    "Keyword selected via autocomplete + DataForSEO volume",
+                    "Keyword selected via autocomplete + DataForSEO volume (India)",
                     keyword=best_kw,
                     volume=v.get("search_volume"),
                     topic=topic,
                 )
-                return KeywordResult(
+                result = KeywordResult(
                     target_keyword=best_kw,
                     search_volume=v.get("search_volume"),
                     keyword_difficulty=None,
                     cpc=v.get("cpc"),
                     trend_score=None,
                     related_keywords=[k for k in candidates if k != best_kw][:MAX_CANDIDATES],
-                    keyword_source="autocomplete+dataforseo_volume",
+                    keyword_source="autocomplete+dataforseo_volume_IN",
                 )
+                self._cache[primary_seed] = result
+                return result
 
         # ------------------------------------------------------------------
         # Path 3 — Pure autocomplete, no volume data

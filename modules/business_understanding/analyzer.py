@@ -60,6 +60,14 @@ Return JSON with EXACTLY this structure:
     "Query types in THIS industry where AI does NOT give complete answers, so users still click through",
     "e.g. 'specific pricing', 'live availability', 'local pack results', 'product comparisons with current specs', 'login/account-specific queries'",
     "These are the click-safe queries the business can still win"
+  ],
+
+  "competitors": [
+    {
+      "name": "Competitor brand name",
+      "url": "competitor.com",
+      "why_competitor": "ONE sentence — why this is a direct competitor (overlapping audience, similar product, same search queries)"
+    }
   ]
 }
 
@@ -68,7 +76,8 @@ Rules:
 - entity_type MUST be a valid Schema.org type (https://schema.org/docs/full.html).
 - ai_search_query_types and ai_protected_query_types MUST be industry-specific, not generic.
 - citation_content_types MUST describe formats, not topics.
-- brand_entity_strength: 'strong' means clearly recognised brand (named press coverage, Wikipedia, household name); 'medium' means established but niche; 'weak' means new/unknown/no entity footprint."""
+- brand_entity_strength: 'strong' means clearly recognised brand (named press coverage, Wikipedia, household name); 'medium' means established but niche; 'weak' means new/unknown/no entity footprint.
+- competitors: 3–6 direct competitors. Infer from the industry/niche — they must be real websites that target the same audience. If any competitors are explicitly mentioned on the pages, include them. Use domain names without https:// (e.g. "cricheros.com", "sportzvillage.com")."""
 
 
 # Page types that are most informative for business understanding
@@ -169,6 +178,7 @@ Provide your analysis as JSON."""
                 "brand_entity_strength": strength,
                 "brand_entity_strength_reason": result.get("brand_entity_strength_reason"),
                 "ai_protected_query_types": result.get("ai_protected_query_types", []),
+                "competitors": _clean_competitors(result.get("competitors", [])),
 
                 "raw_analysis": result,  # Full response (includes value_propositions, competitive_positioning, industry_vertical)
             }
@@ -186,3 +196,19 @@ Provide your analysis as JSON."""
         except Exception as e:
             logger.error("Business analysis failed", error=str(e))
             return {}
+
+
+def _clean_competitors(raw: list) -> list[dict]:
+    """Validate and sanitize competitor entries from the LLM."""
+    if not isinstance(raw, list):
+        return []
+    cleaned = []
+    for item in raw[:8]:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()[:128]
+        url = str(item.get("url") or "").strip().lstrip("https://").lstrip("http://").strip("/")[:256]
+        why = str(item.get("why_competitor") or "").strip()[:400]
+        if name and url:
+            cleaned.append({"name": name, "url": url, "why_competitor": why})
+    return cleaned

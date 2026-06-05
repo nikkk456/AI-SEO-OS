@@ -236,6 +236,7 @@ def start_analysis(self, website_id: str) -> dict:
                     brand_entity_strength=analysis.get("brand_entity_strength"),
                     brand_entity_strength_reason=analysis.get("brand_entity_strength_reason"),
                     ai_protected_query_types=analysis.get("ai_protected_query_types"),
+                    competitors=analysis.get("competitors"),
                 )
                 session.add(bu)
                 session.commit()
@@ -331,31 +332,79 @@ def start_analysis(self, website_id: str) -> dict:
 
             topic_name_to_id: dict[str, uuid.UUID] = {}
 
-            # Insert parent topics first, then subtopics
+            # Topic creation goes through the Canonicaliser (Component 2) then the
+            # Topic Registry (Component 1):
+            #   1. Canonicalise every raw topic name -> {canonical, intent}. The
+            #      topic extractor is the STRUCTURAL view, so on this first pass
+            #      the registry is empty and canonicalisation falls to one batched
+            #      LLM call that assigns each topic an intent tag (previously null).
+            #   2. Embed the CANONICAL identity texts (one batch) so the registry
+            #      dedups canonical-vs-canonical.
+            #   3. Upsert with signal="structural", carrying canonical_name + intent.
+            #
+            # Cost mandate: one canonicalisation LLM call for all topics, one
+            # embedding batch for all canonical forms.
+            #
+            # Phase 1 note: we keep the clear-and-rebuild semantics above — a full
+            # re-analysis legitimately rebuilds the structural topic view. Signal
+            # accumulation across collectors happens within a pipeline run
+            # (analyze -> gaps). Cross-run persistence of collector/feedback data
+            # is a later-phase concern.
+            from modules.registry import TopicRegistry, TopicCanonicaliser
+            from infrastructure.llm.openai_client import OpenAIClient
+
+            flat_names: list[str] = []
             for t in site_topics:
-                parent = Topic(
-                    website_id=uuid.UUID(website_id),
-                    name=t["name"],
-                    description=t.get("description"),
-                    cluster_level=0,
-                    page_count=0,
+                flat_names.append(t["name"])
+                for sub in t.get("subtopics", []):
+                    flat_names.append(sub["name"])
+
+            llm_client = OpenAIClient()
+            wid = uuid.UUID(website_id)
+
+            # Stage: canonicalise (registry empty here -> one batched LLM call).
+            canon_map = {}
+            embed_map: dict[str, list[float]] = {}
+            if flat_names:
+                canonicaliser = TopicCanonicaliser(session, wid, llm_client)
+                canon_results = canonicaliser.canonicalise_batch(flat_names)
+                canon_map = {n: r for n, r in zip(flat_names, canon_results)}
+
+                # Embed canonical forms (with their entity context) for dedup/storage.
+                canon_vectors = llm_client.embed(
+                    [TopicRegistry.identity_text(canon_map[n].canonical) for n in flat_names]
                 )
-                session.add(parent)
-                session.flush()
-                topic_name_to_id[t["name"]] = parent.id
+                embed_map = {n: v for n, v in zip(flat_names, canon_vectors)}
+
+            registry = TopicRegistry(session, wid, llm_client)
+
+            def _upsert(name: str, *, parent_id=None, cluster_level=0, description=None):
+                c = canon_map.get(name)
+                return registry.upsert(
+                    name,
+                    signal="structural",
+                    description=description,
+                    parent_id=parent_id,
+                    cluster_level=cluster_level,
+                    embedding=embed_map.get(name),
+                    canonical_name=(c.canonical if c else None),
+                    intent=(c.intent if c else None),
+                )
+
+            for t in site_topics:
+                parent_dec = _upsert(
+                    t["name"], cluster_level=0, description=t.get("description")
+                )
+                topic_name_to_id[t["name"]] = parent_dec.topic.id
 
                 for sub in t.get("subtopics", []):
-                    child = Topic(
-                        website_id=uuid.UUID(website_id),
-                        name=sub["name"],
-                        description=sub.get("description"),
-                        parent_id=parent.id,
+                    sub_dec = _upsert(
+                        sub["name"],
+                        parent_id=parent_dec.topic.id,
                         cluster_level=1,
-                        page_count=0,
+                        description=sub.get("description"),
                     )
-                    session.add(child)
-                    session.flush()
-                    topic_name_to_id[sub["name"]] = child.id
+                    topic_name_to_id[sub["name"]] = sub_dec.topic.id
 
             session.commit()
 
@@ -368,11 +417,17 @@ def start_analysis(self, website_id: str) -> dict:
 
             topic_page_counts: dict[uuid.UUID, int] = {}
             for page in page_data:
+                page_uuid = uuid.UUID(page["id"])
+                # The registry dedups topics, so several matched topic NAMES can
+                # resolve to the SAME topic id. Dedupe (page_id, topic_id) per page
+                # to avoid violating the uq_page_topic unique constraint.
+                seen_tids: set[uuid.UUID] = set()
                 for topic_name in page_topic_assignments.get(page["id"], []):
                     tid = topic_name_to_id.get(topic_name)
-                    if tid:
+                    if tid and tid not in seen_tids:
+                        seen_tids.add(tid)
                         session.add(PageTopic(
-                            page_id=uuid.UUID(page["id"]),
+                            page_id=page_uuid,
                             topic_id=tid,
                             relevance=1.0,
                         ))
@@ -408,6 +463,17 @@ def start_analysis(self, website_id: str) -> dict:
         except Exception as exc:
             # Non-fatal: rule-based readiness shouldn't block the rest of the pipeline.
             logger.error("AI readiness pass failed", website_id=website_id, error=str(exc))
+
+        # Page-identity embeddings (Validation Gate Rule 3 dependency). Runs after
+        # AI readiness so title/first-paragraph/headings are populated. One batched
+        # call; non-fatal. Without this, Rule 3 can't check existing-page coverage.
+        try:
+            from modules.registry.page_embedder import embed_pages
+            with Session(engine) as session:
+                embedded = embed_pages(session, uuid.UUID(website_id), only_missing=False)
+            logger.info("Page embeddings computed", website_id=website_id, embedded=embedded)
+        except Exception as exc:
+            logger.error("Page embedding failed (non-fatal)", website_id=website_id, error=str(exc))
 
         result = {
             "status": "completed",

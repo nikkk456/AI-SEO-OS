@@ -8,6 +8,8 @@ celery_app = Celery(
     backend=settings.redis_url,
 )
 
+from celery.schedules import crontab
+
 celery_app.conf.update(
     task_serializer="json",
     accept_content=["json"],
@@ -17,6 +19,13 @@ celery_app.conf.update(
     task_track_started=True,
     task_acks_late=True,
     worker_prefetch_multiplier=1,
+    beat_schedule={
+        # Every Sunday at 03:00 UTC — sync GSC data for all connected websites
+        "gsc-weekly-sync": {
+            "task": "apps.worker.tasks.gsc_sync.sync_all_gsc_websites",
+            "schedule": crontab(hour=3, minute=0, day_of_week=0),
+        },
+    },
     task_routes={
         # Phase 1
         "apps.worker.tasks.crawl.*": {"queue": "crawl"},
@@ -30,6 +39,9 @@ celery_app.conf.update(
         "apps.worker.tasks.links.*": {"queue": "links"},
         "apps.worker.tasks.strategy.*": {"queue": "strategy"},
         "apps.worker.tasks.planning.*": {"queue": "strategy"},
+        "apps.worker.tasks.gsc_sync.*": {"queue": "strategy"},
+        "apps.worker.tasks.draft_generation.*": {"queue": "strategy"},
+        "apps.worker.tasks.page_restructure.*": {"queue": "strategy"},
     },
 )
 
@@ -46,4 +58,7 @@ celery_app.conf.include = [
     "apps.worker.tasks.links",
     "apps.worker.tasks.strategy",
     "apps.worker.tasks.planning",
+    "apps.worker.tasks.gsc_sync",
+    "apps.worker.tasks.draft_generation",
+    "apps.worker.tasks.page_restructure",
 ]

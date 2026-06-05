@@ -34,10 +34,14 @@ class Settings(BaseSettings):
     model_premium: str = "gpt-5.4-mini"
     model_structured: str = "gpt-4.1-mini"
     model_classification: str = "gpt-4.1-nano"
+    # Article draft generation (gpt-5.4-mini proven to work; upgrade to gpt-4o if quality degrades)
+    model_article_draft: str = "gpt-5.4-mini"
 
-    # Gemini
-    gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    # Embeddings (Topic Registry / identity dedup only — NOT content chunking).
+    # text-embedding-3-small is the cheapest viable model; 1536 dims. Embed once
+    # at topic/page creation and store — never re-embed on read. (Cost mandate.)
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dimensions: int = 1536
 
     # Cost controls (spec Rule 4)
     cache_ttl_days: int = 7
@@ -67,8 +71,10 @@ class Settings(BaseSettings):
     # Tavily (web search tool)
     tavily_api_key: str = ""
 
-    # Google PageSpeed Insights (optional — PSI audit skipped if empty)
-    google_psi_api_key: str = ""
+    # Google Search Console OAuth 2.0
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = "http://localhost:8000/api/v1/gsc/callback"
 
     # Crawler
     max_concurrent_crawls: int = 5

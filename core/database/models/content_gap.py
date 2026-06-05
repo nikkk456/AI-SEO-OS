@@ -21,9 +21,16 @@ class ContentGap(Base):
     # What the gap is
     topic: Mapped[str] = mapped_column(String(256), nullable=False)
     subtopic: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    # Validation status (Signal-Validated Gap Architecture): structural rows are
+    # written as "coverage_hypothesis" and only promoted to "validated_gap" after
+    # passing the Validation Gate (Phase 4). Legacy values (subtopic|funnel|faq)
+    # may still exist on old rows.
     gap_type: Mapped[str] = mapped_column(
         String(32), nullable=False
-    )  # subtopic | funnel | faq | entity | thin_cluster
+    )  # coverage_hypothesis | validated_gap | (legacy: subtopic | funnel | faq)
+    # How the gap was detected (subtopic | funnel | faq) — preserved separately
+    # now that gap_type carries validation status instead.
+    detection_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     # SEO classification
     intent: Mapped[str] = mapped_column(String(32), nullable=False)        # informational/commercial/transactional

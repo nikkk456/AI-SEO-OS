@@ -76,3 +76,30 @@ class OpenAIClient:
         )
         return json.loads(text)
 
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(min=1, max=30),
+        retry=retry_if_exception_type((APIError, APIConnectionError, RateLimitError)),
+    )
+    def embed(self, texts: list[str], model: str | None = None) -> list[list[float]]:
+        """
+        Embed a batch of texts in a single API call. Used for Topic Registry /
+        identity dedup only (NOT content chunking).
+
+        Cost mandate: always batch — one call per pipeline run, not one per
+        topic. Embed identity text only (short strings: canonical name + a
+        little context), and store the result; never re-embed on read.
+
+        Returns one 1536-dim vector per input, in the same order. Empty strings
+        are embedded as the API requires non-empty input, so callers should pass
+        meaningful identity text. Returns [] for an empty input list.
+        """
+        if not texts:
+            return []
+        chosen_model = model or settings.embedding_model
+        # OpenAI rejects empty strings; substitute a single space defensively.
+        cleaned = [(t or " ").strip() or " " for t in texts]
+        response = self.client.embeddings.create(model=chosen_model, input=cleaned)
+        # API guarantees response.data is index-aligned to input order.
+        return [item.embedding for item in response.data]
+
