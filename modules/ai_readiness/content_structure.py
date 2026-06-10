@@ -114,6 +114,7 @@ def extract_content_structure(
         "question_headings_count": 0,
         "has_answer_first_format": False,
         "has_faq_section": False,
+        "has_h1": False,
         "has_table": False,
         "has_numbered_list": False,
         "avg_section_word_count": 0,
@@ -147,12 +148,14 @@ def extract_content_structure(
     # --- Headings analysis ---
     if headings:
         all_headings = [h for level in headings.values() for h in (level or [])]
+        has_h1 = bool(headings.get("h1"))
     else:
         all_headings = [
             h.get_text(" ", strip=True)
             for level in ("h1", "h2", "h3", "h4")
             for h in soup.find_all(level)
         ]
+        has_h1 = soup.find("h1") is not None
     question_headings = sum(1 for h in all_headings if "?" in h)
 
     # --- FAQ section heuristic (no schema needed) ---
@@ -200,6 +203,7 @@ def extract_content_structure(
         "question_headings_count": question_headings,
         "has_answer_first_format": has_answer_first,
         "has_faq_section": has_faq_section,
+        "has_h1": has_h1,
         "has_table": has_table,
         "has_numbered_list": has_numbered_list,
         "avg_section_word_count": avg_section_words,

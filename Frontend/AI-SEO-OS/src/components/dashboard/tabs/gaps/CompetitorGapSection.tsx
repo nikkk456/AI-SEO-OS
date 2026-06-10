@@ -7,6 +7,7 @@
  */
 import type { CompetitorGapData, CompetitorGapItem } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
+import { Zap, TrendingUp } from 'lucide-react';
 
 interface Props {
   data: CompetitorGapData;
@@ -136,22 +137,26 @@ function GapRow({ gap, last }: { gap: CompetitorGapItem; last: boolean }) {
       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
         {gap.is_easy_win ? (
           <span style={{
+            display: 'inline-flex', alignItems: 'center', gap: 4,
             padding: '3px 9px', fontSize: 10, fontWeight: 700,
             backgroundColor: 'var(--accent-success-bg)',
             color: 'var(--accent-success-text)',
             border: '1px solid var(--accent-success-border)',
             borderRadius: 6, whiteSpace: 'nowrap',
           }}>
-            ⚡ Easy win
+            <Zap size={10} />
+            Easy win
           </span>
         ) : gap.opportunity_type === 'high_volume' ? (
           <span style={{
+            display: 'inline-flex', alignItems: 'center', gap: 4,
             padding: '3px 9px', fontSize: 10, fontWeight: 700,
             backgroundColor: 'var(--accent-info-bg)',
             color: 'var(--accent-info-text)',
             borderRadius: 6, whiteSpace: 'nowrap',
           }}>
-            🔥 High volume
+            <TrendingUp size={10} />
+            High volume
           </span>
         ) : (
           <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>—</span>

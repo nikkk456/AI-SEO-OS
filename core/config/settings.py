@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     model_structured: str = "gpt-4.1-mini"
     model_classification: str = "gpt-4.1-nano"
     # Article draft generation (gpt-5.4-mini proven to work; upgrade to gpt-4o if quality degrades)
-    model_article_draft: str = "gpt-5.4-mini"
+    model_article_draft: str = "gpt-5.4"
 
     # Embeddings (Topic Registry / identity dedup only — NOT content chunking).
     # text-embedding-3-small is the cheapest viable model; 1536 dims. Embed once

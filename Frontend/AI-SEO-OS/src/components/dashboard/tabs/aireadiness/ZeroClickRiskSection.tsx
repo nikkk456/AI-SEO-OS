@@ -6,6 +6,7 @@
  */
 import type { ZeroClickSummary } from '../../../../lib/api';
 import { Card, SectionHeader, ScrollArea, useFadeIn } from '../_primitives';
+import { queryTypeLabel } from './readinessScore';
 
 interface Props {
   zeroClick: ZeroClickSummary;
@@ -25,9 +26,9 @@ export function ZeroClickRiskSection({ zeroClick }: Props) {
     <div ref={ref}>
       <Card padding={24}>
         <SectionHeader
-          eyebrow="Zero-Click Risk Map"
-          title="Pages at risk of losing clicks to AI"
-          subtitle="When AI gives a complete answer, users don't click through. These pages need unique data or a new angle."
+          eyebrow="Click Protection"
+          title="Pages where AI may answer for you"
+          subtitle="For these pages, AI can answer the question directly so users never click through. They need a unique angle, original data, or a stronger call-to-action to still earn the visit."
           right={
             <span style={{
               padding: '3px 9px', fontSize: 10, fontWeight: 700,
@@ -106,7 +107,7 @@ export function ZeroClickRiskSection({ zeroClick }: Props) {
                         color: 'var(--text-default)',
                         borderRadius: 5, flexShrink: 0,
                       }}>
-                        {p.query_type}
+                        {queryTypeLabel(p.query_type)}
                       </span>
                     )}
                     <span style={{

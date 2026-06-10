@@ -26,7 +26,7 @@ interface BucketMeta {
 const BUCKETS: BucketMeta[] = [
   {
     key: 'citation_optimised_content',
-    emoji: '🤖',
+    emoji: '',
     label: 'Citation-Optimised',
     tagline: 'Built to be cited by AI engines',
     action: 'Use schema markup, answer-first structure, and authoritative sourcing.',
@@ -36,7 +36,7 @@ const BUCKETS: BucketMeta[] = [
   },
   {
     key: 'click_protected_content',
-    emoji: '👆',
+    emoji: '',
     label: 'Click-Protected',
     tagline: 'AI summarises it, but users still click',
     action: 'Add unique data, tools, case studies — content AI cannot replicate.',
@@ -46,7 +46,7 @@ const BUCKETS: BucketMeta[] = [
   },
   {
     key: 'conversion_content',
-    emoji: '💰',
+    emoji: '',
     label: 'Conversion',
     tagline: 'BOFU pages that close the deal',
     action: 'Target high-intent searchers ready to act or buy.',

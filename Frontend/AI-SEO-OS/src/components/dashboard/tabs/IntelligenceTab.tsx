@@ -71,11 +71,10 @@ export function IntelligenceTab({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <BusinessIdentity bu={bu} />
 
-      <AudienceProfile bu={bu} />
-
-      <CompetitorsSection bu={bu} />
-
-      <ValueArchitecture bu={bu} />
+      {/* Hidden from client dashboard — data still feeds downstream pipeline */}
+      {/* <AudienceProfile bu={bu} /> */}
+      {/* <CompetitorsSection bu={bu} /> */}
+      {/* <ValueArchitecture bu={bu} /> */}
 
       <AISearchLandscape bu={bu} />
 

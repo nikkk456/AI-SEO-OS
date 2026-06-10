@@ -142,6 +142,11 @@ def _serialize(r: PageRestructure, page: Page | None = None) -> dict:
         "recommended_changes":   meta.get("recommended_changes") or [],
         "changes_to_skip":       meta.get("changes_to_skip") or [],
         "estimated_impact":      meta.get("estimated_impact") or {},
+        # Restructure v2 — evidence + competitive grounding (additive)
+        "fix_decisions":         meta.get("fix_decisions") or [],
+        "competitor_gaps":       meta.get("competitor_gaps") or [],
+        "competitor_context":    meta.get("competitor_context"),
+        "validation":            meta.get("validation") or {},
         # Full page, each section tagged preserved/modified/new/reordered
         "restructured_sections": r.restructured_sections or [],
         "schema_jsonld":         r.schema_jsonld,

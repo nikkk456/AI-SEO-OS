@@ -9,6 +9,7 @@
  */
 import type { QuickWinGap } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
+import { Link } from 'lucide-react';
 
 interface Props {
   gaps: QuickWinGap[];
@@ -65,10 +66,11 @@ function QuickWinCard({ gap }: { gap: QuickWinGap }) {
           rel="noopener noreferrer"
           style={{
             flex: 1, minWidth: 0,
+            display: 'inline-flex', alignItems: 'center', gap: 5,
             fontSize: 11,
             color: 'var(--accent-info-text)',
             textDecoration: 'none',
-            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            overflow: 'hidden',
             fontFamily: 'ui-monospace, SF Mono, Monaco, Menlo, monospace',
             padding: '4px 8px',
             backgroundColor: 'var(--surface-mute)',
@@ -76,7 +78,10 @@ function QuickWinCard({ gap }: { gap: QuickWinGap }) {
             borderRadius: 6,
           }}
         >
-          🔗 {gap.existing_page_url}
+          <Link size={10} style={{ flexShrink: 0 }} />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {gap.existing_page_url}
+          </span>
         </a>
         <span style={{
           padding: '3px 10px', fontSize: 10, fontWeight: 700,

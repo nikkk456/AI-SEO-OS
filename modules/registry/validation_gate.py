@@ -39,9 +39,28 @@ from core.logging import get_logger
 
 logger = get_logger(__name__)
 
-# Calibration constants (mirror the registry's identity thresholds).
-COVERED_THRESHOLD = 0.82
-ENHANCEMENT_THRESHOLD = 0.65
+# Existing-page coverage (Rule 3) is SELF-CALIBRATING per site.
+#
+# Rule 3 compares a SHORT topic phrase against a ~600-char page-identity blob
+# (title + first paragraph + headings). Cosine similarity from that comparison is
+# NOT comparable across sites: a big site's genuinely-covered topics sit at a
+# LOWER absolute similarity than a small site's, because more pages = more chances
+# at a decent match (observed: Suraasa mean max-sim ~0.54 vs CricFight ~0.39). So a
+# single hardcoded number can't be right for every client — it has to be picked per
+# site, automatically, from that site's OWN distribution of max-similarities:
+#       covered     = mean + K_COVERED * std   (the base of the "already covered" tail)
+#       enhancement = mean + K_ENH    * std   (partial coverage -> strengthen page)
+# clamped so a degenerate distribution can't yield an absurd cutoff. K_COVERED=2.0
+# puts "covered" ~2 std above the typical match (the genuinely-covered minority).
+K_COVERED = 2.0
+K_ENH = 0.75
+MIN_COVERED, MAX_COVERED = 0.62, 0.85
+MIN_ENH = 0.55
+MIN_BAND = 0.03   # enhancement is always at least this far below covered
+
+# Static fallbacks, used only when calibration cannot run (no numpy / no embeddings).
+COVERED_THRESHOLD = 0.70
+ENHANCEMENT_THRESHOLD = 0.58
 
 DEMAND_FLOOR = 20.0
 SINGLE_SIGNAL_DEMAND = 65.0
@@ -73,6 +92,12 @@ class ValidationGate:
         self.db = db
         self.website_id = website_id
         self._page_embeddings: list[list[float]] | None = None
+        # Per-site coverage thresholds — overwritten by _calibrate() each run; the
+        # static constants are the fallback when calibration can't run.
+        self.covered_threshold: float = COVERED_THRESHOLD
+        self.enhancement_threshold: float = ENHANCEMENT_THRESHOLD
+        self._max_sim_cache: dict[uuid.UUID, float] = {}
+        self._calibration: dict | None = None
 
     def _load_page_embeddings(self) -> list[list[float]]:
         if self._page_embeddings is None:
@@ -84,6 +109,46 @@ class ValidationGate:
             self._page_embeddings = [list(r[0]) for r in rows if r[0] is not None]
         return self._page_embeddings
 
+    def _calibrate(self, topics: list[Topic]) -> None:
+        """Pick this site's covered/enhancement thresholds from its OWN distribution
+        of topic max-similarities, and cache every topic's max_sim (so evaluate()
+        reuses it). No-op — keeps the static fallbacks — if numpy or embeddings are
+        unavailable. One vectorised pass; cheap even at hundreds of topics × pages."""
+        pages = self._load_page_embeddings()
+        if not pages:
+            return
+        emb = [(t.id, t.embedding) for t in topics if t.embedding is not None]
+        if not emb:
+            return
+        try:
+            import numpy as np
+        except Exception:
+            return
+
+        P = np.asarray(pages, dtype="float64")
+        P /= np.linalg.norm(P, axis=1, keepdims=True) + 1e-9
+        T = np.asarray([e for _, e in emb], dtype="float64")
+        T /= np.linalg.norm(T, axis=1, keepdims=True) + 1e-9
+        max_sims = (T @ P.T).max(axis=1)
+
+        for (tid, _), ms in zip(emb, max_sims):
+            self._max_sim_cache[tid] = float(ms)
+
+        mean = float(max_sims.mean())
+        std = float(max_sims.std())
+        covered = min(MAX_COVERED, max(MIN_COVERED, mean + K_COVERED * std))
+        enhancement = min(covered - MIN_BAND, max(MIN_ENH, mean + K_ENH * std))
+        self.covered_threshold = round(covered, 4)
+        self.enhancement_threshold = round(enhancement, 4)
+        self._calibration = {
+            "mean": round(mean, 4),
+            "std": round(std, 4),
+            "covered_threshold": self.covered_threshold,
+            "enhancement_threshold": self.enhancement_threshold,
+            "n_topics": len(emb),
+            "n_pages": len(pages),
+        }
+
     def _coverage(self, topic: Topic) -> tuple[str, float | None]:
         """Return (coverage_class, max_similarity). coverage_class in
         {covered, enhancement, genuine, no_page_embeddings, no_topic_embedding}."""
@@ -92,11 +157,13 @@ class ValidationGate:
         pages = self._load_page_embeddings()
         if not pages:
             return "no_page_embeddings", None
-        tvec = list(topic.embedding)
-        max_sim = max(_cosine(tvec, p) for p in pages)
-        if max_sim >= COVERED_THRESHOLD:
+        max_sim = self._max_sim_cache.get(topic.id)
+        if max_sim is None:
+            tvec = list(topic.embedding)
+            max_sim = max(_cosine(tvec, p) for p in pages)
+        if max_sim >= self.covered_threshold:
             return "covered", max_sim
-        if max_sim >= ENHANCEMENT_THRESHOLD:
+        if max_sim >= self.enhancement_threshold:
             return "enhancement", max_sim
         return "genuine", max_sim
 
@@ -132,9 +199,14 @@ class ValidationGate:
             rules["verdict"] = "rejected"
             return GateResult("rejected", "insufficient_signal", rules)
 
-        # Rule 3 — existing-page coverage.
+        # Rule 3 — existing-page coverage (thresholds self-calibrated per site).
         coverage_class, max_sim = self._coverage(topic)
-        rules["rule3_coverage"] = {"class": coverage_class, "max_similarity": max_sim}
+        rules["rule3_coverage"] = {
+            "class": coverage_class,
+            "max_similarity": max_sim,
+            "covered_threshold": self.covered_threshold,
+            "enhancement_threshold": self.enhancement_threshold,
+        }
 
         if coverage_class == "covered":
             return GateResult("rejected", "already_covered", rules)
@@ -148,11 +220,23 @@ class ValidationGate:
         """Evaluate every topic, persist verdict. Returns counts by status."""
         topics = self.db.query(Topic).filter(Topic.website_id == self.website_id).all()
 
+        # Self-calibrate the coverage thresholds from this site's own distribution.
+        self._calibrate(topics)
+
         if not self._load_page_embeddings():
             logger.warning(
                 "validation_gate_no_page_embeddings",
                 website_id=str(self.website_id),
                 note="Rule 3 skipped — coverage cannot be checked; topics pass on coverage",
+            )
+        else:
+            logger.info(
+                "validation_gate_calibrated",
+                website_id=str(self.website_id),
+                **(self._calibration or {
+                    "covered_threshold": self.covered_threshold,
+                    "enhancement_threshold": self.enhancement_threshold,
+                }),
             )
 
         counts = {"validated_gap": 0, "enhancement": 0, "rejected": 0, "pending_demand": 0}

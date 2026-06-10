@@ -30,7 +30,7 @@ import uuid
 from sqlalchemy.orm import Session
 
 from core.config import settings
-from core.database.models import BusinessUnderstanding, Topic
+from core.database.models import BusinessUnderstanding, Page, Topic, Website
 from core.logging import get_logger
 from infrastructure.llm.openai_client import OpenAIClient
 
@@ -60,6 +60,27 @@ For each gap return an object with EXACTLY these fields:
 - "conversion_logic": one sentence on how this piece moves the reader toward the product
 - "entity_cluster_coverage_instruction": one explicit sentence naming the entities
   above and instructing the writer to cover all of them to depth
+- "business_context": a KEYWORD-SPECIFIC object (not a generic company blurb) with
+  EXACTLY these keys:
+    "brand": the company/brand name,
+    "product": the specific product or feature this keyword maps to,
+    "relevant_features": [the product features that matter for THIS keyword],
+    "conversion_goal": the single action this article should drive (e.g. "start free trial"),
+    "cta_url": choose the BEST-matching URL from the CANDIDATE PAGES provided and copy
+      it EXACTLY; if none genuinely fits this keyword's intent, return the literal "HOMEPAGE",
+    "workflow_example": one concrete sentence showing the product doing this keyword's task,
+    "brand_angle": one sentence on how the product is relevant to THIS specific keyword
+      (NOT a generic pitch — it must reference the keyword's job-to-be-done),
+    "usp": one sentence stating the SINGLE unique selling point most relevant to THIS
+      keyword's reader, drawn from the business's REAL value propositions / competitive
+      positioning above. It must be specific and true (e.g. "UK-accredited certification
+      with global placement support", "AI tools that save teachers 10+ hours a week").
+      Do NOT invent a USP, do NOT default to a generic "we're the best", and do NOT claim
+      it is free unless THIS keyword's offer is genuinely free,
+    "offer_is_free": boolean — true ONLY if the specific product/offer this keyword maps
+      to is genuinely free to the user. Many businesses are mixed-model (paid core offers
+      plus a few free tools); a free tool does NOT make a paid offer free. When unsure,
+      return false
 - "rationale": why THIS piece, why NOW, what is lost if skipped (2-3 sentences)
 
 Return JSON: {"briefs": [ ... one per gap, in the same order ... ]}."""
@@ -79,12 +100,40 @@ class BriefGenerator:
         )
         if not bu:
             return ""
+        # Real value propositions + competitive positioning come from the audited
+        # Business Intelligence (stored in raw_analysis). They are the ground-truth
+        # USP material the LLM must select from per keyword — so a mixed-model
+        # business is described accurately, not with a blanket 'free' claim.
+        raw = bu.raw_analysis if isinstance(bu.raw_analysis, dict) else {}
+        value_props = [str(v).strip() for v in (raw.get("value_propositions") or []) if str(v).strip()][:6]
+        positioning = (raw.get("competitive_positioning") or "").strip()
         parts = [
             f"Business: {bu.business_model or 'unknown'}",
             f"Audience: {bu.target_audience or 'unknown'}",
-            f"Core offers: {', '.join((bu.core_offers or [])[:4])}",
+            f"Core offers: {', '.join((bu.core_offers or [])[:6])}",
+            f"Monetization: {bu.monetization_model or 'unknown'}",
         ]
+        if value_props:
+            parts.append("Real value propositions: " + " | ".join(value_props))
+        if positioning:
+            parts.append(f"Competitive positioning: {positioning}")
         return "; ".join(p for p in parts if p)
+
+    def _pages_and_homepage(self) -> tuple[list[dict], str]:
+        """Crawled pages (url + title) that the brief LLM picks a per-topic
+        cta_url from, plus the homepage as the deterministic fallback."""
+        website = self.db.query(Website).filter(Website.id == self.website_id).first()
+        homepage = ""
+        if website:
+            homepage = (website.root_url or f"https://{website.domain}").rstrip("/")
+        rows = (
+            self.db.query(Page.url, Page.title)
+            .filter(Page.website_id == self.website_id)
+            .limit(60)
+            .all()
+        )
+        pages = [{"url": r.url, "title": r.title or ""} for r in rows if r.url]
+        return pages, homepage
 
     @staticmethod
     def _gap_context(t: Topic) -> dict:
@@ -126,9 +175,18 @@ class BriefGenerator:
             return {"briefs": 0}
 
         contexts = [self._gap_context(t) for t in topics]
+        pages, homepage = self._pages_and_homepage()
+        page_urls = {p["url"] for p in pages}
+        pages_str = (
+            "\n".join(f"  - {p['url']}  ({p['title'] or 'untitled'})" for p in pages)
+            or "  (no crawled pages — use HOMEPAGE for cta_url)"
+        )
         import json
         prompt = (
-            f"Business context: {self._business_context()}\n\n"
+            f"Business context: {self._business_context()}\n"
+            f"Homepage: {homepage or '(unknown)'}\n\n"
+            f"CANDIDATE PAGES — pick each gap's cta_url from these EXACT URLs (or HOMEPAGE):\n"
+            f"{pages_str}\n\n"
             f"Validated content gaps (top {len(contexts)}, write one brief each):\n"
             + json.dumps(contexts, indent=2)
         )
@@ -154,13 +212,83 @@ class BriefGenerator:
             brief["data_confidence"] = brief.get("data_confidence") or ctx["data_confidence"]
             brief["unified_score"] = topic.unified_score
             brief["gap_rank"] = topic.gap_rank
-            topic.content_brief = brief
+
+            # Validate the LLM-picked cta_url against the REAL crawled pages.
+            # Anything not an actual page URL (the literal "HOMEPAGE", an empty
+            # value, or a hallucinated path) deterministically falls back to the
+            # homepage — so every brief always carries a real, on-site CTA.
+            bc = brief.get("business_context")
+            if isinstance(bc, dict):
+                url = (bc.get("cta_url") or "").strip()
+                bc["cta_url"] = url if url in page_urls else homepage
+                brief["business_context"] = bc
+
+            # Merge — preserve Phase-0 intelligence blocks (content_type,
+            # serp_intelligence, etc.) that SerpIntelligence wrote BEFORE this
+            # stage; never clobber them with a full replace.
+            merged = dict(topic.content_brief or {})
+            merged.update(brief)
+            topic.content_brief = merged
             written += 1
 
         if commit:
             self.db.commit()
         logger.info("content_briefs_generated", website_id=str(self.website_id), briefs=written)
         return {"briefs": written}
+
+    def generate_one(self, gap_context: dict, existing_brief: dict | None = None) -> dict | None:
+        """Single-item core: write ONE structured brief for the given context and
+        merge it onto existing_brief (preserving Phase-0 intelligence blocks).
+        Returns the merged brief, or None on failure. No DB access — the caller
+        persists. Shared by StrategyBriefBuilder (strategy pieces have no gap Topic).
+
+        gap_context shape mirrors _gap_context(): {topic, intent, search_volume,
+        keyword_difficulty, data_confidence, signals, demand_score, ...}.
+        """
+        import json
+        pages, homepage = self._pages_and_homepage()
+        page_urls = {p["url"] for p in pages}
+        pages_str = (
+            "\n".join(f"  - {p['url']}  ({p['title'] or 'untitled'})" for p in pages)
+            or "  (no crawled pages — use HOMEPAGE for cta_url)"
+        )
+        prompt = (
+            f"Business context: {self._business_context()}\n"
+            f"Homepage: {homepage or '(unknown)'}\n\n"
+            f"CANDIDATE PAGES — pick the gap's cta_url from these EXACT URLs (or HOMEPAGE):\n"
+            f"{pages_str}\n\n"
+            f"Validated content gaps (write one brief each):\n"
+            + json.dumps([gap_context], indent=2)
+        )
+
+        try:
+            data = self._client.chat_json(prompt, system=BRIEF_SYSTEM, model=settings.model_premium)
+            briefs = data.get("briefs") or []
+        except Exception as exc:
+            logger.warning("brief_generate_one_failed", error=str(exc), website_id=str(self.website_id))
+            return None
+
+        brief = briefs[0] if briefs and isinstance(briefs[0], dict) else None
+        if brief is None:
+            return None
+
+        # Stamp the validated metrics (same as generate()).
+        brief.setdefault("primary_keyword", gap_context.get("topic"))
+        brief["search_volume"] = gap_context.get("search_volume")
+        brief["keyword_difficulty"] = gap_context.get("keyword_difficulty")
+        brief["data_confidence"] = brief.get("data_confidence") or gap_context.get("data_confidence")
+
+        # Validate the LLM-picked cta_url against the REAL crawled pages.
+        bc = brief.get("business_context")
+        if isinstance(bc, dict):
+            url = (bc.get("cta_url") or "").strip()
+            bc["cta_url"] = url if url in page_urls else homepage
+            brief["business_context"] = bc
+
+        # Merge — preserve Phase-0 intelligence blocks already on the brief.
+        merged = dict(existing_brief or {})
+        merged.update(brief)
+        return merged
 
 
 def _aligned(briefs: list, n: int) -> list:

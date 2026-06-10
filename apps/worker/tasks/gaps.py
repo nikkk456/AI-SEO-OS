@@ -203,9 +203,18 @@ def _run_community_collector(engine, wid: uuid.UUID) -> None:
 def _run_demand_and_gate(engine, wid: uuid.UUID) -> None:
     """Score market demand for every registry topic, run the Validation Gate to
     classify each, then run the Unified Gap Scorer to rank the validated gaps."""
-    from modules.registry import DemandScorer, ValidationGate, UnifiedGapScorer
+    from modules.registry import DemandScorer, ValidationGate, UnifiedGapScorer, embed_pages
 
     with Session(engine) as session:
+        # Guarantee page-identity embeddings exist BEFORE the gate runs. Rule 3
+        # (existing-page coverage) is what stops topics the site ALREADY covers
+        # (e.g. a hero product with its own page) from being promoted as gaps. If
+        # gap detection runs before embeddings are computed, Rule 3 silently fails
+        # open and floods the gap list. embed_pages is idempotent (only_missing) and
+        # cheap — one batched call — so it's safe to always run here.
+        embedded = embed_pages(session, wid, only_missing=True)
+        if embedded:
+            logger.info("Page embeddings backfilled before gate", website_id=str(wid), embedded=embedded)
         DemandScorer(session, wid).score_all()
         result = ValidationGate(session, wid).run()
 
@@ -229,7 +238,62 @@ def _run_demand_and_gate(engine, wid: uuid.UUID) -> None:
         dropped=scored.get("dropped"),
     )
 
+    # Article-gen Phase 0, Steps 1-2 — for the top-5 brief topics only, pull the
+    # live SERP, store a serp_intelligence block, and classify each into one of
+    # the content-type rulebooks. Runs BEFORE the brief LLM so the brief is built
+    # on top of (and preserves) this intelligence. Best-effort, non-fatal: an
+    # unclassified topic is held by Phase-1 Check 3 rather than defaulting to blog.
+    try:
+        from modules.content_generation.serp_intelligence import SerpIntelligence
+        with Session(engine) as session:
+            si = SerpIntelligence(session, wid).enrich_top5()
+        logger.info(
+            "SERP intelligence enriched",
+            website_id=str(wid),
+            topics=si.get("topics"),
+            enriched=si.get("enriched"),
+            classified=si.get("classified"),
+        )
+    except Exception as exc:
+        logger.warning("SERP intelligence step failed (non-fatal)", website_id=str(wid), error=str(exc))
+
+    # Article-gen Phase 0, Steps 3-4 — competitor content extraction (Tavily) +
+    # information-gain analysis for the same top-5. Reads the competitor URLs the
+    # SERP step stored, extracts structured competitor intelligence, and finds the
+    # uncovered angles the new article should own. Best-effort, non-fatal.
+    try:
+        from modules.content_generation.competitor_extractor import CompetitorExtractor
+        with Session(engine) as session:
+            ce = CompetitorExtractor(session, wid).enrich_top5()
+        logger.info(
+            "Competitor intelligence extracted",
+            website_id=str(wid),
+            topics=ce.get("topics"),
+            extracted=ce.get("extracted"),
+            info_gain=ce.get("info_gain"),
+        )
+    except Exception as exc:
+        logger.warning("Competitor extraction step failed (non-fatal)", website_id=str(wid), error=str(exc))
+
+    # Article-gen Phase 0, Step 5 — FAQ intelligence: merge PAA + autocomplete +
+    # competitor questions into ranked, deduped faq_candidates on each top-5 brief.
+    # Deterministic (embeddings), no LLM. Best-effort, non-fatal.
+    try:
+        from modules.content_generation.faq_intelligence import FaqIntelligence
+        with Session(engine) as session:
+            fq = FaqIntelligence(session, wid).enrich_top5()
+        logger.info(
+            "FAQ candidates merged",
+            website_id=str(wid),
+            topics=fq.get("topics"),
+            with_faqs=fq.get("with_faqs"),
+        )
+    except Exception as exc:
+        logger.warning("FAQ intelligence step failed (non-fatal)", website_id=str(wid), error=str(exc))
+
     # Content Brief Generator (Component 7) — top-5 only, premium model, one call.
+    # Phase 0 Step 6: now also writes the keyword-specific business_context block
+    # (brand/product/features/conversion_goal/cta_url/workflow_example/brand_angle).
     from modules.content_generation.brief_generator import BriefGenerator
     with Session(engine) as session:
         briefs = BriefGenerator(session, wid).generate()

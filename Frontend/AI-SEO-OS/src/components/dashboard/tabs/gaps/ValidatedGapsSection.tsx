@@ -1,35 +1,61 @@
 /**
  * ValidatedGapsSection — the Signal-Validated Gap Architecture output.
- *
- * The primary, client-facing gap view. Replaces the old volume-ranked competitor
- * keyword list. Each top-5 gap has passed canonical-identity dedup, multi-signal
- * market-demand validation (structural + SERP + community), an existing-coverage
- * check, and business-fit scoring — and ships with a ready-to-execute content
- * brief. Reserve gaps (6-15) and "pages to strengthen" follow.
  */
 import { useState } from 'react';
 import type { ValidatedGap, ValidatedGapsData } from '../../../../lib/api';
-import { Card, SectionHeader, useFadeIn } from '../_primitives';
-import { GapArticleDraftModal } from './GapArticleDraftModal';
+import { SectionHeader, useFadeIn } from '../_primitives';
+import {
+  Sparkles, MousePointerClick, Building2, Search, Users,
+  ChevronDown, FileText, Code2, Filter, BarChart2,
+  ArrowRight, Quote,
+} from 'lucide-react';
 
 interface Props {
   data: ValidatedGapsData;
 }
 
-const SIGNAL_META: Record<string, { label: string; bg: string; fg: string }> = {
-  structural: { label: 'Site structure', bg: 'var(--accent-info-bg)',    fg: 'var(--accent-info-text)' },
-  serp:       { label: 'Competitor SERP', bg: 'var(--accent-warning-bg)', fg: 'var(--accent-warning-text)' },
-  community:  { label: 'Community demand', bg: 'var(--accent-success-bg)', fg: 'var(--accent-success-text)' },
+// ---------------------------------------------------------------------------
+// Meta maps
+// ---------------------------------------------------------------------------
+
+const AEO_META = {
+  citation: {
+    label: 'AI Citation',
+    icon: Sparkles,
+    fg: 'var(--shell-green)',
+    bg: 'var(--accent-success-bg)',
+    border: 'var(--accent-success-border)',
+    accent: 'var(--shell-green)',
+  },
+  click_protection: {
+    label: 'Click-Worthy',
+    icon: MousePointerClick,
+    fg: 'var(--accent-info-text)',
+    bg: 'var(--accent-info-bg)',
+    border: 'var(--accent-info-border)',
+    accent: 'var(--accent-info-text)',
+  },
+} as const;
+
+const FUNNEL_META: Record<string, { fg: string; bg: string }> = {
+  TOFU: { fg: 'var(--accent-cyan-text)',    bg: 'var(--accent-info-bg)' },
+  MOFU: { fg: 'var(--accent-ai-text)',      bg: 'var(--accent-ai-bg)' },
+  BOFU: { fg: 'var(--accent-success-text)', bg: 'var(--accent-success-bg)' },
 };
 
-function Pill({ children, bg, fg }: { children: React.ReactNode; bg: string; fg: string }) {
-  return (
-    <span style={{
-      padding: '2px 8px', fontSize: 10, fontWeight: 700, borderRadius: 99,
-      backgroundColor: bg, color: fg, whiteSpace: 'nowrap',
-    }}>{children}</span>
-  );
-}
+const SIGNAL_ICONS: Record<string, React.ElementType> = {
+  structural: Building2,
+  serp:       Search,
+  community:  Users,
+};
+
+const SIGNAL_LABELS: Record<string, string> = {
+  structural: 'Site structure',
+  serp:       'SERP data',
+  community:  'Community demand',
+};
+
+// ---------------------------------------------------------------------------
 
 export function ValidatedGapsSection({ data }: Props) {
   const ref = useFadeIn(120);
@@ -40,60 +66,15 @@ export function ValidatedGapsSection({ data }: Props) {
       <SectionHeader
         eyebrow="Your Top Content Opportunities"
         title={`${data.top_gaps.length} validated gaps — ready to write`}
-        subtitle="Each opportunity passed market-demand validation across site structure, competitor SERP, and real community discussion, then was ranked by fit to your business. Click a card for its content brief."
+        subtitle="Each opportunity passed market-demand validation across site structure, competitor SERP, and real community discussion, then was ranked by fit to your business."
       />
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {data.top_gaps.map((g) => <TopGapCard key={g.rank} gap={g} />)}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {data.top_gaps.map(g => <TopGapCard key={g.rank} gap={g} />)}
       </div>
 
-      {data.reserve_gaps.length > 0 && (
-        <div style={{ marginTop: 28 }}>
-          <SectionHeader
-            eyebrow="Reserve Pool"
-            title={`${data.reserve_gaps.length} more validated opportunities`}
-            subtitle="Validated but not this cycle's top 5. Re-scored every 30 days with fresh signals."
-          />
-          <Card padding={0} style={{ overflow: 'hidden' }}>
-            {data.reserve_gaps.map((g, i) => (
-              <div key={g.rank} style={{
-                display: 'grid', gridTemplateColumns: '32px 1fr auto auto', gap: 12,
-                padding: '10px 16px', alignItems: 'center',
-                borderBottom: i === data.reserve_gaps.length - 1 ? 'none' : '1px solid var(--surface-border)',
-              }}>
-                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>#{g.rank}</span>
-                <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-strong)' }}>{g.topic}</span>
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>fit {g.business_fit ?? '—'}</span>
-                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-default)', fontVariantNumeric: 'tabular-nums' }}>{g.unified_score ?? '—'}</span>
-              </div>
-            ))}
-          </Card>
-        </div>
-      )}
-
-      {data.enhancement_gaps.length > 0 && (
-        <div style={{ marginTop: 28 }}>
-          <SectionHeader
-            eyebrow="Pages to Strengthen"
-            title={`${data.enhancement_gaps.length} existing pages with partial coverage`}
-            subtitle="These topics are partly covered by an existing page — strengthen the page rather than writing something new."
-          />
-          <Card padding={0} style={{ overflow: 'hidden' }}>
-            {data.enhancement_gaps.map((g, i) => (
-              <div key={i} style={{
-                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                padding: '10px 16px',
-                borderBottom: i === data.enhancement_gaps.length - 1 ? 'none' : '1px solid var(--surface-border)',
-              }}>
-                <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-strong)' }}>{g.topic}</span>
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  {g.max_page_similarity != null ? `${Math.round(g.max_page_similarity * 100)}% covered` : 'partial'}
-                </span>
-              </div>
-            ))}
-          </Card>
-        </div>
-      )}
+      {/* Reserve Pool — hidden from client, available in admin panel */}
+      {/* {data.reserve_gaps.length > 0 && (...)} */}
     </div>
   );
 }
@@ -102,152 +83,316 @@ export function ValidatedGapsSection({ data }: Props) {
 
 function TopGapCard({ gap }: { gap: ValidatedGap }) {
   const [open, setOpen] = useState(false);
-  const [showDraft, setShowDraft] = useState(false);
   const brief = gap.brief;
 
+  const aeoType = brief?.aeo_classification?.type;
+  const aeo = aeoType ? AEO_META[aeoType] : null;
+  const funnel = brief?.funnel_stage ? FUNNEL_META[brief.funnel_stage] : null;
+  const accentColor = aeo?.accent ?? 'var(--surface-border)';
+  const score = gap.unified_score ?? 0;
+  const scorePct = Math.min(100, Math.max(0, (score / 100) * 100));
+
   return (
-    <Card padding={0} style={{ overflow: 'hidden' }}>
+    <div style={{
+      borderRadius: 12,
+      border: '1px solid var(--surface-border)',
+      borderLeft: `3px solid ${accentColor}`,
+      backgroundColor: 'var(--surface)',
+      overflow: 'hidden',
+      transition: 'border-color 0.15s',
+    }}>
+      {/* ── Collapsed header ── */}
       <button
         onClick={() => setOpen(o => !o)}
         style={{
           width: '100%', textAlign: 'left', cursor: 'pointer',
-          background: 'transparent', border: 'none', padding: '16px 18px',
-          display: 'flex', alignItems: 'center', gap: 14,
+          background: 'transparent', border: 'none',
+          padding: '18px 20px',
+          display: 'flex', alignItems: 'center', gap: 16,
         }}
       >
+        {/* Rank */}
         <div style={{
-          flexShrink: 0, width: 34, height: 34, borderRadius: 8,
+          flexShrink: 0,
+          width: 36, height: 36, borderRadius: 8,
+          backgroundColor: 'var(--surface-mute)',
+          border: '1px solid var(--surface-border)',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          backgroundColor: 'var(--accent-info-bg)', color: 'var(--accent-info-text)',
-          fontSize: 14, fontWeight: 800,
-        }}>{gap.rank}</div>
+          fontFamily: 'ui-monospace, SF Mono, Monaco, monospace',
+          fontSize: 13, fontWeight: 700,
+          color: accentColor,
+        }}>
+          {String(gap.rank).padStart(2, '0')}
+        </div>
 
+        {/* Main content */}
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-strong)' }}>{gap.topic}</div>
-          <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-            {gap.signals.map(s => {
-              const m = SIGNAL_META[s];
-              return m ? <Pill key={s} bg={m.bg} fg={m.fg}>{m.label}</Pill> : null;
-            })}
-            {brief?.aeo_classification && (
-              <Pill bg="var(--surface-mute)" fg="var(--text-default)">
-                {brief.aeo_classification.type === 'citation' ? 'AI-citation play' : 'Click-worthy'}
-              </Pill>
+          {/* AEO badge + funnel */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 7, flexWrap: 'wrap' }}>
+            {aeo && (
+              <span style={{
+                display: 'inline-flex', alignItems: 'center', gap: 4,
+                padding: '3px 8px', fontSize: 10, fontWeight: 700,
+                letterSpacing: '0.04em', textTransform: 'uppercase',
+                backgroundColor: aeo.bg, color: aeo.fg,
+                border: `1px solid ${aeo.border}`,
+                borderRadius: 6,
+              }}>
+                <aeo.icon size={10} />
+                {aeo.label}
+              </span>
             )}
-            {brief?.funnel_stage && <Pill bg="var(--surface-mute)" fg="var(--text-muted)">{brief.funnel_stage}</Pill>}
+            {funnel && brief?.funnel_stage && (
+              <span style={{
+                padding: '3px 8px', fontSize: 10, fontWeight: 700,
+                letterSpacing: '0.04em', textTransform: 'uppercase',
+                backgroundColor: funnel.bg, color: funnel.fg,
+                borderRadius: 6,
+              }}>
+                {brief.funnel_stage}
+              </span>
+            )}
+            {brief?.content_format && (
+              <span style={{
+                padding: '3px 8px', fontSize: 10, fontWeight: 600,
+                color: 'var(--text-faint)',
+                backgroundColor: 'var(--surface-mute)',
+                borderRadius: 6, textTransform: 'capitalize',
+              }}>
+                {brief.content_format}
+              </span>
+            )}
           </div>
+
+          {/* Topic title */}
+          <div style={{
+            fontSize: 15, fontWeight: 700,
+            color: 'var(--text-strong)',
+            lineHeight: 1.3,
+            letterSpacing: '-0.01em',
+          }}>
+            {gap.topic}
+          </div>
+
+          {/* Signal icons row */}
+          {gap.signals.length > 0 && (
+            <div style={{
+              display: 'flex', alignItems: 'center', gap: 10, marginTop: 8,
+            }}>
+              {gap.signals.map(s => {
+                const Icon = SIGNAL_ICONS[s];
+                return Icon ? (
+                  <span key={s} style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 4,
+                    fontSize: 10, color: 'var(--text-faint)', fontWeight: 500,
+                  }}>
+                    <Icon size={10} />
+                    {SIGNAL_LABELS[s]}
+                  </span>
+                ) : null;
+              })}
+            </div>
+          )}
         </div>
 
-        <div style={{ flexShrink: 0, textAlign: 'right' }}>
-          <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--text-strong)', fontVariantNumeric: 'tabular-nums' }}>
-            {gap.unified_score ?? '—'}
+        {/* Score + chevron */}
+        <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 14 }}>
+          <div style={{ textAlign: 'right' }}>
+            <div style={{
+              fontSize: 22, fontWeight: 800, color: 'var(--text-strong)',
+              letterSpacing: '-0.03em', lineHeight: 1,
+              fontVariantNumeric: 'tabular-nums',
+            }}>
+              {score > 0 ? score : '—'}
+            </div>
+            <div style={{ marginTop: 5, width: 56, height: 3, borderRadius: 99, backgroundColor: 'var(--surface-mute)', overflow: 'hidden' }}>
+              <div style={{
+                height: '100%', borderRadius: 99,
+                width: `${scorePct}%`,
+                backgroundColor: accentColor,
+                transition: 'width 0.6s ease',
+              }} />
+            </div>
+            <div style={{
+              marginTop: 3, fontSize: 9, fontWeight: 700,
+              textTransform: 'uppercase', letterSpacing: '0.08em',
+              color: 'var(--text-faint)',
+            }}>
+              score
+            </div>
           </div>
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>score</div>
+
+          <ChevronDown
+            size={16}
+            style={{
+              color: 'var(--text-faint)',
+              transform: open ? 'rotate(180deg)' : 'rotate(0deg)',
+              transition: 'transform 0.2s ease',
+              flexShrink: 0,
+            }}
+          />
         </div>
-        <span style={{ flexShrink: 0, color: 'var(--text-muted)', fontSize: 18, transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }}>›</span>
       </button>
 
-      {open && brief && (
-        <div style={{ padding: '4px 18px 18px', borderTop: '1px solid var(--surface-border)' }}>
-          {brief.answer_first_opening && (
-            <BriefBlock label="Answer-first opening (ready to paste)">
-              <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: 'var(--text-default)', fontStyle: 'italic' }}>
-                “{brief.answer_first_opening}”
-              </p>
-            </BriefBlock>
-          )}
+      {/* ── Expanded brief ── */}
+      {open && (
+        <div style={{
+          borderTop: '1px solid var(--surface-border)',
+          backgroundColor: 'var(--surface-soft)',
+        }}>
+          {!brief ? (
+            <div style={{ padding: '20px 24px', fontSize: 13, color: 'var(--text-muted)' }}>
+              Content brief is being generated.
+            </div>
+          ) : (
+            <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
 
-          {brief.entity_cluster && brief.entity_cluster.length > 0 && (
-            <BriefBlock label="Must cover these to win topical authority">
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {brief.entity_cluster.map((e, i) => (
-                  <span key={i} style={{
-                    padding: '3px 9px', fontSize: 12, borderRadius: 6,
-                    backgroundColor: 'var(--surface-mute)', color: 'var(--text-default)',
-                    border: '1px solid var(--surface-border)',
-                  }}>{e}</span>
-                ))}
+              {/* Answer-first opening */}
+              {brief.answer_first_opening && (
+                <div style={{
+                  display: 'flex', gap: 12, alignItems: 'flex-start',
+                  padding: '14px 16px',
+                  backgroundColor: 'var(--surface)',
+                  border: '1px solid var(--surface-border)',
+                  borderLeft: `3px solid ${accentColor}`,
+                  borderRadius: 8,
+                }}>
+                  <Quote size={14} style={{ color: accentColor, flexShrink: 0, marginTop: 2 }} />
+                  <div>
+                    <div style={{
+                      fontSize: 9, fontWeight: 700, textTransform: 'uppercase',
+                      letterSpacing: '0.10em', color: 'var(--text-faint)', marginBottom: 6,
+                    }}>
+                      Answer-first opening · ready to paste
+                    </div>
+                    <p style={{
+                      margin: 0, fontSize: 13, lineHeight: 1.65,
+                      color: 'var(--text-default)', fontStyle: 'italic',
+                    }}>
+                      {brief.answer_first_opening}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* 4 meta stats */}
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
+                gap: 8,
+              }}>
+                <MetaTile icon={FileText} label="Format"  value={brief.content_format} />
+                <MetaTile icon={Code2}    label="Schema"  value={brief.schema_to_implement} />
+                <MetaTile icon={Filter}   label="Funnel"  value={brief.funnel_stage} />
+                <MetaTile
+                  icon={BarChart2}
+                  label="Keyword data"
+                  value={brief.search_volume != null
+                    ? `${brief.search_volume.toLocaleString()}/mo`
+                    : `${brief.data_confidence ?? 'community'} confidence`}
+                />
               </div>
-            </BriefBlock>
-          )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginTop: 14 }}>
-            <Meta label="Format" value={brief.content_format} />
-            <Meta label="Schema" value={brief.schema_to_implement} />
-            <Meta label="Funnel" value={brief.funnel_stage} />
-            <Meta label="Keyword data" value={
-              brief.search_volume != null ? `${brief.search_volume.toLocaleString()}/mo` : `${brief.data_confidence ?? 'community'} confidence`
-            } />
-          </div>
+              {/* Entity cluster */}
+              {brief.entity_cluster && brief.entity_cluster.length > 0 && (
+                <div>
+                  <div style={{
+                    fontSize: 9, fontWeight: 700, textTransform: 'uppercase',
+                    letterSpacing: '0.10em', color: 'var(--text-faint)', marginBottom: 8,
+                  }}>
+                    Must cover to win topical authority
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {brief.entity_cluster.map((e, i) => (
+                      <span key={i} style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 5,
+                        padding: '4px 10px', fontSize: 11, fontWeight: 500,
+                        backgroundColor: 'var(--surface)',
+                        border: '1px solid var(--surface-border)',
+                        color: 'var(--text-default)',
+                        borderRadius: 6,
+                      }}>
+                        <ArrowRight size={9} style={{ color: accentColor, flexShrink: 0 }} />
+                        {e}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-          {brief.conversion_logic && (
-            <BriefBlock label="Why it converts">
-              <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: 'var(--text-default)' }}>{brief.conversion_logic}</p>
-            </BriefBlock>
-          )}
-          {brief.rationale && (
-            <BriefBlock label="Why this, why now">
-              <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: 'var(--text-default)' }}>{brief.rationale}</p>
-            </BriefBlock>
+              {/* Why it converts + rationale */}
+              {(brief.conversion_logic || brief.rationale) && (
+                <div style={{
+                  display: 'grid',
+                  gridTemplateColumns: brief.conversion_logic && brief.rationale ? '1fr 1fr' : '1fr',
+                  gap: 10,
+                }}>
+                  {brief.conversion_logic && (
+                    <InsightBlock label="Why it converts" text={brief.conversion_logic} />
+                  )}
+                  {brief.rationale && (
+                    <InsightBlock label="Why this, why now" text={brief.rationale} />
+                  )}
+                </div>
+              )}
+
+            </div>
           )}
         </div>
       )}
-
-      {open && !brief && (
-        <div style={{ padding: '12px 18px 18px', borderTop: '1px solid var(--surface-border)', fontSize: 13, color: 'var(--text-muted)' }}>
-          Content brief is being generated.
-        </div>
-      )}
-
-      {/* Generate Article button — always visible at the bottom of the card */}
-      <div style={{
-        padding: '12px 18px',
-        borderTop: '1px solid var(--surface-border)',
-        backgroundColor: 'var(--surface-mute)',
-      }}>
-        <button
-          onClick={(e) => { e.stopPropagation(); setShowDraft(true); }}
-          style={{
-            width: '100%', padding: '10px 16px',
-            background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-            color: '#fff', border: 'none', borderRadius: 8,
-            fontSize: 13, fontWeight: 700, cursor: 'pointer',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-          }}
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-          </svg>
-          Generate Full Article Draft
-        </button>
-      </div>
-
-      {showDraft && (
-        <GapArticleDraftModal
-          topicId={gap.topic_id}
-          topicTitle={brief?.primary_keyword || gap.topic}
-          onClose={() => setShowDraft(false)}
-        />
-      )}
-    </Card>
-  );
-}
-
-function BriefBlock({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div style={{ marginTop: 14 }}>
-      <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: 6 }}>{label}</div>
-      {children}
     </div>
   );
 }
 
-function Meta({ label, value }: { label: string; value?: string | null }) {
+// ---------------------------------------------------------------------------
+// Sub-components
+// ---------------------------------------------------------------------------
+
+function MetaTile({ icon: Icon, label, value }: {
+  icon: React.ElementType; label: string; value?: string | null;
+}) {
   return (
-    <div>
-      <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-muted)' }}>{label}</div>
-      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-strong)', marginTop: 2 }}>{value || '—'}</div>
+    <div style={{
+      padding: '10px 12px',
+      backgroundColor: 'var(--surface)',
+      border: '1px solid var(--surface-border)',
+      borderRadius: 8,
+    }}>
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 5,
+        fontSize: 9, fontWeight: 700, textTransform: 'uppercase',
+        letterSpacing: '0.08em', color: 'var(--text-faint)', marginBottom: 5,
+      }}>
+        <Icon size={9} />
+        {label}
+      </div>
+      <div style={{
+        fontSize: 12, fontWeight: 600, color: 'var(--text-strong)',
+        textTransform: 'capitalize',
+      }}>
+        {value || '—'}
+      </div>
+    </div>
+  );
+}
+
+function InsightBlock({ label, text }: { label: string; text: string }) {
+  return (
+    <div style={{
+      padding: '12px 14px',
+      backgroundColor: 'var(--surface)',
+      border: '1px solid var(--surface-border)',
+      borderRadius: 8,
+    }}>
+      <div style={{
+        fontSize: 9, fontWeight: 700, textTransform: 'uppercase',
+        letterSpacing: '0.10em', color: 'var(--text-faint)', marginBottom: 6,
+      }}>
+        {label}
+      </div>
+      <p style={{ margin: 0, fontSize: 12, lineHeight: 1.65, color: 'var(--text-default)' }}>
+        {text}
+      </p>
     </div>
   );
 }

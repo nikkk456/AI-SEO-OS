@@ -13,8 +13,10 @@ import { useState, useEffect, useCallback } from 'react';
 import type { ReactNode } from 'react';
 import type {
   PageRestructure, RestructureSection, RecommendedChange, SkippedChange,
+  RestructureValidation,
 } from '../../../../lib/api';
 import { triggerRestructure, getRestructure } from '../../../../lib/api';
+import { Markdown } from '../plan/Markdown';
 import { sleep } from '../../../../lib/utils';
 
 interface Props {
@@ -48,7 +50,8 @@ export function PageRestructureModal({ pageId, pageTitle, onClose }: Props) {
   const [schemaOpen, setSchemaOpen] = useState(false);
 
   const poll = useCallback(async () => {
-    for (let i = 0; i < 60; i++) {
+    // v2 5-stage pipeline runs longer (worker time_limit 480s); poll up to ~6 min.
+    for (let i = 0; i < 120; i++) {
       const r = await getRestructure(pageId).catch(() => null);
       if (!r) break;
       setData(r);
@@ -66,7 +69,8 @@ export function PageRestructureModal({ pageId, pageTitle, onClose }: Props) {
       if (triggered) setData({
         page_id: pageId, status: 'generating', error: null, page_title: pageTitle, page_url: null,
         original_text: '', current_citability_score: 0, page_analysis: {}, recommended_changes: [],
-        changes_to_skip: [], estimated_impact: {}, restructured_sections: [], schema_jsonld: null,
+        changes_to_skip: [], estimated_impact: {}, fix_decisions: [], competitor_gaps: [],
+        competitor_context: null, validation: {}, restructured_sections: [], schema_jsonld: null,
         estimated_word_count: null, fixes_applied: [], model_used: null, generated_at: null,
       });
       await poll();
@@ -125,7 +129,7 @@ export function PageRestructureModal({ pageId, pageTitle, onClose }: Props) {
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14 }}>
             <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-strong)' }}>Analyzing page structure…</div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 380, textAlign: 'center' }}>
-              Understanding page type and intent, then evaluating which structural changes improve AI citation without harming SEO. Takes 20–40 seconds.
+              Understanding page type and intent, fetching what AI engines currently cite for this query, then evaluating and verifying which structural changes improve AI citation without harming SEO. Takes 1–3 minutes.
             </div>
             <div style={{ display: 'flex', gap: 5 }}>
               {[0, 1, 2].map(i => (
@@ -180,6 +184,39 @@ export function PageRestructureModal({ pageId, pageTitle, onClose }: Props) {
                   <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.6 }}>{impact.summary}</p>
                 )}
               </Card>
+            )}
+
+            {/* 2b. Verification — evidence-based, re-audited after generation */}
+            {data.validation && 'fix_verified' in data.validation && (
+              ((data.validation as RestructureValidation).fix_verified.length > 0 ||
+               (data.validation as RestructureValidation).fix_failed.length > 0 ||
+               data.competitor_gaps.length > 0) && (
+                <Card>
+                  <CardTitle>Verification & Competitive Grounding</CardTitle>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: data.competitor_gaps.length ? 12 : 0 }}>
+                    {(data.validation as RestructureValidation).fix_verified.map((f) => (
+                      <span key={`v-${f}`} style={{ padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6, background: 'rgba(74,222,128,0.12)', color: '#4ade80', border: '1px solid rgba(74,222,128,0.3)' }}>
+                        ✓ {(FIX_NAMES[f] || f)} verified
+                      </span>
+                    ))}
+                    {(data.validation as RestructureValidation).fix_failed.map((f) => (
+                      <span key={`f-${f}`} style={{ padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6, background: 'rgba(248,113,113,0.1)', color: '#f87171', border: '1px solid rgba(248,113,113,0.3)' }}>
+                        ⚠ {(FIX_NAMES[f] || f)} unconfirmed
+                      </span>
+                    ))}
+                  </div>
+                  {data.competitor_gaps.length > 0 && (
+                    <div>
+                      <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>
+                        What cited competitors have
+                      </div>
+                      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                        {data.competitor_gaps.map((g, i) => <li key={i}>{g}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                </Card>
+              )
             )}
 
             {/* 3 + 4. Recommended + skipped, side by side */}
@@ -375,9 +412,7 @@ function ContentSection({ section }: { section: RestructureSection }) {
       )}
 
       {section.type !== 'faq' && section.content && (
-        <p style={{ margin: 0, fontSize: 13, lineHeight: 1.8, color: 'var(--text-default)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-          {section.content}
-        </p>
+        <Markdown>{section.content}</Markdown>
       )}
 
       {section.type === 'faq' && section.items?.length ? (
@@ -385,7 +420,9 @@ function ContentSection({ section }: { section: RestructureSection }) {
           {section.items.map((item, i) => (
             <div key={i} style={{ padding: '11px 14px', background: 'var(--surface)', border: '1px solid var(--surface-border)', borderRadius: 8 }}>
               <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-strong)', marginBottom: 5 }}>{item.question}</div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>{item.answer}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                <Markdown muted>{item.answer}</Markdown>
+              </div>
             </div>
           ))}
         </div>

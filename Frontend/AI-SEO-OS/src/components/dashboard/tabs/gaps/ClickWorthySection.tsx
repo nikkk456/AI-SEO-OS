@@ -119,7 +119,7 @@ function ClickWorthyCard({ gap }: { gap: ClickWorthyGap }) {
           color: 'var(--accent-info-text)',
           borderRadius: 6,
         }}>
-          📝 {gap.recommended_format}
+          {gap.recommended_format}
         </span>
         <span style={{
           padding: '4px 10px', fontSize: 11, fontWeight: 600,
@@ -127,7 +127,7 @@ function ClickWorthyCard({ gap }: { gap: ClickWorthyGap }) {
           color: 'var(--accent-warning-text)',
           borderRadius: 6,
         }}>
-          📊 Keyword data via DataForSEO
+          Keyword data via DataForSEO
         </span>
       </div>
     </Card>

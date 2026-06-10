@@ -5,7 +5,7 @@
  * market maturity, competition intensity, key trends, and best formats.
  */
 import type { BusinessDeepDive, IndustryAnalysis } from '../../../../lib/api';
-import { Card, SectionHeader, useFadeIn } from '../_primitives';
+import { Card, SectionHeader, ScrollArea, useFadeIn } from '../_primitives';
 
 interface Props {
   businessDeepDive: BusinessDeepDive | null;
@@ -38,16 +38,20 @@ export function BusinessContextSection({ businessDeepDive, industryAnalysis }: P
 
 function BusinessDeepDiveCard({ data }: { data: BusinessDeepDive }) {
   return (
-    <Card padding={22}>
-      <SectionHeader
-        eyebrow="Business Profile"
-        title="Business Deep Dive"
-      />
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <FactBlock label="Business Model" value={data.business_model_summary} />
-        <FactBlock label="Core Value Proposition" value={data.core_value_proposition} highlight />
-        <FactBlock label="Competitive Position" value={data.competitive_position} />
+    <Card padding={0} style={{ display: 'flex', flexDirection: 'column', maxHeight: 380, minHeight: 0, overflow: 'hidden' }}>
+      <div style={{ padding: 22, flexShrink: 0 }}>
+        <SectionHeader
+          eyebrow="Business Profile"
+          title="Business Deep Dive"
+        />
       </div>
+      <ScrollArea>
+        <div style={{ padding: '0 22px 22px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <FactBlock label="Business Model" value={data.business_model_summary} />
+          <FactBlock label="Core Value Proposition" value={data.core_value_proposition} highlight />
+          <FactBlock label="Competitive Position" value={data.competitive_position} />
+        </div>
+      </ScrollArea>
     </Card>
   );
 }
@@ -55,66 +59,72 @@ function BusinessDeepDiveCard({ data }: { data: BusinessDeepDive }) {
 function IndustryAnalysisCard({ data }: { data: IndustryAnalysis }) {
   const comp = COMPETITION_META[data.competitive_intensity] ?? COMPETITION_META.medium;
   return (
-    <Card padding={22}>
-      <SectionHeader
-        eyebrow="Market Context"
-        title={data.industry_name}
-        right={
-          <div style={{ display: 'flex', gap: 6 }}>
-            <Pill fg="var(--accent-cyan-text)" bg="var(--accent-info-bg)" border="var(--accent-info-border)">
-              {data.market_maturity}
-            </Pill>
-            <Pill fg={comp.fg} bg={comp.bg} border={comp.border}>
-              {data.competitive_intensity} competition
-            </Pill>
-          </div>
-        }
-      />
+    <Card padding={0} style={{ display: 'flex', flexDirection: 'column', maxHeight: 380, minHeight: 0, overflow: 'hidden' }}>
+      <div style={{ padding: 22, flexShrink: 0 }}>
+        <SectionHeader
+          eyebrow="Market Context"
+          title={data.industry_name}
+          right={
+            <div style={{ display: 'flex', gap: 6 }}>
+              <Pill fg="var(--accent-cyan-text)" bg="var(--accent-info-bg)" border="var(--accent-info-border)">
+                {data.market_maturity}
+              </Pill>
+              <Pill fg={comp.fg} bg={comp.bg} border={comp.border}>
+                {data.competitive_intensity} competition
+              </Pill>
+            </div>
+          }
+        />
+      </div>
 
-      {data.key_trends && data.key_trends.length > 0 && (
-        <div style={{ marginBottom: 14 }}>
-          <Label>Key Trends</Label>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-            {data.key_trends.slice(0, 5).map((trend, i) => (
-              <div key={i} style={{
-                display: 'flex', gap: 8, alignItems: 'flex-start',
-                fontSize: 12, color: 'var(--text-default)', lineHeight: 1.5,
-              }}>
-                <span style={{ color: 'var(--accent-cyan-text)', fontWeight: 700, flexShrink: 0 }}>→</span>
-                {trend}
+      <ScrollArea>
+        <div style={{ padding: '0 22px 22px 22px' }}>
+          {data.key_trends && data.key_trends.length > 0 && (
+            <div style={{ marginBottom: 14 }}>
+              <Label>Key Trends</Label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                {data.key_trends.slice(0, 5).map((trend, i) => (
+                  <div key={i} style={{
+                    display: 'flex', gap: 8, alignItems: 'flex-start',
+                    fontSize: 12, color: 'var(--text-default)', lineHeight: 1.5,
+                  }}>
+                    <span style={{ color: 'var(--accent-cyan-text)', fontWeight: 700, flexShrink: 0 }}>→</span>
+                    {trend}
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </div>
-      )}
+            </div>
+          )}
 
-      {data.best_content_formats && data.best_content_formats.length > 0 && (
-        <div style={{ marginBottom: 14 }}>
-          <Label>Best Content Formats</Label>
-          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-            {data.best_content_formats.map((fmt, i) => (
-              <span key={i} style={{
-                padding: '3px 9px', fontSize: 11,
-                backgroundColor: 'var(--surface-mute)',
-                color: 'var(--text-default)',
-                border: '1px solid var(--surface-border)',
-                borderRadius: 6,
-              }}>
-                {fmt}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
+          {data.best_content_formats && data.best_content_formats.length > 0 && (
+            <div style={{ marginBottom: 14 }}>
+              <Label>Best Content Formats</Label>
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                {data.best_content_formats.map((fmt, i) => (
+                  <span key={i} style={{
+                    padding: '3px 9px', fontSize: 11,
+                    backgroundColor: 'var(--surface-mute)',
+                    color: 'var(--text-default)',
+                    border: '1px solid var(--surface-border)',
+                    borderRadius: 6,
+                  }}>
+                    {fmt}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
-      {data.ideal_content_style && (
-        <div>
-          <Label>Ideal Style</Label>
-          <p style={{ margin: 0, fontSize: 12, color: 'var(--text-default)', lineHeight: 1.55 }}>
-            {data.ideal_content_style}
-          </p>
+          {data.ideal_content_style && (
+            <div>
+              <Label>Ideal Style</Label>
+              <p style={{ margin: 0, fontSize: 12, color: 'var(--text-default)', lineHeight: 1.55 }}>
+                {data.ideal_content_style}
+              </p>
+            </div>
+          )}
         </div>
-      )}
+      </ScrollArea>
     </Card>
   );
 }

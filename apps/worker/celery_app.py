@@ -25,6 +25,11 @@ celery_app.conf.update(
             "task": "apps.worker.tasks.gsc_sync.sync_all_gsc_websites",
             "schedule": crontab(hour=3, minute=0, day_of_week=0),
         },
+        # Daily 04:00 UTC — pull 30/60/90-day GSC performance for published articles
+        "article-performance-daily": {
+            "task": "apps.worker.tasks.article_performance.sync_all_article_performance",
+            "schedule": crontab(hour=4, minute=0),
+        },
     },
     task_routes={
         # Phase 1
@@ -40,6 +45,7 @@ celery_app.conf.update(
         "apps.worker.tasks.strategy.*": {"queue": "strategy"},
         "apps.worker.tasks.planning.*": {"queue": "strategy"},
         "apps.worker.tasks.gsc_sync.*": {"queue": "strategy"},
+        "apps.worker.tasks.article_performance.*": {"queue": "strategy"},
         "apps.worker.tasks.draft_generation.*": {"queue": "strategy"},
         "apps.worker.tasks.page_restructure.*": {"queue": "strategy"},
     },
@@ -59,6 +65,7 @@ celery_app.conf.include = [
     "apps.worker.tasks.strategy",
     "apps.worker.tasks.planning",
     "apps.worker.tasks.gsc_sync",
+    "apps.worker.tasks.article_performance",
     "apps.worker.tasks.draft_generation",
     "apps.worker.tasks.page_restructure",
 ]

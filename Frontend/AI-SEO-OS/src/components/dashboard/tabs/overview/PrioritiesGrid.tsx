@@ -49,7 +49,7 @@ export function PrioritiesGrid({
       ref={ref}
       style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(2, 1fr)',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
         gap: 14,
       }}
     >

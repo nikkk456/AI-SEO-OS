@@ -52,7 +52,7 @@ export function BusinessIdentity({ bu }: Props) {
 
       <div style={{
         display: 'grid',
-        gridTemplateColumns: '1fr auto',
+        gridTemplateColumns: 'minmax(0, 1fr) 260px',
         gap: 32,
         alignItems: 'start',
         position: 'relative',
@@ -86,9 +86,9 @@ export function BusinessIdentity({ bu }: Props) {
           {/* Sub-fact row */}
           <div style={{
             marginTop: 24,
-            display: 'grid',
-            gridTemplateColumns: 'repeat(3, max-content)',
-            columnGap: 40, rowGap: 14,
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '14px 40px',
           }}>
             <Fact label="Schema Type" value={bu.entity_type ?? '—'} mono />
             <Fact label="Brand Tone" value={bu.brand_tone ?? '—'} />

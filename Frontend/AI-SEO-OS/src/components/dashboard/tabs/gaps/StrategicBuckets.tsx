@@ -7,6 +7,8 @@
  */
 import type { StrategicContentGapsData } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
+import { Info, Activity, Zap } from 'lucide-react';
+import type React from 'react';
 
 interface Props {
   strategicGaps: StrategicContentGapsData;
@@ -14,7 +16,7 @@ interface Props {
 
 interface BucketMeta {
   key: 'ai_citation' | 'click_worthy' | 'quick_win';
-  icon: string;
+  icon: React.ReactNode;
   label: string;
   tagline: string;
   action: string;
@@ -26,7 +28,7 @@ interface BucketMeta {
 const BUCKETS: BucketMeta[] = [
   {
     key: 'ai_citation',
-    icon: '🤖',
+    icon: <Info size={15} />,
     label: 'AI Citation Gaps',
     tagline: 'Topics AI answers — build to be cited',
     action: 'Create authoritative content with schema markup to capture AI citations.',
@@ -36,7 +38,7 @@ const BUCKETS: BucketMeta[] = [
   },
   {
     key: 'click_worthy',
-    icon: '👆',
+    icon: <Activity size={15} />,
     label: 'Click-Worthy Gaps',
     tagline: "AI can't fully answer — you can earn clicks",
     action: 'Publish content AI cannot replicate: original data, tools, or experiences.',
@@ -46,7 +48,7 @@ const BUCKETS: BucketMeta[] = [
   },
   {
     key: 'quick_win',
-    icon: '⚡',
+    icon: <Zap size={15} />,
     label: 'Quick Wins',
     tagline: 'Existing pages missing key sections',
     action: 'Add a section or paragraph — no new page needed, immediate impact.',
@@ -110,7 +112,7 @@ function BucketCard({ meta, count }: { meta: BucketMeta; count: number }) {
       {/* Icon badge top-right */}
       <div style={{
         position: 'absolute', top: 14, right: 14,
-        fontSize: 16, lineHeight: 1,
+        color: meta.color, opacity: 0.7,
       }}>
         {meta.icon}
       </div>

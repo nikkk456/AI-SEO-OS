@@ -10,7 +10,7 @@ import type {
 } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
 
-type JumpTab = 'overview' | 'intelligence' | 'authority' | 'gaps' | 'strategy' | 'plan' | 'ai_readiness';
+type JumpTab = 'overview' | 'intelligence' | 'authority' | 'gaps' | 'strategy' | 'plan' | 'ai_readiness' | 'calendar';
 
 interface Props {
   authority: AuthorityData | null;
@@ -143,7 +143,7 @@ function UpcomingContent({
         title="Upcoming Content"
         subtitle={contentPlan ? `${contentPlan.total_items} pieces planned` : 'No plan yet'}
         right={
-          <button onClick={() => onJumpToTab('plan')} style={chipBtn}>
+          <button onClick={() => onJumpToTab('calendar')} style={chipBtn}>
             Open →
           </button>
         }
@@ -158,13 +158,18 @@ function UpcomingContent({
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {upcoming.map((item, i) => (
-            <div key={i} style={{
+            <button key={i} onClick={() => onJumpToTab('calendar')} style={{
               display: 'flex', alignItems: 'flex-start', gap: 12,
               padding: '10px 12px',
               backgroundColor: 'var(--surface-mute)',
               border: '1px solid var(--surface-border)',
               borderRadius: 9,
-            }}>
+              cursor: 'pointer', textAlign: 'left', width: '100%',
+              transition: 'border-color 0.15s, background 0.15s',
+            }}
+            onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--shell-green)'; e.currentTarget.style.background = 'var(--accent-success-bg)'; }}
+            onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--surface-border)'; e.currentTarget.style.background = 'var(--surface-mute)'; }}
+            >
               <div style={{
                 width: 32, height: 32, borderRadius: 8,
                 backgroundColor: 'var(--surface)',
@@ -190,7 +195,7 @@ function UpcomingContent({
                   {item.stage} · {item.topic}
                 </div>
               </div>
-            </div>
+            </button>
           ))}
         </div>
       )}

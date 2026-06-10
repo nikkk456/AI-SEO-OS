@@ -29,9 +29,11 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from core.logging import get_logger
+from modules.crawling.sitemap import SitemapParser
 from modules.ai_readiness.schema_extractor import extract_schema_data
 from modules.ai_readiness.content_structure import extract_content_structure
 from modules.ai_readiness.citability import calculate_citability_score
+from modules.ai_readiness.citability_profiles import resolve_profile
 from modules.ai_readiness.eeat_signals import (
     extract_page_eeat_signals,
     aggregate_site_eeat,
@@ -100,12 +102,15 @@ class AIReadinessEngine:
             )
 
             meta_len = len(page.meta_description or "")
+            profile = resolve_profile(
+                page.page_classification, page.intent, page.url or "", page.title
+            )
             citability = calculate_citability_score({
                 **schema,
                 **structure,
                 "word_count": page.word_count or 0,
                 "meta_description_length": meta_len,
-            })
+            }, profile=profile)
 
             # Persist per-page fields (schema_raw intentionally not stored)
             session.execute(
@@ -123,6 +128,7 @@ class AIReadinessEngine:
                     question_headings_count=structure["question_headings_count"],
                     has_answer_first_format=structure["has_answer_first_format"],
                     has_faq_section=structure["has_faq_section"],
+                    has_h1=structure["has_h1"],
                     has_table=structure["has_table"],
                     has_numbered_list=structure["has_numbered_list"],
                     avg_section_word_count=structure["avg_section_word_count"],
@@ -135,6 +141,7 @@ class AIReadinessEngine:
                     citability_score=citability["score"],
                     citability_band=citability["band"],
                     citability_breakdown=citability["breakdown"],
+                    citability_profile=citability["profile"],
                 )
             )
             scored += 1
@@ -159,6 +166,31 @@ class AIReadinessEngine:
         session.commit()
         logger.info("ai_readiness_pages_scored", website_id=str(website_id), pages=scored)
 
+        # --- Build all_known_urls: internal links seen across crawled pages
+        # union sitemap. Used as fallback to detect trust pages (privacy, terms,
+        # about, contact) that were skipped during crawl.
+        all_known_urls: set[str] = set()
+
+        # Layer 1: aggregate internal links already stored on every crawled page
+        for page in pages:
+            for link in (page.internal_links or []):
+                if isinstance(link, str):
+                    all_known_urls.add(link)
+
+        # Layer 2: sitemap URLs (catches pages not linked from crawled content)
+        try:
+            sitemap_urls = SitemapParser(root_url).discover()
+            all_known_urls |= sitemap_urls
+            logger.info(
+                "trust_url_pool",
+                website_id=str(website_id),
+                internal_links=len(all_known_urls) - len(sitemap_urls),
+                sitemap_urls=len(sitemap_urls),
+                total=len(all_known_urls),
+            )
+        except Exception as exc:
+            logger.warning("sitemap_fetch_failed_in_readiness", website_id=str(website_id), error=str(exc))
+
         # --- Site-wide E-E-A-T ---
         site_signals = aggregate_site_eeat(
             page_eeat_signals,
@@ -166,6 +198,7 @@ class AIReadinessEngine:
             organization_schema_on_homepage=org_schema_on_homepage,
             total_outbound_authority_links=total_authority_links,
             broken_links_count=0,  # broken-link detection not part of Phase 1
+            all_known_urls=all_known_urls,
         )
         eeat = calculate_eeat_score(site_signals)
 
@@ -255,6 +288,7 @@ class AIReadinessEngine:
                         "url": p.url,
                         "title": p.title,
                         "page_classification": p.page_classification,
+                        "citability_profile": p.citability_profile,
                         "word_count": p.word_count,
                         "citability_score": p.citability_score,
                         "citability_breakdown": p.citability_breakdown,

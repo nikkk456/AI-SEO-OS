@@ -60,7 +60,16 @@ export function TopicClusters({ authority }: Props) {
         />
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{
+        height: 680,
+        overflowY: 'auto',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 12,
+        paddingRight: 4,
+        scrollbarWidth: 'thin',
+        scrollbarColor: 'var(--surface-border) transparent',
+      } as React.CSSProperties}>
         {sorted.map(score => <TopicClusterCard key={score.topic_name} score={score} />)}
       </div>
     </div>
@@ -210,11 +219,11 @@ function TopicClusterCard({ score }: { score: AuthorityScore }) {
         display: 'flex', gap: 14, fontSize: 11,
         color: 'var(--text-faint)',
       }}>
-        <FooterStat>📄 {score.page_count} pages</FooterStat>
+        <FooterStat>{score.page_count} pages</FooterStat>
         <FooterStat>~{score.avg_word_count.toLocaleString()} avg words</FooterStat>
         {score.weak_pages.length > 0 && (
           <FooterStat color="var(--accent-orange-text)">
-            ⚠ {score.weak_pages.length} thin
+            {score.weak_pages.length} thin
           </FooterStat>
         )}
       </div>

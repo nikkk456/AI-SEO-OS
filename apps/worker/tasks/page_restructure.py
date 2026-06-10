@@ -18,7 +18,8 @@ logger = get_logger(__name__)
     name="apps.worker.tasks.page_restructure.restructure_page",
     bind=True,
     max_retries=1,
-    time_limit=180,   # 3-minute hard limit — LLM rewrites can be slow
+    time_limit=480,   # 8-minute hard limit — v2 5-stage pipeline: understanding +
+                      # competitor fetch + fix-eval + N per-fix generations + 1 retry
 )
 def restructure_page(self, page_id: str) -> dict:
     """Restructure a page for AI citation and persist the result."""

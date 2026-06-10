@@ -134,9 +134,9 @@ function MixCallout({ citation, click, conversion }: { citation: string; click: 
         Monthly Mix
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <MixRow emoji="🤖" label="Citation" value={citation} color="var(--accent-success-text)" />
-        <MixRow emoji="👆" label="Click-Protect" value={click} color="var(--accent-info-text)" />
-        <MixRow emoji="💰" label="Conversion" value={conversion} color="var(--accent-warning-text)" />
+        <MixRow emoji="" label="Citation" value={citation} color="var(--accent-success-text)" />
+        <MixRow emoji="" label="Click-Protect" value={click} color="var(--accent-info-text)" />
+        <MixRow emoji="" label="Conversion" value={conversion} color="var(--accent-warning-text)" />
       </div>
     </div>
   );

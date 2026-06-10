@@ -94,8 +94,18 @@ interface ItemListProps {
 
 function ItemList({ eyebrow, title, subtitle, items, icon, accent, horizontal = false }: ItemListProps) {
   if (items.length === 0) return null;
+
+  const fixedHeight = !horizontal;
+
   return (
-    <Card padding={20}>
+    <Card
+      padding={20}
+      style={fixedHeight ? {
+        height: 340,
+        display: 'flex',
+        flexDirection: 'column',
+      } : undefined}
+    >
       <SectionHeader
         eyebrow={eyebrow}
         title={`${icon} ${title}`}
@@ -115,6 +125,9 @@ function ItemList({ eyebrow, title, subtitle, items, icon, accent, horizontal = 
         gridTemplateColumns: horizontal ? 'repeat(auto-fill, minmax(220px, 1fr))' : undefined,
         flexDirection: horizontal ? undefined : 'column',
         gap: 8,
+        flex: fixedHeight ? 1 : undefined,
+        overflowY: fixedHeight ? 'auto' : undefined,
+        paddingRight: fixedHeight ? 2 : undefined,
       }}>
         {items.map((item, i) => (
           <div
@@ -125,6 +138,7 @@ function ItemList({ eyebrow, title, subtitle, items, icon, accent, horizontal = 
               backgroundColor: 'var(--surface-mute)',
               border: '1px solid var(--surface-border)',
               borderRadius: 9,
+              flexShrink: 0,
             }}
           >
             <div style={{

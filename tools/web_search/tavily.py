@@ -153,6 +153,35 @@ class TavilySearchTool:
             include_answer=True,
         )
 
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(min=1, max=30),
+        retry=retry_if_exception_type(Exception),
+    )
+    def extract(self, urls: list[str], extract_depth: str = "basic") -> list[dict]:
+        """
+        Extract cleaned full-page content for specific URLs in ONE batched call.
+
+        Used by the competitor-content extraction pass (article-gen Phase 0,
+        Step 3) — `search()` returns only snippets, `extract()` returns the full
+        cleaned page body for a known set of URLs.
+
+        Returns a list of {url, title, content}; failed URLs are simply omitted.
+        Returns [] for empty input.
+        """
+        if not urls:
+            return []
+        logger.info("tavily_extract", urls=len(urls), depth=extract_depth)
+        raw = self._client.extract(urls=urls, extract_depth=extract_depth)
+        out: list[dict] = []
+        for r in raw.get("results", []) or []:
+            out.append({
+                "url": r.get("url", ""),
+                "title": r.get("title", ""),
+                "content": r.get("raw_content") or "",
+            })
+        return out
+
     def format_for_llm(self, response: SearchResponse) -> str:
         """
         Format a SearchResponse into a clean string ready to inject into an LLM prompt.

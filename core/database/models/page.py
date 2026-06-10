@@ -83,6 +83,7 @@ class Page(Base):
     question_headings_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     has_answer_first_format: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     has_faq_section: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    has_h1: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     has_table: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     has_numbered_list: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     avg_section_word_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -93,10 +94,14 @@ class Page(Base):
     outbound_authority_links: Mapped[int | None] = mapped_column(Integer, nullable=True)
     has_original_data: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
-    # AI Citability Score (spec 5.1) — rule-based 0-100
+    # AI Citability Score (spec 5.1) — rule-based 0-100, page-type aware.
+    # score/band are NULL for excluded page types (band="not_applicable").
     citability_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     citability_band: Mapped[str | None] = mapped_column(String(24), nullable=True)
     citability_breakdown: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Which scoring rubric was applied (informational/commercial/navigational/
+    # transactional/excluded) — drives which signals count and the UI explanation.
+    citability_profile: Mapped[str | None] = mapped_column(String(24), nullable=True)
 
     # Zero-Click Risk (spec 12.1) — Phase 2, batched gpt-4.1-nano classification.
     # Nullable: NULL = not yet classified (e.g. Phase 2 disabled or LLM batch failed).
@@ -107,6 +112,14 @@ class Page(Base):
     # Per-page citability fix plan (spec 5.2) — Phase 2, gpt-4.1-mini.
     # Stored as JSON: {fix_priority, estimated_lift, fixes: [...]}
     citability_fix_plan: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    # Page outline (Restructure v2 — Stage 1b). Ordered list of sections with a
+    # one-sentence summary, built + cached lazily the first time a page is
+    # restructured: [{idx, heading, level, summary}]. NULL = not yet built.
+    page_outline: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    page_outline_generated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # Page-identity embedding (Validation Gate Rule 3). Generated from a short
     # identity text (title + first paragraph + headings — NOT full body, per the

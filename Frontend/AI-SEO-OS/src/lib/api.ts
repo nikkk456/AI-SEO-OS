@@ -881,6 +881,7 @@ export interface CitabilityPage {
   citability_score: number;
   citability_band: string;
   citability_breakdown: Record<string, number>;
+  citability_profile: string | null;
   schema_types_found: string[];
   has_faq_schema: boolean;
   has_article_schema: boolean;
@@ -1126,6 +1127,18 @@ export interface ArticleContent {
   author_note: string;
 }
 
+export type PublishRecommendation = 'publish' | 'review' | 'regenerate';
+
+export interface PublishScore {
+  coverage_score: number;
+  citability_score: number;
+  structural_score: number;
+  business_integration_score: number;
+  composite: number;
+  recommendation: PublishRecommendation;
+  blockers: string[];
+}
+
 export interface ArticleDraft {
   draft_id: string;
   plan_id: string;
@@ -1135,6 +1148,9 @@ export interface ArticleDraft {
   meta?: ArticleDraftMeta;
   article?: ArticleContent;
   schema_jsonld?: Record<string, unknown>;
+  publish_score?: PublishScore;
+  publish_recommendation?: PublishRecommendation;
+  audit_report?: Record<string, unknown>;
   error?: string;
 }
 
@@ -1166,6 +1182,20 @@ export async function generateDraftFromTopic(topicId: string): Promise<ArticleDr
 export async function getDraftByTopic(topicId: string): Promise<ArticleDraft & { topic_id?: string }> {
   const res = await fetch(`${DRAFT_BASE}/drafts/by-topic/${topicId}`, { headers: authHeaders() });
   if (!res.ok) throw new Error('Failed to fetch draft by topic');
+  return res.json();
+}
+
+// Generate an article from a strategy-driven Content Schedule item.
+// Builds a ContentPlan + full Phase-0 brief server-side, then runs the same
+// multi-stage pipeline. Returns the plan_id to poll via getDraft().
+export async function generateDraftFromCalendar(
+  itemId: string,
+): Promise<ArticleDraft & { item_id?: string; plan_id: string }> {
+  const res = await fetch(`${DRAFT_BASE}/drafts/from-calendar/${itemId}`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error('Failed to start draft generation from calendar item');
   return res.json();
 }
 
@@ -1212,6 +1242,21 @@ export interface EstimatedImpact {
   summary: string | null;
 }
 
+export interface FixDecision {
+  fix: string;
+  status: 'apply' | 'optional' | 'skip';
+  reason: string;
+  target_section_idx: number | null;
+  mandate: string | null;
+}
+
+export interface RestructureValidation {
+  fix_verified: string[];
+  fix_failed: string[];
+  before_audit: Record<string, unknown>;
+  after_audit: Record<string, unknown>;
+}
+
 export interface PageRestructure {
   page_id: string;
   status: 'generating' | 'ready' | 'failed';
@@ -1224,6 +1269,10 @@ export interface PageRestructure {
   recommended_changes: RecommendedChange[];
   changes_to_skip: SkippedChange[];
   estimated_impact: EstimatedImpact | Record<string, never>;
+  fix_decisions: FixDecision[];
+  competitor_gaps: string[];
+  competitor_context: Record<string, unknown> | null;
+  validation: RestructureValidation | Record<string, never>;
   restructured_sections: RestructureSection[];
   schema_jsonld: Record<string, unknown> | null;
   estimated_word_count: number | null;

@@ -145,6 +145,16 @@ class UnifiedGapScorer:
 
     # ------------------------------------------------------------------
     def score_all(self, commit: bool = True) -> dict:
+        # Reset ALL tiers/ranks first — the scorer is the single source of truth for
+        # gap_tier, so every run recomputes it from scratch. Without this, a topic
+        # that fell OUT of validated_gap since the last run (e.g. reclassified as an
+        # "enhancement" once page embeddings landed, like a hero product with its own
+        # page) keeps its old brief/reserve placement forever and shows up as a phantom
+        # gap. Only topics re-scored below get a fresh tier; everything else stays cleared.
+        self.db.query(Topic).filter(Topic.website_id == self.website_id).update(
+            {Topic.gap_tier: None, Topic.gap_rank: None}, synchronize_session=False
+        )
+
         topics = (
             self.db.query(Topic)
             .filter(
@@ -155,6 +165,8 @@ class UnifiedGapScorer:
             .all()
         )
         if not topics:
+            if commit:
+                self.db.commit()  # persist the tier reset even when nothing scores
             logger.info("gap_scorer_no_validated_topics", website_id=str(self.website_id))
             return {"scored": 0, "brief": 0, "reserve": 0, "dropped": 0}
 

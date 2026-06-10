@@ -1,32 +1,23 @@
 """
-Article Draft Generator.
+Article Draft Generator — orchestrator for the multi-stage, business-asset
+article pipeline (Phases 2-3).
 
-Takes a ContentPlan item (a single content brief) and generates a complete,
-publish-ready article.
+generate_and_save() loads the draft, runs the Phase-1 pre-generation gates, then:
+  Phase 2  — ResearchAssembler builds the research_context (live stats + the
+             Phase-0 brief) the LLM writes from.
+  Phase 3  — three focused LLM calls, each with one job:
+               Call 1  OutlineGenerator  -> outline (audited + regenerated)
+               Call 2  ArticleWriter.write -> full prose
+               Call 3  ArticleWriter.metadata -> title/meta/slug
+             Schema JSON-LD is built programmatically (never by the LLM).
 
-MODEL: settings.model_article_draft (gpt-5.4-mini — proven to produce 1,400+
-words of structured, coherent, AEO-optimised content in one pass at low cost).
-
-OUTPUT STRUCTURE (JSON):
-  meta:
-    title_tag            — 50-60 char SEO title (includes target keyword)
-    meta_description     — 150-160 char meta (includes keyword + CTA)
-    slug                 — URL-ready slug
-    estimated_word_count — target word count
-    estimated_citability_score — predicted citability score after publishing
-  article:
-    h1                   — Engaging H1 (different from title tag)
-    introduction         — Answer-first opening paragraph (≥ 60 words)
-    sections             — List of {heading (H2), content (2-4 paragraphs)}
-    faq                  — List of {question, answer} — all from brief + extras
-    conclusion           — Final paragraph with clear CTA
-    author_note          — If author signal needed: suggested bio line
-  schema_jsonld          — Ready-to-paste JSON-LD for the page
+The single-shot generator (one prompt -> meta+article + an LLM self-assessed
+citability score) is GONE — replaced by the audited multi-stage flow. Citability
+is no longer self-assessed; it is computed deterministically in Phase 4.
 """
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import datetime, timezone
 
@@ -34,217 +25,52 @@ from sqlalchemy.orm import Session
 
 from core.config import settings
 from core.logging import get_logger
-from infrastructure.llm.openai_client import OpenAIClient
+from modules.content_generation.article_writer import ArticleWriter, article_word_count
+from modules.content_generation.content_type_rulebook import ContentTypeRule, get_rule, is_valid_type
+from modules.content_generation.outline_generator import OutlineGenerator
 
 logger = get_logger(__name__)
 
-# ─────────────────────────────────────────────────────────────────────────────
-# System prompt — defines the writer persona and non-negotiable AEO rules
-# ─────────────────────────────────────────────────────────────────────────────
+# Legacy drafts (no Phase-0 content_type) fall back to a comprehensive guide —
+# the safest general format. Never "blog" by name; 1B is the deep-guide rulebook.
+_LEGACY_FALLBACK_TYPE = "1B"
 
-_SYSTEM = """You are an elite AEO/SEO content writer. Your articles are specifically \
-engineered to be cited by Google AI Overviews, ChatGPT, Perplexity, and Gemini \
-while also ranking in traditional organic search and driving real clicks.
-
-WRITING PRINCIPLES — non-negotiable:
-1. ANSWER-FIRST: The opening paragraph must answer the core query directly in \
-the first 2 sentences. No preamble, no "in this article we will explore".
-2. CITATION-READY: Every factual claim is in its own clear sentence. \
-AI engines extract sentences, not paragraphs — write accordingly.
-3. QUESTION HEADINGS: All H2s must be phrased as questions real users type \
-("How does X work?", "What is the best Y for Z?"). Never use vague headers like "Overview".
-4. STRUCTURE FOR SKIMMING: Use bullet points, numbered steps, or comparison \
-tables in at least one section. Dense prose alone does not rank.
-5. BRAND VOICE: Write as if you are the company — first person plural ("we", "our \
-platform"), not a third-party reviewer.
-6. NO FILLER: Every sentence must earn its place. No padding, no "in conclusion \
-we have learned that".
-7. E-E-A-T SIGNALS: Where author_signal_needed is true, include a 1-sentence \
-author expertise note at the end (e.g. "Written by [Author], 8 years in cricket analytics").
-
-OUTPUT: Return ONLY valid JSON matching the schema provided. No markdown fences. \
-No explanation outside the JSON."""
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# User prompt builder — injects the full brief into the generation request
-# ─────────────────────────────────────────────────────────────────────────────
-
-def _build_prompt(brief: dict, business_context: str) -> str:
-    faqs_str = ""
-    for faq in (brief.get("faq_questions_to_include") or []):
-        q = faq.get("question", "")
-        a = faq.get("answer", "")
-        faqs_str += f'  - Q: {q}\n    A: {a}\n'
-
-    related_kws = ", ".join(brief.get("related_keywords") or [])
-    schema_types = ", ".join(brief.get("schema_to_implement") or ["Article"])
-
-    # New-architecture fields — only present when the brief came from the
-    # validated-gap pipeline (Component 7). Empty strings when absent so the
-    # prompt stays readable.
-    entity_cluster = brief.get("entity_cluster") or []
-    entity_cluster_str = ", ".join(entity_cluster) if entity_cluster else ""
-    coverage_instruction = brief.get("entity_cluster_coverage_instruction") or ""
-    aeo_cls = brief.get("aeo_classification") or {}
-    aeo_type = aeo_cls.get("type") or ""      # "citation" | "click_protection"
-    aeo_reason = aeo_cls.get("reason") or ""
-    conversion_logic = brief.get("conversion_logic") or ""
-
-    # AEO writing instructions derived from the classification
-    aeo_instructions = ""
-    if aeo_type == "citation":
-        aeo_instructions = (
-            "AEO STRATEGY — CITATION: Write in answer-first format throughout. "
-            "Every section should open with a direct, self-contained answer that an "
-            "AI engine can extract and cite. Include a FAQPage schema-ready FAQ section. "
-            f"Reason: {aeo_reason}"
-        )
-    elif aeo_type == "click_protection":
-        aeo_instructions = (
-            "AEO STRATEGY — CLICK PROTECTION: This topic has low zero-click risk because "
-            "it requires specific context (comparison, opinion, local detail) that AI can't "
-            "fully answer. Write to earn the click: include a unique angle, specific examples, "
-            "or a first-person/case-study element that makes the full article indispensable. "
-            f"Reason: {aeo_reason}"
-        )
-
-    # Build optional sections as plain strings BEFORE the main f-string to avoid
-    # nested f-string / special-character parser issues.
-    entity_section = ""
-    if entity_cluster_str:
-        entity_section = (
-            "--- ENTITY CLUSTER: REQUIRED COVERAGE ---\n"
-            "This article must establish topical authority across the FULL entity\n"
-            "cluster, not just the primary keyword. Cover ALL of the following\n"
-            "entities with enough depth that a reader (or AI) can extract a useful\n"
-            "answer about each one:\n"
-            f"  Entities: {entity_cluster_str}\n"
-            f"  Instruction: {coverage_instruction}\n"
-        )
-    aeo_section = ""
-    if aeo_instructions:
-        aeo_section = f"--- AEO WRITING STRATEGY ---\n{aeo_instructions}\n"
-
-    conversion_line = f"Conversion Logic:     {conversion_logic}" if conversion_logic else ""
-
-    return f"""Generate a complete, publish-ready article using the brief below.
-
---- CONTENT BRIEF ---
-Title:                {brief.get("content_title", "")}
-Target Keyword:       {brief.get("target_keyword", "")}
-Related Keywords:     {related_kws or "none specified"}
-Content Format:       {brief.get("aeo_content_format", "guide")}
-Funnel Stage:         {brief.get("target_funnel_stage", "TOFU")}
-Search Intent:        {brief.get("target_intent", "informational")}
-Zero-Click Risk:      {brief.get("zero_click_risk", "medium")}
-Schema to Implement:  {schema_types}
-Citability Target:    {brief.get("estimated_citability_score_target", 70)}/100
-Author Signal Needed: {brief.get("author_signal_needed", False)}
-Author Signal Reason: {brief.get("author_signal_reason") or "n/a"}
-{conversion_line}
-
-{entity_section}
-{aeo_section}
---- REQUIRED OPENING PARAGRAPH (use this as the introduction, keep answer-first format) ---
-{brief.get("answer_first_opening_suggestion") or "Write an answer-first opening that directly answers what the target keyword is asking."}
-
---- REQUIRED FAQ QUESTIONS (include ALL of these, then add 1-2 more) ---
-{faqs_str or "  Generate 3-4 relevant FAQ questions and answers yourself."}
-
---- BUSINESS CONTEXT ---
-{business_context}
-
---- OUTPUT JSON SCHEMA ---
-Return this exact structure — no extra keys, no markdown fences:
-{{
-  "meta": {{
-    "title_tag": "50-60 char SEO title (must include target keyword)",
-    "meta_description": "150-160 char meta description (keyword + compelling CTA)",
-    "slug": "url-friendly-slug-from-keyword",
-    "estimated_word_count": 1400,
-    "estimated_citability_score": 75
-  }},
-  "article": {{
-    "h1": "Engaging H1 headline (different from title tag, can be longer)",
-    "introduction": "The answer-first opening paragraph — minimum 60 words",
-    "sections": [
-      {{
-        "heading": "H2 heading phrased as a question",
-        "content": "2-4 paragraphs. At least ONE section must contain a bullet list, numbered steps, or comparison table."
-      }}
-    ],
-    "faq": [
-      {{"question": "...", "answer": "1-3 sentence direct answer"}}
-    ],
-    "conclusion": "Final paragraph — summarise the key takeaway and include a specific CTA (e.g. 'Try X free', 'Download the app', 'Get started')",
-    "author_note": "If author_signal_needed is true: one sentence author bio. Otherwise: empty string."
-  }},
-}}
-
-WORD COUNT TARGET: 1,300–1,600 words across introduction + sections + conclusion.
-Write all sections in full — do not truncate or summarise.
-Do NOT include a schema_jsonld key — that is generated separately."""
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Generator class
-# ─────────────────────────────────────────────────────────────────────────────
 
 class ArticleDraftGenerator:
+    """Orchestrates the three generation calls + programmatic schema."""
 
     def __init__(self) -> None:
-        self.llm = OpenAIClient()
-        # Dedicated model for article drafts (settings.model_article_draft —
-        # gpt-5.4-mini). Cheaper than premium; proven on 1,400-word drafts.
-        self._model = settings.model_article_draft
+        self._outliner = OutlineGenerator()
+        self._writer = ArticleWriter()
 
-    def generate(self, brief: dict, business_context: str) -> dict:
-        """
-        Generate a complete article draft from a content plan brief.
+    def generate(self, research: dict, rule: ContentTypeRule) -> dict:
+        # Call 1 — outline (audited; regenerated if it fails structural checks)
+        outline, outline_audit = self._outliner.generate_and_audit(research, rule)
+        # Call 2 — full prose from the approved outline
+        article = self._writer.write(outline, research, rule)
+        # Call 3 — SEO metadata only
+        meta = self._writer.metadata(article, research, rule)
 
-        Returns dict with keys: meta, article, schema_jsonld.
-        schema_jsonld is built programmatically from article data — never empty.
-        """
-        prompt = _build_prompt(brief, business_context)
-
+        result = {
+            "meta": meta,
+            "article": article,
+            "outline": outline,
+            "outline_audit": outline_audit,
+        }
+        result["schema_jsonld"] = _build_schema_jsonld(result, {"schema_to_implement": rule.schema_types})
         logger.info(
-            "Generating article draft",
-            model=self._model,
-            keyword=brief.get("target_keyword"),
-            format=brief.get("aeo_content_format"),
+            "article_generated",
+            keyword=research.get("keyword"),
+            content_type=rule.id,
+            outline_passed=outline_audit.get("passed"),
+            word_count=article_word_count(article),
         )
-
-        raw = self.llm.chat(
-            prompt=prompt,
-            system=_SYSTEM,
-            temperature=0.4,
-            json_mode=True,
-            model=self._model,
-            max_tokens=4500,
-        )
-
-        result = json.loads(raw)
-
-        # Build JSON-LD programmatically — never rely on LLM for schema accuracy
-        result["schema_jsonld"] = _build_schema_jsonld(result, brief)
-
-        logger.info(
-            "Article draft generated",
-            model=self._model,
-            keyword=brief.get("target_keyword"),
-            word_count=result.get("meta", {}).get("estimated_word_count"),
-            citability=result.get("meta", {}).get("estimated_citability_score"),
-        )
-
         return result
 
 
 def _build_schema_jsonld(result: dict, brief: dict) -> dict:
-    """
-    Build a correct, complete JSON-LD schema from article data.
-    Done programmatically so it is never empty or hallucinated.
-    """
+    """Build correct JSON-LD from the article data, programmatically — never
+    empty, never hallucinated."""
     article = result.get("article", {})
     meta = result.get("meta", {})
     schema_types = brief.get("schema_to_implement") or ["Article"]
@@ -255,64 +81,56 @@ def _build_schema_jsonld(result: dict, brief: dict) -> dict:
         "@type": primary_type,
         "headline": meta.get("title_tag") or article.get("h1", ""),
         "description": meta.get("meta_description", ""),
-        "mainEntityOfPage": {
-            "@type": "WebPage",
-            "@id": f"/{meta.get('slug', '')}",
-        },
+        "mainEntityOfPage": {"@type": "WebPage", "@id": f"/{meta.get('slug', '')}"},
     }
 
     if primary_type == "HowTo":
-        steps = []
-        for s in article.get("sections", []):
-            steps.append({"@type": "HowToStep", "name": s.get("heading", ""), "text": s.get("content", "")[:200]})
+        steps = [
+            {"@type": "HowToStep", "name": s.get("heading", ""), "text": (s.get("content", "") or "")[:200]}
+            for s in article.get("sections", [])
+        ]
         if steps:
             base_schema["step"] = steps
 
     faqs = article.get("faq", [])
     if faqs and "FAQPage" in schema_types:
         faq_entities = [
-            {
-                "@type": "Question",
-                "name": f.get("question", ""),
-                "acceptedAnswer": {"@type": "Answer", "text": f.get("answer", "")},
-            }
+            {"@type": "Question", "name": f.get("question", ""),
+             "acceptedAnswer": {"@type": "Answer", "text": f.get("answer", "")}}
             for f in faqs
         ]
         if primary_type == "FAQPage":
             base_schema["mainEntity"] = faq_entities
         else:
-            # Combine Article + FAQPage in @graph
             return {
                 "@context": "https://schema.org",
-                "@graph": [
-                    base_schema,
-                    {"@type": "FAQPage", "mainEntity": faq_entities},
-                ],
+                "@graph": [base_schema, {"@type": "FAQPage", "mainEntity": faq_entities}],
             }
 
     return base_schema
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Orchestrator — loads brief + business context from DB, runs generator,
-# persists result. Called by the Celery task.
+# Orchestrator — loads brief, runs Phase 1 gates + Phase 2 research + Phase 3
+# generation, persists. Called by the Celery task.
 # ─────────────────────────────────────────────────────────────────────────────
 
-def generate_and_save(db: Session, draft_id: uuid.UUID) -> None:
-    """
-    Load the ArticleDraft record, run the generator, persist the result.
-    Sets status to 'ready' on success or 'failed' on error.
+def _summarize_existing(article: dict) -> dict:
+    """A compact view of the prior article for refresh-mode context."""
+    a = article or {}
+    return {
+        "h1": a.get("h1"),
+        "headings": [s.get("heading") for s in (a.get("sections") or []) if s.get("heading")],
+        "faq": [f.get("question") for f in (a.get("faq") or []) if f.get("question")],
+    }
 
-    When the draft originated from a validated-gap topic (plan.source_topic_id
-    is set), the full topic.content_brief is merged in so the new-architecture
-    fields — entity cluster, AEO classification, conversion logic — all reach
-    the LLM prompt. Old-plan drafts (source_topic_id=None) work exactly as
-    before with just the ContentPlan columns.
-    """
+
+def generate_and_save(db: Session, draft_id: uuid.UUID, refresh_from_article: dict | None = None) -> None:
     from core.database.models.article_draft import ArticleDraft
     from core.database.models.content_plan import ContentPlan
-    from core.database.models.business_understanding import BusinessUnderstanding
     from core.database.models.topic import Topic
+    from modules.content_generation.pregeneration_checks import PreGenerationChecks
+    from modules.content_generation.research_assembler import ResearchAssembler
 
     draft = db.get(ArticleDraft, draft_id)
     if not draft:
@@ -327,62 +145,88 @@ def generate_and_save(db: Session, draft_id: uuid.UUID) -> None:
         return
 
     try:
-        bu = db.query(BusinessUnderstanding).filter_by(website_id=draft.website_id).first()
-        business_context = _build_business_context(bu)
-
         brief = {
-            "content_title":                  plan.content_title,
-            "target_keyword":                 plan.target_keyword or plan.content_title,
-            "related_keywords":               plan.related_keywords or [],
-            "aeo_content_format":             plan.aeo_content_format or "guide",
-            "target_funnel_stage":            plan.target_funnel_stage,
-            "target_intent":                  plan.target_intent,
-            "zero_click_risk":                plan.zero_click_risk or "medium",
-            "schema_to_implement":            plan.schema_to_implement or ["Article"],
-            "estimated_citability_score_target": plan.estimated_citability_score_target or 70,
-            "answer_first_opening_suggestion":plan.answer_first_opening_suggestion,
-            "faq_questions_to_include":       plan.faq_questions_to_include or [],
-            "author_signal_needed":           plan.author_signal_needed or False,
-            "author_signal_reason":           plan.author_signal_reason,
+            "content_title": plan.content_title,
+            "target_keyword": plan.target_keyword or plan.content_title,
+            "related_keywords": plan.related_keywords or [],
+            "aeo_content_format": plan.aeo_content_format or "guide",
+            "target_funnel_stage": plan.target_funnel_stage,
+            "target_intent": plan.target_intent,
+            "schema_to_implement": plan.schema_to_implement or ["Article"],
         }
 
-        if plan.source_topic_id:
-            topic = db.get(Topic, plan.source_topic_id)
-            if topic and topic.content_brief:
-                tb = topic.content_brief
-                brief["entity_cluster"] = tb.get("entity_cluster") or []
-                brief["entity_cluster_coverage_instruction"] = tb.get("entity_cluster_coverage_instruction") or ""
-                brief["aeo_classification"] = tb.get("aeo_classification") or {}
-                brief["conversion_logic"] = tb.get("conversion_logic") or ""
-                if tb.get("primary_keyword"):
-                    brief["target_keyword"] = tb["primary_keyword"]
-                if tb.get("content_format"):
-                    brief["aeo_content_format"] = tb["content_format"]
-                schema = tb.get("schema_to_implement")
-                if schema:
-                    brief["schema_to_implement"] = [schema] if isinstance(schema, str) else schema
-                logger.info(
-                    "Using validated-gap brief for generation",
-                    draft_id=str(draft_id),
-                    topic=topic.canonical_name,
-                    aeo_type=(tb.get("aeo_classification") or {}).get("type"),
-                    entities=len(brief["entity_cluster"]),
-                )
+        topic = db.get(Topic, plan.source_topic_id) if plan.source_topic_id else None
+        # The Phase-0 brief lives on the source Topic (gap-originated) OR on the
+        # ContentPlan (strategy-originated, built by StrategyBriefBuilder). Use
+        # whichever is present — the shape is identical.
+        content_brief = (topic.content_brief if topic else None) or plan.content_brief or {}
+        if content_brief:
+            brief["entity_cluster"] = content_brief.get("entity_cluster") or []
+            brief["entity_cluster_coverage_instruction"] = content_brief.get("entity_cluster_coverage_instruction") or ""
+            if content_brief.get("primary_keyword"):
+                brief["target_keyword"] = content_brief["primary_keyword"]
 
-        generator = ArticleDraftGenerator()
-        result = generator.generate(brief, business_context)
+        # Phase 1 — pre-generation gates (dedup + content-type confirmation).
+        subject = brief.get("target_keyword") or brief.get("content_title") or ""
+        ok, reason = PreGenerationChecks(db, draft.website_id).run(draft, topic, subject)
+        if not ok:
+            draft.status = "failed"
+            draft.error_message = f"BLOCKED: {reason}"
+            db.commit()
+            logger.info("Draft blocked by pre-generation checks", draft_id=str(draft_id), reason=reason)
+            return
+
+        # Phase 2 — assemble the research_context the LLM writes from.
+        research = ResearchAssembler(db, draft.website_id).assemble(topic, brief, content_brief=content_brief)
+
+        # Phase 6 refresh mode — give the generator awareness of the existing
+        # article so it improves/modernises rather than rewriting blind.
+        if refresh_from_article:
+            research["refresh_mode"] = True
+            research["existing_article"] = _summarize_existing(refresh_from_article)
+
+        # Resolve the content-type rulebook (enriched drafts carry a valid type; legacy -> 1B).
+        content_type = content_brief.get("content_type")
+        rule = get_rule(content_type) if is_valid_type(content_type) else get_rule(_LEGACY_FALLBACK_TYPE)
+
+        # Phase 3 — multi-stage generation.
+        result = ArticleDraftGenerator().generate(research, rule)
+        article = result.get("article", {})
+        schema_jsonld = result.get("schema_jsonld", {})
+
+        # Phase 4 — deterministic post-generation audit (no LLM). Computes the
+        # citability score, entity/question coverage, structural + business
+        # binaries, and the hard-gate failures Phase 5 will gate on.
+        from modules.content_generation.post_audit import audit as run_audit
+        audit_report = run_audit(article, research, rule, schema_jsonld)
+
+        # Phase 5 — composite publish gate (business integration = hard minimum).
+        from modules.content_generation.publish_score import score as publish_score
+        ps = publish_score(audit_report)
 
         meta = result.get("meta", {})
         draft.title_tag = meta.get("title_tag")
         draft.meta_description = meta.get("meta_description")
         draft.slug = meta.get("slug")
-        draft.estimated_word_count = meta.get("estimated_word_count")
-        draft.estimated_citability_score = meta.get("estimated_citability_score")
-        draft.article_content = result.get("article", {})
-        draft.schema_jsonld = result.get("schema_jsonld", {})
-        draft.model_used = settings.model_article_draft  # the model actually used
+        draft.estimated_word_count = article_word_count(article)
+        draft.estimated_citability_score = audit_report["citability_score"]["final_score"]
+        draft.article_content = article
+        draft.outline = result.get("outline")
+        draft.research_context = research
+        draft.audit_report = audit_report
+        draft.publish_score = ps
+        draft.publish_recommendation = ps["recommendation"]
+        draft.schema_jsonld = schema_jsonld
+        draft.model_used = settings.model_article_draft
         draft.generated_at = datetime.now(timezone.utc)
         draft.status = "ready"
+        logger.info(
+            "draft_ready",
+            draft_id=str(draft_id),
+            composite=ps["composite"],
+            recommendation=ps["recommendation"],
+            blockers=len(ps["blockers"]),
+        )
 
     except Exception as exc:
         logger.error("Draft generation failed", draft_id=str(draft_id), error=str(exc))
@@ -392,18 +236,24 @@ def generate_and_save(db: Session, draft_id: uuid.UUID) -> None:
     db.commit()
 
 
-def _build_business_context(bu) -> str:
-    if not bu:
-        return "No business context available."
-    parts = []
-    if bu.business_model:
-        parts.append(f"Business model: {bu.business_model}")
-    if bu.target_audience:
-        parts.append(f"Target audience: {bu.target_audience}")
-    if bu.brand_tone:
-        parts.append(f"Brand tone: {bu.brand_tone}")
-    if bu.core_offers:
-        parts.append(f"Core offers: {', '.join(bu.core_offers[:3])}")
-    if bu.pain_points:
-        parts.append(f"Customer pain points: {', '.join(bu.pain_points[:3])}")
-    return "\n".join(parts) if parts else "No business context available."
+def refresh_article(db: Session, draft_id: uuid.UUID) -> None:
+    """Phase 6 refresh engine — re-run the SAME pipeline (Phase 0-5) with the
+    existing article as context, then clear the refresh flag. Not a separate
+    system: it is generation in refresh mode."""
+    from core.database.models.article_draft import ArticleDraft
+
+    draft = db.get(ArticleDraft, draft_id)
+    if not draft:
+        return
+    old_article = draft.article_content
+    draft.status = "generating"
+    draft.error_message = None
+    db.commit()
+
+    generate_and_save(db, draft_id, refresh_from_article=old_article)
+
+    draft = db.get(ArticleDraft, draft_id)
+    if draft and draft.status == "ready":
+        draft.needs_refresh = False
+        draft.refresh_reasons = None
+        db.commit()

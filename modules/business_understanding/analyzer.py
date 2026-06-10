@@ -207,7 +207,11 @@ def _clean_competitors(raw: list) -> list[dict]:
         if not isinstance(item, dict):
             continue
         name = str(item.get("name") or "").strip()[:128]
-        url = str(item.get("url") or "").strip().lstrip("https://").lstrip("http://").strip("/")[:256]
+        raw_url = str(item.get("url") or "").strip()
+        for prefix in ("https://", "http://"):
+            if raw_url.startswith(prefix):
+                raw_url = raw_url[len(prefix):]
+        url = raw_url.strip("/")[:256]
         why = str(item.get("why_competitor") or "").strip()[:400]
         if name and url:
             cleaned.append({"name": name, "url": url, "why_competitor": why})

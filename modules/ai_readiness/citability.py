@@ -1,14 +1,19 @@
 """
-AI Citability Score (spec Module 5.1).
+AI Citability Score (spec Module 5.1) — page-type aware.
 
 Rule-based, zero-API-cost score out of 100 that predicts how likely a page is to be
 cited by AI answer engines. Operates purely on signals already extracted by the
 crawler + schema/structure analysis. No LLM call.
 
+The score is **profile-aware** (see `citability_profiles`): each page type is judged
+only on the signals that actually matter for it. A navigational `/get-app` page is no
+longer penalised for missing an FAQ, an author byline, or Article schema. Excluded
+page types (legal/contact/login) are not scored at all.
+
 Input `page_data` is expected to contain (all optional, safely defaulted):
     has_answer_first_format, first_paragraph_word_count,
     has_faq_schema, has_article_schema, has_howto_schema,
-    question_headings_count, avg_section_word_count, word_count,
+    schema_types_found, question_headings_count, avg_section_word_count, word_count,
     has_author_byline, outbound_authority_links, last_modified_date,
     has_original_data, meta_description_length
 """
@@ -18,6 +23,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from core.logging import get_logger
+from modules.ai_readiness.citability_profiles import (
+    EXCLUDED,
+    INFORMATIONAL,
+    PROFILE_WEIGHTS,
+    is_excluded,
+    schema_types_for,
+)
 
 logger = get_logger(__name__)
 
@@ -42,70 +54,106 @@ def _parse_date(value) -> datetime | None:
     return None
 
 
-def calculate_citability_score(page_data: dict) -> dict:
-    """
-    Compute the AI Citability Score (0-100) with a per-signal breakdown and band.
+# ─────────────────────────────────────────────────────────────────────────────
+# Per-signal evaluators — return an EARNED FRACTION in [0, 1].
+# Graded signals (question_headings, citable_blocks) can return 0.5.
+# ─────────────────────────────────────────────────────────────────────────────
 
-    Returns {score, band, breakdown}.
+def _f_answer_first(pd: dict, profile: str) -> float:
+    return 1.0 if (pd.get("has_answer_first_format")
+                   and pd.get("first_paragraph_word_count", 0) >= 20) else 0.0
+
+
+def _f_faq_schema(pd: dict, profile: str) -> float:
+    return 1.0 if pd.get("has_faq_schema") else 0.0
+
+
+def _f_content_schema(pd: dict, profile: str) -> float:
+    return 1.0 if (pd.get("has_article_schema") or pd.get("has_howto_schema")) else 0.0
+
+
+def _f_schema(pd: dict, profile: str) -> float:
+    """Profile-aware schema credit: any of the profile's expected @types present."""
+    found = set(pd.get("schema_types_found") or [])
+    return 1.0 if (found & schema_types_for(profile)) else 0.0
+
+
+def _f_question_headings(pd: dict, profile: str) -> float:
+    qh = pd.get("question_headings_count", 0) or 0
+    return 1.0 if qh >= 2 else 0.5 if qh == 1 else 0.0
+
+
+def _f_citable_blocks(pd: dict, profile: str) -> float:
+    avg = pd.get("avg_section_word_count")
+    if avg is None:
+        return 0.0
+    return 1.0 if avg <= 400 else 0.5 if avg <= 600 else 0.0
+
+
+def _f_word_count(pd: dict, profile: str) -> float:
+    wc = pd.get("word_count", 0) or 0
+    return 1.0 if 600 <= wc <= 2500 else 0.0
+
+
+def _f_author(pd: dict, profile: str) -> float:
+    return 1.0 if pd.get("has_author_byline") else 0.0
+
+
+def _f_authority_links(pd: dict, profile: str) -> float:
+    return 1.0 if (pd.get("outbound_authority_links", 0) or 0) >= 2 else 0.0
+
+
+def _f_freshness(pd: dict, profile: str) -> float:
+    modified = _parse_date(pd.get("last_modified_date"))
+    if modified is None:
+        return 0.0
+    if modified.tzinfo is None:
+        modified = modified.replace(tzinfo=timezone.utc)
+    return 1.0 if modified > (datetime.now(timezone.utc) - timedelta(days=365)) else 0.0
+
+
+def _f_original_data(pd: dict, profile: str) -> float:
+    return 1.0 if pd.get("has_original_data") else 0.0
+
+
+def _f_meta_desc(pd: dict, profile: str) -> float:
+    meta_len = pd.get("meta_description_length", 0) or 0
+    return 1.0 if 140 <= meta_len <= 160 else 0.0
+
+
+_EVALUATORS = {
+    "answer_first": _f_answer_first,
+    "faq_schema": _f_faq_schema,
+    "content_schema": _f_content_schema,
+    "schema": _f_schema,
+    "question_headings": _f_question_headings,
+    "citable_blocks": _f_citable_blocks,
+    "word_count": _f_word_count,
+    "author": _f_author,
+    "authority_links": _f_authority_links,
+    "freshness": _f_freshness,
+    "original_data": _f_original_data,
+    "meta_desc": _f_meta_desc,
+}
+
+
+def calculate_citability_score(page_data: dict, profile: str = INFORMATIONAL) -> dict:
     """
-    score = 0
+    Compute the AI Citability Score (0-100) for a page, judged on its PROFILE's
+    applicable signals only.
+
+    Returns {score, band, breakdown, profile}. For an excluded profile (utility
+    pages that no AI engine will cite), returns score=None, band="not_applicable".
+    """
+    if is_excluded(profile):
+        return {"score": None, "band": "not_applicable", "breakdown": {}, "profile": EXCLUDED}
+
+    weights = PROFILE_WEIGHTS.get(profile) or PROFILE_WEIGHTS[INFORMATIONAL]
+
     breakdown: dict[str, int] = {}
-
-    # Answer-first format (15 pts)
-    if page_data.get("has_answer_first_format") and page_data.get("first_paragraph_word_count", 0) >= 20:
-        breakdown["answer_first"] = 15
-    else:
-        breakdown["answer_first"] = 0
-
-    # FAQ schema (15 pts)
-    breakdown["faq_schema"] = 15 if page_data.get("has_faq_schema") else 0
-
-    # Article / HowTo schema (10 pts)
-    breakdown["content_schema"] = (
-        10 if (page_data.get("has_article_schema") or page_data.get("has_howto_schema")) else 0
-    )
-
-    # Question-format headings (10 / 5 / 0)
-    qh = page_data.get("question_headings_count", 0)
-    breakdown["question_headings"] = 10 if qh >= 2 else 5 if qh == 1 else 0
-
-    # Citable blocks — avg section word count (10 / 5 / 0)
-    avg_section = page_data.get("avg_section_word_count")
-    if avg_section is None:
-        breakdown["citable_blocks"] = 0
-    elif avg_section <= 400:
-        breakdown["citable_blocks"] = 10
-    elif avg_section <= 600:
-        breakdown["citable_blocks"] = 5
-    else:
-        breakdown["citable_blocks"] = 0
-
-    # Word count optimal range 600–2500 (5 pts)
-    wc = page_data.get("word_count", 0) or 0
-    breakdown["word_count"] = 5 if 600 <= wc <= 2500 else 0
-
-    # Author byline (10 pts)
-    breakdown["author"] = 10 if page_data.get("has_author_byline") else 0
-
-    # External authority links (5 pts)
-    breakdown["authority_links"] = 5 if page_data.get("outbound_authority_links", 0) >= 2 else 0
-
-    # Content freshness — modified within 12 months (5 pts)
-    modified = _parse_date(page_data.get("last_modified_date"))
-    if modified is not None:
-        if modified.tzinfo is None:
-            modified = modified.replace(tzinfo=timezone.utc)
-        twelve_months_ago = datetime.now(timezone.utc) - timedelta(days=365)
-        breakdown["freshness"] = 5 if modified > twelve_months_ago else 0
-    else:
-        breakdown["freshness"] = 0
-
-    # Original data detected (10 pts)
-    breakdown["original_data"] = 10 if page_data.get("has_original_data") else 0
-
-    # Meta description completeness 140–160 chars (5 pts)
-    meta_len = page_data.get("meta_description_length", 0) or 0
-    breakdown["meta_desc"] = 5 if 140 <= meta_len <= 160 else 0
+    for signal, weight in weights.items():
+        fraction = _EVALUATORS[signal](page_data, profile)
+        breakdown[signal] = round(weight * fraction)
 
     score = sum(breakdown.values())
 
@@ -116,4 +164,4 @@ def calculate_citability_score(page_data: dict) -> dict:
         else "not_ai_ready"
     )
 
-    return {"score": score, "band": band, "breakdown": breakdown}
+    return {"score": score, "band": band, "breakdown": breakdown, "profile": profile}

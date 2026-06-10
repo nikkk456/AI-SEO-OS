@@ -33,9 +33,17 @@ _CREDENTIAL_RE = re.compile(
 )
 
 # Address heuristic: street + city or postal-code-ish patterns.
+# Handles both Western (US/UK) and South Asian (India/UAE) address formats.
 _ADDRESS_RE = re.compile(
+    # Western: "123 Main Street", "456 Oak Avenue", "Suite 200"
     r"\d{1,5}\s+\w+(\s+\w+){0,3}\s+(street|st\.|avenue|ave\.|road|rd\.|"
-    r"blvd|lane|ln\.|drive|dr\.|suite|floor)\b|\b\d{5}(-\d{4})?\b",
+    r"blvd|lane|ln\.|drive|dr\.|suite|floor)\b"
+    # US ZIP code: 5 digits, optionally +4
+    r"|\b\d{5}(-\d{4})?\b"
+    # Indian PIN code: exactly 6 digits
+    r"|\b\d{6}\b"
+    # Indian geographic markers followed by a number: "Sector 142", "Phase 5", "Block 3"
+    r"|\b(sector|phase|nagar|block|colony)\s+\d+\b",
     re.I,
 )
 
@@ -74,10 +82,16 @@ def aggregate_site_eeat(
     organization_schema_on_homepage: bool,
     total_outbound_authority_links: int,
     broken_links_count: int = 0,
+    all_known_urls: set[str] | None = None,
 ) -> dict:
     """
     Combine per-page signals + site-level facts into the site-wide signal dict
     consumed by `calculate_eeat_score`.
+
+    `all_known_urls` is a union of internal links seen across crawled pages and
+    sitemap URLs. It is used as a fallback to detect trust pages (privacy, terms,
+    about, contact, team) that were skipped during the crawl (e.g. footer-only
+    pages excluded from the 500-page limit).
     """
     if not page_signals:
         page_signals = []
@@ -85,14 +99,39 @@ def aggregate_site_eeat(
     about_pages = [p for p in page_signals if p.get("is_about_page")]
     about_word_count = max((p.get("word_count", 0) for p in about_pages), default=0)
 
+    # Signals derived from crawled-page content
+    has_about = bool(about_pages)
+    has_team = any(p.get("is_team_page") for p in page_signals)
+    has_author_pages = any(p.get("is_author_page") for p in page_signals)
+    has_contact = any(p.get("is_contact_page") for p in page_signals)
+    has_privacy = any(p.get("is_privacy_page") for p in page_signals)
+    has_terms = any(p.get("is_terms_page") for p in page_signals)
+
+    # Fallback: check all known URLs (internal links union sitemap) for pages
+    # that were skipped during crawl (privacy/terms are often in footer links
+    # but excluded from the crawl queue via SKIP_PATTERNS).
+    if all_known_urls:
+        if not has_privacy:
+            has_privacy = any(_PRIVACY_RE.search(u) for u in all_known_urls)
+        if not has_terms:
+            has_terms = any(_TERMS_RE.search(u) for u in all_known_urls)
+        if not has_about:
+            has_about = any(_ABOUT_RE.search(u) for u in all_known_urls)
+        if not has_team:
+            has_team = any(_TEAM_RE.search(u) for u in all_known_urls)
+        if not has_contact:
+            has_contact = any(_CONTACT_RE.search(u) for u in all_known_urls)
+        if not has_author_pages:
+            has_author_pages = any(_AUTHOR_PAGE_RE.search(u) for u in all_known_urls)
+
     return {
-        "has_about_page": bool(about_pages),
+        "has_about_page": has_about,
         "about_page_word_count": about_word_count,
-        "has_team_page": any(p.get("is_team_page") for p in page_signals),
-        "has_author_pages": any(p.get("is_author_page") for p in page_signals),
-        "has_contact_page": any(p.get("is_contact_page") for p in page_signals),
-        "has_privacy_policy": any(p.get("is_privacy_page") for p in page_signals),
-        "has_terms_page": any(p.get("is_terms_page") for p in page_signals),
+        "has_team_page": has_team,
+        "has_author_pages": has_author_pages,
+        "has_contact_page": has_contact,
+        "has_privacy_policy": has_privacy,
+        "has_terms_page": has_terms,
         "pages_with_author_bio": sum(1 for p in page_signals if p.get("has_author_bio")),
         "pages_with_credentials": sum(1 for p in page_signals if p.get("has_credentials")),
         "has_address_mentioned": any(p.get("has_address") for p in page_signals),

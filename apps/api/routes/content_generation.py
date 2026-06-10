@@ -22,6 +22,7 @@ from core.database import get_db
 from core.database.models import User, Website, Topic
 from core.database.models.article_draft import ArticleDraft
 from core.database.models.content_plan import ContentPlan
+from core.database.models.content_calendar_item import ContentCalendarItem
 from core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -73,7 +74,17 @@ async def create_draft(
             "status": "ready",
             "message": "Draft already generated — showing cached version.",
         }
-    # Delete failed or stuck drafts so we can restart
+    # Phase 1 Check 2 — zombie sweep. A draft still 'generating' and younger than
+    # the zombie age is LIVE: return it, don't restart (avoids double-generation).
+    # A stale-generating or failed draft is dead: delete it and restart.
+    from modules.content_generation.pregeneration_checks import is_zombie
+    if existing_draft and existing_draft.status == "generating" and not is_zombie(existing_draft):
+        return {
+            "draft_id": str(existing_draft.id),
+            "plan_id": str(plan_id),
+            "status": "generating",
+            "message": "Generation already in progress.",
+        }
     if existing_draft:
         await db.delete(existing_draft)
         await db.flush()
@@ -186,6 +197,17 @@ async def create_draft_from_topic(
             "status": "ready",
             "message": "Draft already generated.",
         }
+    # Phase 1 Check 2 — zombie sweep (see create_draft for the rationale).
+    from modules.content_generation.pregeneration_checks import is_zombie
+    if existing_draft and existing_draft.status == "generating" and not is_zombie(existing_draft):
+        await db.commit()
+        return {
+            "draft_id": str(existing_draft.id),
+            "topic_id": str(topic_id),
+            "plan_id": str(plan.id),
+            "status": "generating",
+            "message": "Generation already in progress.",
+        }
     if existing_draft:
         await db.delete(existing_draft)
         await db.flush()
@@ -205,6 +227,119 @@ async def create_draft_from_topic(
         "plan_id": str(plan.id),
         "status": "generating",
         "message": "Article generation started. Poll GET /drafts/by-topic/{topic_id}.",
+    }
+
+
+def _calendar_item_to_plan_fields(item: ContentCalendarItem) -> dict:
+    """Map a strategy-driven Content Schedule item to ContentPlan column values.
+    The rich Phase-0 brief (content_type, business_context, …) is built later by
+    StrategyBriefBuilder; these are only the seeds the builder + pipeline start from."""
+    keyword = item.target_keyword or item.title
+    return {
+        "content_title":   item.title,
+        "content_type":    item.content_type or "blog",
+        "target_topic":    item.target_keyword or item.title,
+        "target_funnel_stage": item.funnel_stage or "TOFU",
+        "target_intent":   "informational",
+        "priority":        item.source_priority or 1,
+        "rationale":       item.recommended_angle or item.reason,
+        "target_keyword":  keyword,
+        "search_volume":   item.search_volume,
+        "keyword_difficulty": item.keyword_difficulty,
+        "related_keywords": item.long_tail_variants or [],
+        "aeo_content_format": item.content_format or "guide",
+        "zero_click_risk": item.zero_click_risk or "medium",
+        "schema_to_implement": item.schema_to_implement or ["Article"],
+        "faq_questions_to_include": [],
+        "estimated_citability_score_target": 70,
+        "source_calendar_item_id": item.id,
+        "week_number": item.week_number or 1,
+    }
+
+
+@router.post("/drafts/from-calendar/{item_id}", status_code=202)
+async def create_draft_from_calendar(
+    item_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    Generate an article draft from a strategy-driven Content Schedule item.
+    Creates a ContentPlan row from the calendar item, then dispatches a task that
+    runs full Phase-0 enrichment (StrategyBriefBuilder) before the same multi-stage
+    generation gap topics use. Returns immediately with plan_id + status='generating'.
+    Poll GET /drafts/{plan_id} for the result (the plan is the polling key).
+    """
+    website = await _get_website(current_user, db)
+
+    item_r = await db.execute(
+        select(ContentCalendarItem).where(
+            ContentCalendarItem.id == item_id,
+            ContentCalendarItem.website_id == website.id,
+        )
+    )
+    item = item_r.scalar_one_or_none()
+    if not item:
+        raise HTTPException(status_code=404, detail="Calendar item not found")
+
+    # Reuse the plan already created for this calendar item (idempotency).
+    existing_plan_r = await db.execute(
+        select(ContentPlan)
+        .where(
+            ContentPlan.source_calendar_item_id == item_id,
+            ContentPlan.website_id == website.id,
+        )
+        .order_by(ContentPlan.created_at)
+        .limit(1)
+    )
+    plan = existing_plan_r.scalar_one_or_none()
+    if plan is None:
+        plan = ContentPlan(website_id=website.id, **_calendar_item_to_plan_fields(item))
+        db.add(plan)
+        await db.flush()
+
+    # Return existing ready/generating draft immediately (no re-generation).
+    existing_draft_r = await db.execute(
+        select(ArticleDraft).where(ArticleDraft.content_plan_id == plan.id)
+    )
+    existing_draft = existing_draft_r.scalar_one_or_none()
+    if existing_draft and existing_draft.status == "ready":
+        await db.commit()
+        return {
+            "draft_id": str(existing_draft.id), "item_id": str(item_id),
+            "plan_id": str(plan.id), "status": "ready",
+            "message": "Draft already generated.",
+        }
+    from modules.content_generation.pregeneration_checks import is_zombie
+    if existing_draft and existing_draft.status == "generating" and not is_zombie(existing_draft):
+        await db.commit()
+        return {
+            "draft_id": str(existing_draft.id), "item_id": str(item_id),
+            "plan_id": str(plan.id), "status": "generating",
+            "message": "Generation already in progress.",
+        }
+    if existing_draft:
+        await db.delete(existing_draft)
+        await db.flush()
+
+    draft = ArticleDraft(content_plan_id=plan.id, website_id=website.id, status="generating")
+    db.add(draft)
+    await db.flush()
+
+    # Link the calendar item to the draft + mark it generating.
+    item.article_draft_id = draft.id
+    item.status = "generating"
+    await db.commit()
+    await db.refresh(draft)
+
+    from apps.worker.tasks.draft_generation import generate_calendar_article
+    generate_calendar_article.delay(str(draft.id))
+
+    logger.info("Calendar draft queued", draft_id=str(draft.id), item=item.title, plan_id=str(plan.id))
+    return {
+        "draft_id": str(draft.id), "item_id": str(item_id),
+        "plan_id": str(plan.id), "status": "generating",
+        "message": "Article generation started. Poll GET /drafts/{plan_id}.",
     }
 
 
@@ -256,10 +391,117 @@ async def get_draft_by_topic(
             },
             "article": draft.article_content or {},
             "schema_jsonld": draft.schema_jsonld or {},
+            "publish_score": draft.publish_score,
+            "publish_recommendation": draft.publish_recommendation,
+            "audit_report": draft.audit_report,
         })
     elif draft.status == "failed":
         response["error"] = draft.error_message
     return response
+
+
+@router.post("/drafts/{plan_id}/publish", status_code=200)
+async def mark_published(
+    plan_id: uuid.UUID,
+    body: dict,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Phase 6 — record that this draft was published at a live URL. Starts the
+    30/60/90-day GSC feedback clock; mirrors onto the gap Topic."""
+    from datetime import datetime, timezone
+
+    website = await _get_website(current_user, db)
+    published_url = (body or {}).get("published_url")
+    if not published_url:
+        raise HTTPException(status_code=422, detail="published_url is required")
+
+    r = await db.execute(
+        select(ArticleDraft).where(
+            ArticleDraft.content_plan_id == plan_id,
+            ArticleDraft.website_id == website.id,
+        )
+    )
+    draft = r.scalar_one_or_none()
+    if not draft or draft.status != "ready":
+        raise HTTPException(status_code=404, detail="No ready draft to publish for this plan")
+
+    draft.published_url = published_url
+    draft.published_at = datetime.now(timezone.utc)
+
+    plan = (await db.execute(select(ContentPlan).where(ContentPlan.id == plan_id))).scalar_one_or_none()
+    if plan and plan.source_topic_id:
+        topic = (await db.execute(select(Topic).where(Topic.id == plan.source_topic_id))).scalar_one_or_none()
+        if topic:
+            topic.published_url = published_url
+            topic.published_at = draft.published_at
+    await db.commit()
+    return {"status": "published", "plan_id": str(plan_id), "published_url": published_url,
+            "published_at": draft.published_at.isoformat()}
+
+
+@router.post("/drafts/{plan_id}/refresh", status_code=202)
+async def trigger_refresh(
+    plan_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Phase 6 — re-run the pipeline in refresh mode for this article."""
+    website = await _get_website(current_user, db)
+    r = await db.execute(
+        select(ArticleDraft).where(
+            ArticleDraft.content_plan_id == plan_id,
+            ArticleDraft.website_id == website.id,
+        )
+    )
+    draft = r.scalar_one_or_none()
+    if not draft:
+        raise HTTPException(status_code=404, detail="Draft not found")
+
+    from apps.worker.tasks.draft_generation import refresh_article_draft
+    refresh_article_draft.delay(str(draft.id))
+    return {"status": "refreshing", "plan_id": str(plan_id), "draft_id": str(draft.id)}
+
+
+@router.get("/drafts/{plan_id}/performance")
+async def get_performance(
+    plan_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Phase 6 — return the article's GSC performance snapshots + refresh status."""
+    from core.database.models import ArticlePerformance
+
+    website = await _get_website(current_user, db)
+    dr = await db.execute(
+        select(ArticleDraft).where(
+            ArticleDraft.content_plan_id == plan_id,
+            ArticleDraft.website_id == website.id,
+        )
+    )
+    draft = dr.scalar_one_or_none()
+    if not draft:
+        return {"status": "not_started", "plan_id": str(plan_id)}
+
+    pr = await db.execute(
+        select(ArticlePerformance)
+        .where(ArticlePerformance.article_draft_id == draft.id)
+        .order_by(ArticlePerformance.interval_days)
+    )
+    snaps = pr.scalars().all()
+    return {
+        "plan_id": str(plan_id),
+        "published_url": draft.published_url,
+        "published_at": draft.published_at.isoformat() if draft.published_at else None,
+        "needs_refresh": draft.needs_refresh,
+        "refresh_reasons": draft.refresh_reasons or [],
+        "performance": [
+            {"interval_days": s.interval_days, "impressions": s.impressions, "clicks": s.clicks,
+             "ctr": s.ctr, "average_position": s.average_position,
+             "captured_at": s.captured_at.isoformat() if s.captured_at else None}
+            for s in snaps
+        ],
+    }
 
 
 @router.get("/drafts/{plan_id}")
@@ -304,6 +546,9 @@ async def get_draft(
             },
             "article": draft.article_content or {},
             "schema_jsonld": draft.schema_jsonld or {},
+            "publish_score": draft.publish_score,
+            "publish_recommendation": draft.publish_recommendation,
+            "audit_report": draft.audit_report,
         })
     elif draft.status == "failed":
         response["error"] = draft.error_message

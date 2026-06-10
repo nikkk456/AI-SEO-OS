@@ -28,11 +28,32 @@ CATEGORY_CONTACT = "contact"
 CATEGORY_FAQ = "faq"
 CATEGORY_PRICING = "pricing"
 CATEGORY_LEGAL = "legal"
+CATEGORY_DOWNLOAD = "download"   # app / get-app / download landing pages
+CATEGORY_UTILITY = "utility"     # login / cart / search — never an AI-citation target
 CATEGORY_OTHER = "other"
 
 # --- URL pattern rules (checked first, highest priority) ---
 
 URL_RULES: list[tuple[str, list[str]]] = [
+    (CATEGORY_UTILITY, [
+        r"/log-?in",
+        r"/sign-?in",
+        r"/log-?out",
+        r"/cart",
+        r"/checkout",
+        r"/search",
+        r"/thank-?you",
+        r"/my-?account",
+    ]),
+    (CATEGORY_DOWNLOAD, [
+        r"/get-?app",
+        r"/download",
+        r"/get-?started",
+        r"/mobile-?app",
+        r"/install",
+        r"/app$",
+        r"/app/",
+    ]),
     (CATEGORY_CASE_STUDY, [
         r"/case-study",
         r"/case-studies",

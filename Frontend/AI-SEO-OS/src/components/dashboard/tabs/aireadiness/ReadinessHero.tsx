@@ -1,16 +1,24 @@
 /**
- * ReadinessHero — opening hero for the AEO Audit tab.
+ * ReadinessHero — opening verdict hero for the AEO Audit tab.
  *
- * Left : "X pages scored" title · sub-stats (avg citability · ≥80 · <30 · schema %)
- * Right: E-E-A-T score callout (or avg citability if no E-E-A-T)
+ * Left : plain-English verdict headline + support line + 3 sub-scores
+ *        (Citability · Trust signals · Schema).
+ * Right: composite AI Readiness Score as a circular grade ring + trend pill.
+ *
+ * The composite + verdict + trend come from ./readinessScore (canonical with
+ * the Overview tab's HeroScore).
  */
 import type { AiReadinessData } from '../../../../lib/api';
-import { useFadeIn } from '../_primitives';
+import { useFadeIn, scoreToGrade, DeltaPill } from '../_primitives';
+import {
+  computeReadinessScore, readinessVerdict, readinessTrend, readinessParts,
+} from './readinessScore';
 
 interface Props {
   aiReadiness: AiReadinessData;
 }
 
+// Per-score colour ramp — shared with PageCitabilitySection / SchemaSection.
 function scoreColor(s: number) {
   return s >= 80 ? 'var(--accent-success-text)'
     : s >= 55   ? 'var(--accent-warning-text)'
@@ -34,10 +42,11 @@ export { scoreColor, scoreBg, scoreBorder };
 
 export function ReadinessHero({ aiReadiness }: Props) {
   const ref = useFadeIn(0);
-  const cs = aiReadiness.citability_summary;
-  const avg = Math.round(cs.avg_score);
-  const eeat = aiReadiness.eeat;
-  const schemaPct = aiReadiness.schema_audit.summary.schema_coverage_percent;
+  const score = computeReadinessScore(aiReadiness);
+  const grade = score != null ? scoreToGrade(score) : null;
+  const verdict = score != null ? readinessVerdict(score, aiReadiness) : null;
+  const trend = readinessTrend(aiReadiness);
+  const parts = readinessParts(aiReadiness);
 
   return (
     <div
@@ -66,7 +75,7 @@ export function ReadinessHero({ aiReadiness }: Props) {
         alignItems: 'center',
         position: 'relative',
       }}>
-        {/* Left */}
+        {/* Left — verdict + sub-scores */}
         <div style={{ minWidth: 0 }}>
           <div style={{
             fontSize: 11, fontWeight: 700, letterSpacing: '0.12em',
@@ -79,34 +88,48 @@ export function ReadinessHero({ aiReadiness }: Props) {
             margin: 0, fontSize: 28, fontWeight: 700, color: 'var(--text-strong)',
             letterSpacing: '-0.02em', lineHeight: 1.15,
           }}>
-            {cs.pages_scored} {cs.pages_scored === 1 ? 'page' : 'pages'} scored
+            {verdict?.headline ?? 'AI Readiness'}
           </h1>
           <div style={{
-            marginTop: 6, fontSize: 14, color: 'var(--text-muted)',
-            lineHeight: 1.5, maxWidth: 540,
+            marginTop: 8, fontSize: 14, color: 'var(--text-muted)',
+            lineHeight: 1.55, maxWidth: 560,
           }}>
-            Per-page AI citability, E-E-A-T trust signals, and schema coverage — everything needed to be cited in AI answers.
+            {verdict?.support
+              ?? 'Per-page citability, trust signals, and schema coverage — everything needed to get cited in AI answers.'}
           </div>
 
-          {/* Sub-stat row */}
+          {/* Sub-score row */}
           <div style={{
             marginTop: 24,
             display: 'grid',
-            gridTemplateColumns: 'repeat(4, max-content)',
-            gap: 40,
+            gridTemplateColumns: 'repeat(3, max-content)',
+            gap: 36,
           }}>
-            <SubStat label="Avg Citability" value={avg}    color={scoreColor(avg)} />
-            <SubStat label="Pages ≥ 80"    value={cs.pages_above_80}  color="var(--accent-success-text)" />
-            <SubStat label="Pages < 30"    value={cs.pages_below_30}  color="var(--accent-danger-text)" />
-            <SubStat label="Schema Cover"  value={`${schemaPct}%`}    color="var(--accent-teal-text)" />
+            <SubScore label="Citability"     value={round(parts.citability)} suffix="/100" />
+            <SubScore label="Trust Signals"  value={round(parts.trust)}      suffix="/100" />
+            <SubScore label="Schema"         value={round(parts.schema)}     suffix="%" />
           </div>
         </div>
 
-        {/* Right — E-E-A-T or avg citability callout */}
-        {eeat ? (
-          <EEATCallout score={eeat.score} band={eeat.band} />
-        ) : (
-          <AvgCallout score={avg} />
+        {/* Right — composite readiness ring */}
+        {score != null && grade && (
+          <div style={{
+            display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12,
+            flexShrink: 0,
+          }}>
+            <ScoreRing score={score} grade={grade} />
+            {trend && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{
+                  fontSize: 10, fontWeight: 700, letterSpacing: '0.06em',
+                  textTransform: 'uppercase', color: 'var(--text-faint)',
+                }}>
+                  vs last audit
+                </span>
+                <DeltaPill change={trend} />
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -115,7 +138,11 @@ export function ReadinessHero({ aiReadiness }: Props) {
 
 // ---------------------------------------------------------------------------
 
-function SubStat({ label, value, color }: { label: string; value: number | string; color: string }) {
+function round(v: number | null): number | null {
+  return v == null ? null : Math.round(v);
+}
+
+function SubScore({ label, value, suffix }: { label: string; value: number | null; suffix: string }) {
   return (
     <div>
       <div style={{
@@ -125,83 +152,69 @@ function SubStat({ label, value, color }: { label: string; value: number | strin
         {label}
       </div>
       <div style={{
-        fontSize: 22, fontWeight: 700, color,
+        fontSize: 22, fontWeight: 700, color: value != null ? scoreColor(value) : 'var(--text-faint)',
         fontVariantNumeric: 'tabular-nums', lineHeight: 1,
+        display: 'flex', alignItems: 'baseline', gap: 2,
       }}>
-        {value}
+        <span>{value ?? '—'}</span>
+        {value != null && (
+          <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-muted)' }}>{suffix}</span>
+        )}
       </div>
     </div>
   );
 }
 
-function EEATCallout({ score, band }: { score: number; band: string }) {
-  const fg = scoreColor(score);
-  const bg = scoreBg(score);
-  const border = scoreBorder(score);
-  return (
-    <div style={{
-      width: 200,
-      padding: '20px 22px',
-      backgroundColor: bg,
-      border: `1px solid ${border}`,
-      borderRadius: 14,
-      textAlign: 'center',
-      flexShrink: 0,
-    }}>
-      <div style={{
-        fontSize: 10, fontWeight: 700, letterSpacing: '0.10em',
-        textTransform: 'uppercase', color: fg, marginBottom: 8,
-      }}>
-        E-E-A-T Score
-      </div>
-      <div style={{
-        fontSize: 48, fontWeight: 700, color: fg,
-        letterSpacing: '-0.03em', lineHeight: 1,
-        fontVariantNumeric: 'tabular-nums',
-      }}>
-        {score}
-      </div>
-      <div style={{
-        marginTop: 10, fontSize: 12, fontWeight: 700, color: fg,
-        textTransform: 'capitalize',
-      }}>
-        {band}
-      </div>
-    </div>
-  );
-}
+// ---------------------------------------------------------------------------
+// Circular grade ring — mirrors overview/HeroScore.tsx ScoreRing.
+// ---------------------------------------------------------------------------
 
-function AvgCallout({ score }: { score: number }) {
-  const fg = scoreColor(score);
-  const bg = scoreBg(score);
-  const border = scoreBorder(score);
+function ScoreRing({ score, grade }: { score: number; grade: { letter: string; color: string; label: string } }) {
+  const size = 156;
+  const stroke = 12;
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference - (Math.min(score, 100) / 100) * circumference;
+
   return (
-    <div style={{
-      width: 200,
-      padding: '20px 22px',
-      backgroundColor: bg,
-      border: `1px solid ${border}`,
-      borderRadius: 14,
-      textAlign: 'center',
-      flexShrink: 0,
-    }}>
+    <div style={{ position: 'relative', width: size, height: size }}>
+      <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
+        <circle
+          cx={size / 2} cy={size / 2} r={radius}
+          fill="none" stroke="var(--surface-border)" strokeWidth={stroke}
+        />
+        <circle
+          cx={size / 2} cy={size / 2} r={radius}
+          fill="none" stroke={grade.color} strokeWidth={stroke}
+          strokeDasharray={circumference} strokeDashoffset={dashOffset}
+          strokeLinecap="round"
+          style={{ transition: 'stroke-dashoffset 1s cubic-bezier(0.4, 0, 0.2, 1)' }}
+        />
+      </svg>
       <div style={{
-        fontSize: 10, fontWeight: 700, letterSpacing: '0.10em',
-        textTransform: 'uppercase', color: fg, marginBottom: 8,
+        position: 'absolute', inset: 0,
+        display: 'flex', flexDirection: 'column',
+        alignItems: 'center', justifyContent: 'center', textAlign: 'center',
+        padding: '0 14px',
       }}>
-        Avg Citability
-      </div>
-      <div style={{
-        fontSize: 48, fontWeight: 700, color: fg,
-        letterSpacing: '-0.03em', lineHeight: 1,
-        fontVariantNumeric: 'tabular-nums',
-      }}>
-        {score}
-      </div>
-      <div style={{
-        marginTop: 10, fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5,
-      }}>
-        out of 100
+        <div style={{
+          fontSize: 38, fontWeight: 700, color: 'var(--text-strong)',
+          letterSpacing: '-0.03em', lineHeight: 1, fontVariantNumeric: 'tabular-nums',
+        }}>
+          {score}
+        </div>
+        <div style={{
+          fontSize: 11, fontWeight: 700, letterSpacing: '0.10em',
+          textTransform: 'uppercase', color: grade.color, marginTop: 7, lineHeight: 1.1,
+        }}>
+          Grade {grade.letter}
+        </div>
+        <div style={{
+          fontSize: 9, fontWeight: 600, letterSpacing: '0.06em',
+          textTransform: 'uppercase', color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.1,
+        }}>
+          AI Readiness
+        </div>
       </div>
     </div>
   );

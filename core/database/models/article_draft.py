@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -45,6 +45,23 @@ class ArticleDraft(Base):
 
     # Ready-to-paste JSON-LD schema
     schema_jsonld: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    # Business-asset pipeline (Phases 2-5)
+    # Phase 3 Call 1 — the audited outline the article was written from.
+    outline: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Phase 2 — the assembled evidence (research_context) the LLM wrote from.
+    research_context: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Phase 4 — deterministic post-generation audits (entity/question/structural/business).
+    audit_report: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Phase 5 — composite publish gate + recommendation (publish | review | regenerate).
+    publish_score: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    publish_recommendation: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
+    # Phase 6 — post-publish feedback loop.
+    published_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    needs_refresh: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    refresh_reasons: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     # Audit trail
     model_used: Mapped[str | None] = mapped_column(String(64), nullable=True)

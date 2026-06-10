@@ -51,9 +51,8 @@ import { IntelligenceTab } from '../components/dashboard/tabs/IntelligenceTab';
 import { AuthorityTab }    from '../components/dashboard/tabs/AuthorityTab';
 import { GapsTab }         from '../components/dashboard/tabs/GapsTab';
 import { StrategyTab }          from '../components/dashboard/tabs/StrategyTab';
-import { PlanTab }              from '../components/dashboard/tabs/PlanTab';
 import { AiReadinessTab }       from '../components/dashboard/tabs/AiReadinessTab';
-import { ContentCalendarTab }   from '../components/dashboard/tabs/ContentCalendarTab';
+import { UnifiedScheduleTab }   from '../components/dashboard/tabs/UnifiedScheduleTab';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -70,7 +69,7 @@ type AppState =
  */
 type ActiveTab =
   | 'overview' | 'intelligence' | 'authority'
-  | 'gaps' | 'strategy' | 'plan' | 'ai_readiness' | 'calendar';
+  | 'gaps' | 'strategy' | 'ai_readiness' | 'calendar';
 
 const TAB_TITLES: Record<ActiveTab, string> = {
   overview:     'Dashboard',
@@ -78,8 +77,7 @@ const TAB_TITLES: Record<ActiveTab, string> = {
   authority:    'Topical Authority',
   gaps:         'Gap Analysis',
   strategy:     'SEO Strategy',
-  calendar:     'Content Calendar',
-  plan:         'Content Roadmap',
+  calendar:     'Content Schedule',
   ai_readiness: 'AEO Audit',
 };
 
@@ -904,8 +902,7 @@ export default function DashboardPage() {
     { key: 'authority',    label: 'Topical Authority', badge: authority?.topics_scored },
     { key: 'gaps',         label: 'Gap Analysis',      badge: validatedGaps?.top_gaps?.length ?? competitorGaps?.gaps?.length },
     { key: 'strategy',     label: 'SEO Strategy',      badge: strategy?.total_recommendations },
-    { key: 'calendar',     label: 'Content Calendar',  badge: contentCalendar?.total_items },
-    { key: 'plan',         label: 'Content Roadmap',   badge: contentPlan?.total_items },
+    { key: 'calendar',     label: 'Content Schedule',  badge: (contentCalendar?.total_items ?? 0) + (contentPlan?.total_items ?? 0) || undefined },
     { key: 'ai_readiness', label: 'AEO Audit',         badge: aiReadiness?.citability_summary?.pages_scored },
   ];
 
@@ -1006,7 +1003,6 @@ export default function DashboardPage() {
 
   const footer = (
     <>
-      <SidebarButton onClick={handleReset}>New analysis</SidebarButton>
       <SidebarButton emphasis="subtle" onClick={handleLogoutClick}>Sign out</SidebarButton>
     </>
   );
@@ -1129,26 +1125,12 @@ export default function DashboardPage() {
         />
       )}
       {summary && activeTab === 'calendar' && (
-        <ContentCalendarTab
+        <UnifiedScheduleTab
           calendar={contentCalendar}
+          roadmap={contentPlan}
           websiteId={websiteId}
           onRebuild={handleRebuildCalendar}
           rebuilding={calendarRebuilding}
-        />
-      )}
-      {summary && activeTab === 'plan' && (
-        <PlanTab
-          contentPlan={contentPlan}
-          phase3HasData={phase3HasData}
-          phase3Loading={phase3Loading}
-          onRunPhase3={handleRunPhase3}
-          onRefresh={async () => {
-            if (!websiteId) return;
-            const roadmap = await getContentRoadmap(websiteId);
-            if (roadmap) setContentPlan(roadmap);
-          }}
-          websiteId={websiteId}
-          gscInsights={gscInsights}
         />
       )}
       {summary && activeTab === 'ai_readiness' && (

@@ -8,9 +8,11 @@
  *   Action bar    — Copy full article · Copy schema · Close
  */
 import { useState, useEffect, useCallback } from 'react';
-import type { ArticleDraft, ArticleSection, ArticleFaq } from '../../../../lib/api';
+import type { ArticleDraft, ArticleSection, ArticleFaq, PublishScore } from '../../../../lib/api';
 import { generateDraft, getDraft } from '../../../../lib/api';
 import { sleep } from '../../../../lib/utils';
+import { Markdown } from './Markdown';
+import { PenLine, AlertTriangle, RotateCcw } from 'lucide-react';
 
 interface Props {
   planId: string;
@@ -23,6 +25,7 @@ export function ArticleDraftModal({ planId, planTitle, onClose, onDraftReady }: 
   const [draft, setDraft] = useState<ArticleDraft | null>(null);
   const [schemaOpen, setSchemaOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [acknowledged, setAcknowledged] = useState(false);
 
   // Poll until ready or failed
   const poll = useCallback(async () => {
@@ -125,48 +128,85 @@ export function ArticleDraftModal({ planId, planTitle, onClose, onDraftReady }: 
           }}>×</button>
         </div>
 
-        {/* ── Loading / Error ── */}
+        {/* ── Loading ── */}
         {(!draft || draft.status === 'generating') && (
-          <div style={{ padding: '56px 24px', textAlign: 'center' }}>
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: 16, opacity: 0.6 }}>
-              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-            </svg>
-            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-strong)', marginBottom: 8 }}>
-              Generating your article…
+          <div style={{
+            padding: '52px 32px', display: 'flex', flexDirection: 'column',
+            alignItems: 'center', gap: 0,
+          }}>
+            <div style={{
+              width: 56, height: 56, borderRadius: 14,
+              backgroundColor: 'var(--accent-success-bg)',
+              border: '1px solid var(--accent-success-border)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              marginBottom: 20,
+            }}>
+              <PenLine size={24} style={{ color: 'var(--shell-green)' }} />
             </div>
-            <div style={{ fontSize: 13, color: 'var(--text-muted)', maxWidth: 360, margin: '0 auto' }}>
+
+            <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-strong)', marginBottom: 8 }}>
+              Generating your article
+            </div>
+            <div style={{
+              fontSize: 13, color: 'var(--text-muted)', textAlign: 'center',
+              maxWidth: 380, lineHeight: 1.6, marginBottom: 28,
+            }}>
               Writing a 1,400-word AEO-optimised article from your validated content brief. This takes 15–30 seconds.
             </div>
-            <div style={{ marginTop: 24, display: 'flex', justifyContent: 'center', gap: 6 }}>
-              {[0,1,2].map(i => (
-                <div key={i} style={{
-                  width: 8, height: 8, borderRadius: '50%', background: '#2563eb',
-                  animation: `pulse 1.2s ${i * 0.2}s ease-in-out infinite`,
-                  opacity: 0.7,
-                }} />
-              ))}
+
+            <div style={{
+              width: 220, height: 3, borderRadius: 99,
+              backgroundColor: 'var(--surface-mute)', overflow: 'hidden',
+            }}>
+              <div style={{
+                height: '100%', borderRadius: 99,
+                backgroundColor: 'var(--shell-green)',
+                animation: 'loadbar 2s ease-in-out infinite',
+              }} />
             </div>
-            <style>{`@keyframes pulse { 0%,100%{transform:scale(0.6);opacity:0.3} 50%{transform:scale(1);opacity:1} }`}</style>
+            <style>{`
+              @keyframes loadbar {
+                0%   { width: 0%;   margin-left: 0%; }
+                50%  { width: 60%;  margin-left: 20%; }
+                100% { width: 0%;   margin-left: 100%; }
+              }
+            `}</style>
           </div>
         )}
 
+        {/* ── Error ── */}
         {draft?.status === 'failed' && (
-          <div style={{ padding: '40px 24px', textAlign: 'center' }}>
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#f87171" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: 12 }}>
-              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
-            </svg>
-            <div style={{ fontSize: 14, color: '#f87171' }}>
-              Generation failed: {draft.error || 'Unknown error'}
+          <div style={{
+            padding: '48px 32px', display: 'flex', flexDirection: 'column',
+            alignItems: 'center', gap: 0,
+          }}>
+            <div style={{
+              width: 56, height: 56, borderRadius: 14,
+              backgroundColor: 'var(--accent-danger-bg)',
+              border: '1px solid var(--accent-danger-border)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              marginBottom: 16,
+            }}>
+              <AlertTriangle size={24} style={{ color: 'var(--accent-danger-text)' }} />
+            </div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-strong)', marginBottom: 6 }}>
+              Generation failed
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 20 }}>
+              {draft.error || 'Unknown error'}
             </div>
             <button
               onClick={async () => { const d = await generateDraft(planId); setDraft(d); poll(); }}
               style={{
-                marginTop: 16, padding: '8px 20px', fontSize: 13, fontWeight: 600,
-                background: '#2563eb', color: '#fff', border: 'none',
+                display: 'inline-flex', alignItems: 'center', gap: 6,
+                padding: '9px 18px', fontSize: 13, fontWeight: 600,
+                backgroundColor: 'var(--surface-mute)',
+                color: 'var(--text-strong)',
+                border: '1px solid var(--surface-border)',
                 borderRadius: 8, cursor: 'pointer',
               }}
             >
+              <RotateCcw size={13} />
               Retry
             </button>
           </div>
@@ -175,6 +215,15 @@ export function ArticleDraftModal({ planId, planTitle, onClose, onDraftReady }: 
         {/* ── Ready — full article ── */}
         {draft?.status === 'ready' && draft.meta && draft.article && (
           <>
+            {/* Publish gate (Phase 5) — must be acknowledged before using the draft */}
+            {draft.publish_score?.recommendation && (
+              <PublishGate
+                ps={draft.publish_score}
+                acknowledged={acknowledged}
+                onAcknowledge={() => setAcknowledged(true)}
+              />
+            )}
+
             {/* SEO Meta bar */}
             <div style={{
               padding: '14px 24px',
@@ -197,18 +246,16 @@ export function ArticleDraftModal({ planId, planTitle, onClose, onDraftReady }: 
                 {draft.article.h1}
               </h1>
 
-              <p style={{ fontSize: 14, lineHeight: 1.75, color: 'var(--text-strong)', marginBottom: 28, borderLeft: '3px solid #2563eb', paddingLeft: 16 }}>
-                {draft.article.introduction}
-              </p>
+              <div style={{ marginBottom: 28, borderLeft: '3px solid #2563eb', paddingLeft: 16 }}>
+                <Markdown>{draft.article.introduction}</Markdown>
+              </div>
 
               {draft.article.sections?.map((s: ArticleSection, i: number) => (
                 <div key={i} style={{ marginBottom: 28 }}>
                   <h2 style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-strong)', marginBottom: 12 }}>
                     {s.heading}
                   </h2>
-                  <div style={{ fontSize: 13, lineHeight: 1.75, color: 'var(--text-muted)', whiteSpace: 'pre-wrap' }}>
-                    {s.content}
-                  </div>
+                  <Markdown muted>{s.content}</Markdown>
                 </div>
               ))}
 
@@ -227,20 +274,17 @@ export function ArticleDraftModal({ planId, planTitle, onClose, onDraftReady }: 
                       <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-strong)', marginBottom: 6 }}>
                         {f.question}
                       </div>
-                      <div style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.6 }}>
-                        {f.answer}
-                      </div>
+                      <Markdown muted>{f.answer}</Markdown>
                     </div>
                   ))}
                 </div>
               )}
 
               <div style={{
-                fontSize: 13, lineHeight: 1.75, color: 'var(--text-muted)',
                 padding: '16px', background: 'var(--surface-mute)',
                 borderRadius: 8, marginBottom: 16,
               }}>
-                {draft.article.conclusion}
+                <Markdown muted>{draft.article.conclusion}</Markdown>
               </div>
 
               {draft.article.author_note && (
@@ -284,22 +328,39 @@ export function ArticleDraftModal({ planId, planTitle, onClose, onDraftReady }: 
               background: 'var(--surface-mute)',
               display: 'flex', gap: 10, flexWrap: 'wrap',
             }}>
-              <ActionBtn
-                label={copied === 'article' ? 'Copied!' : 'Copy Full Article'}
-                accent
-                onClick={() => copyText(buildFullArticleText(), 'article')}
-              />
-              <ActionBtn
-                label={copied === 'schema' ? 'Copied!' : 'Copy Schema JSON-LD'}
-                onClick={() => copyText(
-                  `<script type="application/ld+json">\n${JSON.stringify(draft.schema_jsonld, null, 2)}\n</script>`,
-                  'schema',
-                )}
-              />
-              <ActionBtn
-                label={copied === 'meta' ? 'Copied!' : 'Copy Title + Meta'}
-                onClick={() => copyText(`${draft.meta!.title_tag}\n\n${draft.meta!.meta_description}`, 'meta')}
-              />
+              {(() => {
+                const gated = !!draft.publish_score?.recommendation
+                  && draft.publish_score.recommendation !== 'publish'
+                  && !acknowledged;
+                return (
+                  <>
+                    <ActionBtn
+                      label={copied === 'article' ? 'Copied!' : 'Copy Full Article'}
+                      accent
+                      disabled={gated}
+                      onClick={() => copyText(buildFullArticleText(), 'article')}
+                    />
+                    <ActionBtn
+                      label={copied === 'schema' ? 'Copied!' : 'Copy Schema JSON-LD'}
+                      disabled={gated}
+                      onClick={() => copyText(
+                        `<script type="application/ld+json">\n${JSON.stringify(draft.schema_jsonld, null, 2)}\n</script>`,
+                        'schema',
+                      )}
+                    />
+                    <ActionBtn
+                      label={copied === 'meta' ? 'Copied!' : 'Copy Title + Meta'}
+                      disabled={gated}
+                      onClick={() => copyText(`${draft.meta!.title_tag}\n\n${draft.meta!.meta_description}`, 'meta')}
+                    />
+                    {gated && (
+                      <div style={{ fontSize: 11, color: '#d97706', alignSelf: 'center' }}>
+                        Acknowledge the gate above to use this draft
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
               <div style={{ flex: 1 }} />
               <div style={{ fontSize: 11, color: 'var(--text-muted)', alignSelf: 'center' }}>
                 Generated by {draft.model_used}
@@ -335,12 +396,15 @@ function MetaChip({ label, value, chars, max, color, wrap }: {
   );
 }
 
-function ActionBtn({ label, onClick, accent }: { label: string; onClick: () => void; accent?: boolean }) {
+function ActionBtn({ label, onClick, accent, disabled }: { label: string; onClick: () => void; accent?: boolean; disabled?: boolean }) {
   return (
     <button
-      onClick={onClick}
+      onClick={disabled ? undefined : onClick}
+      disabled={disabled}
       style={{
-        padding: '8px 16px', fontSize: 12, fontWeight: 600, borderRadius: 8, cursor: 'pointer',
+        padding: '8px 16px', fontSize: 12, fontWeight: 600, borderRadius: 8,
+        cursor: disabled ? 'not-allowed' : 'pointer',
+        opacity: disabled ? 0.4 : 1,
         background: accent ? '#2563eb' : 'var(--surface)',
         color: accent ? '#fff' : 'var(--text-strong)',
         border: accent ? 'none' : '1px solid var(--surface-border)',
@@ -348,5 +412,74 @@ function ActionBtn({ label, onClick, accent }: { label: string; onClick: () => v
     >
       {label}
     </button>
+  );
+}
+
+// ── Publish gate (Phase 5) ─────────────────────────────────────────────────
+
+const REC_STYLE: Record<string, { color: string; bg: string; label: string; blurb: string }> = {
+  publish:    { color: '#16a34a', bg: 'rgba(22,163,74,0.10)',  label: 'READY TO PUBLISH', blurb: 'Meets the quality and business-integration bar.' },
+  review:     { color: '#d97706', bg: 'rgba(217,119,6,0.10)',  label: 'NEEDS REVIEW',     blurb: 'Publishable after a human check — see blockers below.' },
+  regenerate: { color: '#dc2626', bg: 'rgba(220,38,38,0.10)',  label: 'REGENERATE',       blurb: 'Below the bar — regenerate before using.' },
+};
+
+function PublishGate({ ps, acknowledged, onAcknowledge }: { ps: PublishScore; acknowledged: boolean; onAcknowledge: () => void }) {
+  const s = REC_STYLE[ps.recommendation] || REC_STYLE.review;
+  return (
+    <div style={{ padding: '16px 24px', borderBottom: '1px solid var(--surface-border)', background: s.bg }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+        <div style={{
+          width: 56, height: 56, borderRadius: 12, flexShrink: 0,
+          border: `2px solid ${s.color}`, color: s.color,
+          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+        }}>
+          <div style={{ fontSize: 20, fontWeight: 800, lineHeight: 1 }}>{ps.composite}</div>
+          <div style={{ fontSize: 8, opacity: 0.8, marginTop: 2 }}>/100</div>
+        </div>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontSize: 13, fontWeight: 800, color: s.color, letterSpacing: '0.04em' }}>{s.label}</div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{s.blurb}</div>
+        </div>
+        {ps.recommendation !== 'publish' && !acknowledged && (
+          <button onClick={onAcknowledge} style={{
+            padding: '8px 16px', fontSize: 12, fontWeight: 700, borderRadius: 8, cursor: 'pointer',
+            background: s.color, color: '#fff', border: 'none', flexShrink: 0,
+          }}>
+            Acknowledge &amp; proceed
+          </button>
+        )}
+        {ps.recommendation !== 'publish' && acknowledged && (
+          <div style={{ fontSize: 11, fontWeight: 700, color: s.color, flexShrink: 0 }}>✓ Acknowledged</div>
+        )}
+      </div>
+
+      <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', marginTop: 14 }}>
+        <AxisBar label="Coverage" value={ps.coverage_score} />
+        <AxisBar label="Citability" value={ps.citability_score} />
+        <AxisBar label="Structural" value={ps.structural_score} />
+        <AxisBar label="Business" value={ps.business_integration_score} hardMin />
+      </div>
+
+      {ps.blockers?.length > 0 && (
+        <ul style={{ margin: '12px 0 0', paddingLeft: 18, fontSize: 11.5, color: s.color, lineHeight: 1.6 }}>
+          {ps.blockers.map((b, i) => <li key={i}>{b}</li>)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function AxisBar({ label, value, hardMin }: { label: string; value: number; hardMin?: boolean }) {
+  const color = value >= 80 ? '#16a34a' : value >= 60 ? '#d97706' : '#dc2626';
+  return (
+    <div style={{ minWidth: 110, flex: 1 }}>
+      <div style={{ fontSize: 9, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4, display: 'flex', justifyContent: 'space-between' }}>
+        <span>{label}{hardMin && <span style={{ color: '#dc2626' }}> ·hard min</span>}</span>
+        <span style={{ color }}>{Math.round(value)}</span>
+      </div>
+      <div style={{ height: 5, borderRadius: 3, background: 'var(--surface-border)', overflow: 'hidden' }}>
+        <div style={{ width: `${Math.max(0, Math.min(100, value))}%`, height: '100%', background: color }} />
+      </div>
+    </div>
   );
 }

@@ -1,23 +1,27 @@
 /**
  * AiReadinessTab — the AEO Audit page of the client dashboard.
  *
- * Sections (top to bottom):
- *   1. ReadinessHero          — eyebrow · pages scored · 4 sub-stats · E-E-A-T callout
- *   2. CitabilityBandsSection — 4-card band distribution (Highly Citable → Not AI-Ready)
- *   3. ZeroClickRiskSection   — 3-tile risk map + high-risk page list
- *   4. EEATSection            — trust signal chips + improvement plan (critical/quick wins/long-term)
- *   5. SchemaSection          — 4-tile audit stats + priority pages with copy-paste JSON-LD
- *   6. PageCitabilitySection  — expandable per-page list, worst first
+ * Client-first order (top to bottom):
+ *   1. ReadinessHero          — composite AI Readiness score (grade ring) + plain
+ *                               verdict + 3 sub-scores + trend vs last audit
+ *   2. ActionPlanSection      — "Fix these first": one ranked, plain-language to-do
+ *                               list aggregated across every audit
+ *   3. PageCitabilitySection  — "Page health": band strip + worst-first page list,
+ *                               plain-English why+fix, raw rubric behind a toggle
+ *   4. ZeroClickRiskSection   — "Click protection": pages AI may answer for
+ *   5. CtrCitabilitySection   — CTR vs citability (only when GSC is connected)
+ *   6. SchemaSection          — "Technical setup" (developer-facing, collapsed)
  *
+ * The Action Plan deep-links into Page Health via expandPageId/expandTick.
  * All sections gracefully degrade when their backing data is absent.
- * Sub-components live in ./aireadiness/ for clarity.
  */
+import { useState } from 'react';
 import type { AiReadinessData, GscCtrCitabilityRow } from '../../../lib/api';
+import { Card, SectionHeader } from './_primitives';
 
 import { ReadinessHero }          from './aireadiness/ReadinessHero';
-import { CitabilityBandsSection } from './aireadiness/CitabilityBandsSection';
+import { ActionPlanSection }      from './aireadiness/ActionPlanSection';
 import { ZeroClickRiskSection }   from './aireadiness/ZeroClickRiskSection';
-import { EEATSection }            from './aireadiness/EEATSection';
 import { SchemaSection }          from './aireadiness/SchemaSection';
 import { PageCitabilitySection }  from './aireadiness/PageCitabilitySection';
 
@@ -29,6 +33,14 @@ interface Props {
 }
 
 export function AiReadinessTab({ aiReadiness, onRefresh, gscCtrCitability = [] }: Props) {
+  // Deep-link state: Action Plan rows request a page open + scroll in Page Health.
+  const [expandPageId, setExpandPageId] = useState<string | null>(null);
+  const [expandTick, setExpandTick] = useState(0);
+  const openPage = (pageId: string) => {
+    setExpandPageId(pageId);
+    setExpandTick(t => t + 1);
+  };
+
   if (!aiReadiness || !aiReadiness.computed) {
     return (
       <div style={{
@@ -45,7 +57,7 @@ export function AiReadinessTab({ aiReadiness, onRefresh, gscCtrCitability = [] }
           color: 'var(--text-muted)', maxWidth: 460,
           margin: '0 auto 20px', fontSize: 14, lineHeight: 1.6,
         }}>
-          Per-page AI citability scores, E-E-A-T trust signals, and schema coverage —
+          Per-page AI citability scores, trust signals, and schema coverage —
           everything needed to get cited in Google AI Overviews, ChatGPT, and Perplexity.
           Runs automatically as part of analysis.
         </p>
@@ -69,23 +81,24 @@ export function AiReadinessTab({ aiReadiness, onRefresh, gscCtrCitability = [] }
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <ReadinessHero aiReadiness={aiReadiness} />
 
-      <CitabilityBandsSection aiReadiness={aiReadiness} />
+      <ActionPlanSection aiReadiness={aiReadiness} onOpenPage={openPage} />
+
+      <PageCitabilitySection
+        pages={aiReadiness.pages}
+        bandCounts={aiReadiness.citability_summary.band_counts}
+        expandPageId={expandPageId}
+        expandTick={expandTick}
+      />
 
       {zc && zc.computed && (
         <ZeroClickRiskSection zeroClick={zc} />
       )}
 
-      {aiReadiness.eeat && (
-        <EEATSection eeat={aiReadiness.eeat} />
-      )}
-
-      <SchemaSection schemaAudit={aiReadiness.schema_audit} />
-
       {gscCtrCitability.length > 0 && (
         <CtrCitabilitySection rows={gscCtrCitability} />
       )}
 
-      <PageCitabilitySection pages={aiReadiness.pages} />
+      <SchemaSection schemaAudit={aiReadiness.schema_audit} eeat={aiReadiness.eeat} />
     </div>
   );
 }
@@ -103,21 +116,17 @@ const LABEL_META: Record<string, { fg: string; bg: string; label: string }> = {
 
 function CtrCitabilitySection({ rows }: { rows: GscCtrCitabilityRow[] }) {
   return (
-    <div style={{
-      background: 'var(--surface)',
-      border: '1px solid var(--surface-border)',
-      borderRadius: 14, overflow: 'hidden',
-    }}>
-      <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--surface-border)' }}>
-        <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-strong)', marginBottom: 3 }}>
-          CTR vs Citability
-        </div>
-        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-          Pages where real click-through rate diverges from AI citability score. Powered by Google Search Console.
-        </div>
-      </div>
+    <Card padding={24}>
+      <SectionHeader
+        eyebrow="Real Search Data"
+        title="Clicks vs citability"
+        subtitle="Pages where real click-through rate diverges from their AI citability score. Powered by Google Search Console."
+      />
 
-      <div style={{ overflowX: 'auto' }}>
+      <div style={{
+        overflowX: 'auto',
+        border: '1px solid var(--surface-border)', borderRadius: 10,
+      }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
           <thead>
             <tr style={{ background: 'var(--surface-mute)' }}>
@@ -171,6 +180,6 @@ function CtrCitabilitySection({ rows }: { rows: GscCtrCitabilityRow[] }) {
           </tbody>
         </table>
       </div>
-    </div>
+    </Card>
   );
 }

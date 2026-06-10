@@ -63,7 +63,7 @@ export function FunnelRiskSection({ funnelRisk }: Props) {
         {/* 6-tile stat row */}
         <div style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(6, 1fr)',
+          gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
           gap: 10, marginBottom: 16,
         }}>
           <StatTile label="TOFU"          value={s.total_tofu_pages}                    fg="var(--accent-cyan-text)"    bg="var(--accent-info-bg)" />
@@ -105,7 +105,7 @@ export function FunnelRiskSection({ funnelRisk }: Props) {
             </div>
             <div style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(2, 1fr)',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
               gap: 10,
               alignItems: 'stretch',
             }}>
@@ -193,6 +193,8 @@ function BucketCard({ meta, urls }: BucketCardProps) {
       flexDirection: 'column',
       minHeight: 0,
       maxHeight: 280,
+      overflow: 'hidden',
+      minWidth: 0,
     }}>
       <div style={{ marginBottom: 8 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
@@ -232,6 +234,7 @@ function BucketCard({ meta, urls }: BucketCardProps) {
                 borderRadius: 6,
                 textDecoration: 'none',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                width: '100%', boxSizing: 'border-box', minWidth: 0,
               }}
             >
               {url}

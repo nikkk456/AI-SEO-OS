@@ -202,7 +202,7 @@ function Chip({ label, color }: { label: string; color: string }) {
   );
 }
 
-type JumpTab = 'overview' | 'intelligence' | 'authority' | 'gaps' | 'strategy' | 'plan' | 'ai_readiness';
+type JumpTab = 'overview' | 'intelligence' | 'authority' | 'gaps' | 'strategy' | 'plan' | 'ai_readiness' | 'calendar';
 
 interface Props {
   summary: WebsiteSummary;

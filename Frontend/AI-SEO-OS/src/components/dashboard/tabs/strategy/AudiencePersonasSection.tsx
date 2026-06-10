@@ -6,7 +6,7 @@
  * with motivations, pain points, and trust signals.
  */
 import type { PersonaSegment } from '../../../../lib/api';
-import { Card, SectionHeader, useFadeIn } from '../_primitives';
+import { Card, SectionHeader, ScrollArea, useFadeIn } from '../_primitives';
 
 interface Props {
   personas: PersonaSegment[];
@@ -37,9 +37,12 @@ export function AudiencePersonasSection({ personas }: Props) {
         subtitle="Behavioural profiles to guide content angle, tone, and distribution."
       />
       <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
+        display: 'flex',
         gap: 14,
+        overflowX: 'auto',
+        paddingBottom: 8,
+        scrollbarWidth: 'thin',
+        scrollbarColor: 'var(--surface-border) transparent',
       }}>
         {personas.map((persona, i) => <PersonaCard key={i} persona={persona} />)}
       </div>
@@ -54,12 +57,13 @@ function PersonaCard({ persona }: { persona: PersonaSegment }) {
   const ecColor = EC_COLORS[persona.economic_class] ?? 'var(--text-muted)';
 
   return (
-    <Card padding={0} style={{ overflow: 'hidden' }}>
+    <Card padding={0} style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column', minWidth: 300, maxHeight: 380, minHeight: 0 }}>
       {/* Header */}
       <div style={{
         padding: '16px 18px',
         background: 'linear-gradient(135deg, var(--surface-mute) 0%, var(--surface-2) 100%)',
         borderBottom: '1px solid var(--surface-border)',
+        flexShrink: 0,
       }}>
         <div style={{
           display: 'flex', justifyContent: 'space-between',
@@ -93,76 +97,78 @@ function PersonaCard({ persona }: { persona: PersonaSegment }) {
         </div>
       </div>
 
-      {/* Body */}
-      <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {persona.occupation && (
-          <div style={{
-            padding: '8px 11px',
-            backgroundColor: 'var(--surface-mute)',
-            borderLeft: '3px solid var(--surface-border)',
-            borderRadius: 6,
-            fontSize: 12, color: 'var(--text-default)', lineHeight: 1.5,
-          }}>
-            <strong>Who:</strong> {persona.occupation}
-            {persona.location_profile && <><br /><strong>Where:</strong> {persona.location_profile}</>}
-          </div>
-        )}
-
-        {persona.identity_motivations && persona.identity_motivations.length > 0 && (
-          <BulletList
-            label="Identity Motivations"
-            labelColor="var(--accent-info-text)"
-            bulletColor="var(--accent-info-text)"
-            items={persona.identity_motivations}
-          />
-        )}
-
-        {persona.real_pain_points && persona.real_pain_points.length > 0 && (
-          <BulletList
-            label="Real Pain Points"
-            labelColor="var(--accent-ai-text)"
-            bulletColor="var(--accent-ai-text)"
-            bullet="!"
-            items={persona.real_pain_points}
-          />
-        )}
-
-        {persona.emotional_triggers && persona.emotional_triggers.length > 0 && (
-          <div>
-            <ChipListLabel color="var(--accent-danger-text)">Emotional Triggers</ChipListLabel>
-            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-              {persona.emotional_triggers.map((t, i) => (
-                <span key={i} style={{
-                  padding: '2px 8px', fontSize: 10,
-                  backgroundColor: 'var(--accent-danger-bg)',
-                  border: '1px solid var(--accent-danger-border)',
-                  color: 'var(--accent-danger-text)', borderRadius: 99,
-                }}>
-                  {t}
-                </span>
-              ))}
+      {/* Body with scrollable content */}
+      <ScrollArea>
+        <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {persona.occupation && (
+            <div style={{
+              padding: '8px 11px',
+              backgroundColor: 'var(--surface-mute)',
+              borderLeft: '3px solid var(--surface-border)',
+              borderRadius: 6,
+              fontSize: 12, color: 'var(--text-default)', lineHeight: 1.5,
+            }}>
+              <strong>Who:</strong> {persona.occupation}
+              {persona.location_profile && <><br /><strong>Where:</strong> {persona.location_profile}</>}
             </div>
-          </div>
-        )}
+          )}
 
-        {persona.trust_signals && persona.trust_signals.length > 0 && (
-          <div>
-            <ChipListLabel color="var(--accent-success-text)">Trust Signals</ChipListLabel>
-            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-              {persona.trust_signals.map((ts, i) => (
-                <span key={i} style={{
-                  padding: '2px 8px', fontSize: 10,
-                  backgroundColor: 'var(--accent-success-bg)',
-                  border: '1px solid var(--accent-success-border)',
-                  color: 'var(--accent-success-text)', borderRadius: 4,
-                }}>
-                  {ts}
-                </span>
-              ))}
+          {persona.identity_motivations && persona.identity_motivations.length > 0 && (
+            <BulletList
+              label="Identity Motivations"
+              labelColor="var(--accent-info-text)"
+              bulletColor="var(--accent-info-text)"
+              items={persona.identity_motivations}
+            />
+          )}
+
+          {persona.real_pain_points && persona.real_pain_points.length > 0 && (
+            <BulletList
+              label="Real Pain Points"
+              labelColor="var(--accent-ai-text)"
+              bulletColor="var(--accent-ai-text)"
+              bullet="!"
+              items={persona.real_pain_points}
+            />
+          )}
+
+          {persona.emotional_triggers && persona.emotional_triggers.length > 0 && (
+            <div>
+              <ChipListLabel color="var(--accent-danger-text)">Emotional Triggers</ChipListLabel>
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                {persona.emotional_triggers.map((t, i) => (
+                  <span key={i} style={{
+                    padding: '2px 8px', fontSize: 10,
+                    backgroundColor: 'var(--accent-danger-bg)',
+                    border: '1px solid var(--accent-danger-border)',
+                    color: 'var(--accent-danger-text)', borderRadius: 99,
+                  }}>
+                    {t}
+                  </span>
+                ))}
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+
+          {persona.trust_signals && persona.trust_signals.length > 0 && (
+            <div>
+              <ChipListLabel color="var(--accent-success-text)">Trust Signals</ChipListLabel>
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                {persona.trust_signals.map((ts, i) => (
+                  <span key={i} style={{
+                    padding: '2px 8px', fontSize: 10,
+                    backgroundColor: 'var(--accent-success-bg)',
+                    border: '1px solid var(--accent-success-border)',
+                    color: 'var(--accent-success-text)', borderRadius: 4,
+                  }}>
+                    {ts}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </ScrollArea>
     </Card>
   );
 }

@@ -10,7 +10,8 @@
       "Bash(grep -v \"^d.*\\\\.$\")",
       "Bash(docker compose *)",
       "Bash(npx tsc *)",
-      "Bash(npx vite *)"
+      "Bash(npx vite *)",
+      "PowerShell(docker compose exec postgres psql -U seo_user -d seo_os -c \"DELETE FROM websites WHERE id = '518a2660-4cce-4d54-a92e-98db481ecc2f' RETURNING id, root_url;\" 2>&1)"
     ]
   }
 }

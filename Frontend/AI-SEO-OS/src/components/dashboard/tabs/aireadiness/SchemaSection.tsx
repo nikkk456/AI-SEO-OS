@@ -1,46 +1,46 @@
 /**
- * SchemaSection — Schema audit summary + priority pages with copy-paste JSON-LD.
+ * SchemaSection — "Technical setup" (developer-facing, demoted to the bottom).
  *
- * 4-tile stat row (coverage %, pages with schema, needing FAQ, needing Article)
- * then expandable cards per priority page with dark-mode code blocks.
+ * 4-tile coverage summary, then collapsed-by-default disclosures:
+ *   - "Schema code" : priority pages with copy-paste JSON-LD.
+ *   - "Trust signal details" : the raw E-E-A-T ✓/✕ signal breakdown.
+ *
+ * The plain-English, client-facing version of these fixes already lives in the
+ * Action Plan and Page Health sections — this is the raw reference for whoever
+ * manages the site.
  */
 import { useState } from 'react';
-import type { SchemaAuditReport } from '../../../../lib/api';
+import type { SchemaAuditReport, EEATReport } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
+import { signalLabel } from './readinessScore';
 
 interface Props {
   schemaAudit: SchemaAuditReport;
+  eeat?: EEATReport | null;
 }
 
-export function SchemaSection({ schemaAudit }: Props) {
-  const ref = useFadeIn(160);
+export function SchemaSection({ schemaAudit, eeat }: Props) {
+  const ref = useFadeIn(240);
   const s = schemaAudit.summary;
   const hasPriority = schemaAudit.priority_pages_to_fix.length > 0;
+  const [codeOpen, setCodeOpen] = useState(false);
+  const [trustOpen, setTrustOpen] = useState(false);
+  const trustSignals = eeat ? Object.entries(eeat.breakdown) : [];
 
   return (
     <div ref={ref}>
       <Card padding={24}>
         <SectionHeader
-          eyebrow="Schema Coverage"
-          title="Structured data audit"
-          subtitle="Schema markup directly improves AI citability — FAQ, Article, HowTo, and Organisation schemas."
-          right={
-            <span style={{
-              padding: '3px 9px', fontSize: 10, fontWeight: 700,
-              backgroundColor: 'var(--accent-success-bg)', color: 'var(--accent-success-text)',
-              border: '1px solid var(--accent-success-border)',
-              borderRadius: 99,
-            }}>
-              JSON-LD Ready
-            </span>
-          }
+          eyebrow="Technical Setup"
+          title="For your developer"
+          subtitle="Hand these to whoever manages your site. Structured data and trust signals help AI understand and cite your pages."
         />
 
         {/* 4-tile stat row */}
         <div style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(4, 1fr)',
-          gap: 10, marginBottom: hasPriority ? 24 : 0,
+          gap: 10,
         }}>
           <StatTile value={`${s.schema_coverage_percent}%`} label="Schema Coverage"
             fg="var(--accent-teal-text)" bg="var(--accent-teal-bg)" />
@@ -52,28 +52,59 @@ export function SchemaSection({ schemaAudit }: Props) {
             fg="var(--accent-info-text)" bg="var(--accent-info-bg)" />
         </div>
 
-        {/* Priority pages */}
-        {hasPriority ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{
-              fontSize: 11, fontWeight: 700, color: 'var(--text-faint)',
-              textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 2,
-            }}>
-              Priority Pages ({schemaAudit.priority_pages_to_fix.length})
-            </div>
-            {schemaAudit.priority_pages_to_fix.map(page => (
-              <SchemaPageCard key={page.url} page={page} />
-            ))}
+        {/* Schema code disclosure */}
+        {hasPriority && (
+          <div style={{ marginTop: 16 }}>
+            <Disclosure
+              open={codeOpen}
+              onToggle={() => setCodeOpen(o => !o)}
+              label={`Schema code for ${schemaAudit.priority_pages_to_fix.length} ${schemaAudit.priority_pages_to_fix.length === 1 ? 'page' : 'pages'}`}
+              hint="Copy-paste JSON-LD"
+            />
+            {codeOpen && (
+              <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {schemaAudit.priority_pages_to_fix.map(page => (
+                  <SchemaPageCard key={page.url} page={page} />
+                ))}
+              </div>
+            )}
           </div>
-        ) : (
+        )}
+
+        {/* Trust signal details disclosure */}
+        {trustSignals.length > 0 && (
+          <div style={{ marginTop: 12 }}>
+            <Disclosure
+              open={trustOpen}
+              onToggle={() => setTrustOpen(o => !o)}
+              label="Trust signal details"
+              hint={`${trustSignals.filter(([, p]) => p > 0).length}/${trustSignals.length} present`}
+            />
+            {trustOpen && (
+              <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {trustSignals.map(([key, pts]) => (
+                  <span key={key} style={{
+                    padding: '5px 11px', fontSize: 11, fontWeight: 600, borderRadius: 99,
+                    backgroundColor: pts > 0 ? 'var(--accent-success-bg)' : 'var(--accent-danger-bg)',
+                    border: `1px solid ${pts > 0 ? 'var(--accent-success-border)' : 'var(--accent-danger-border)'}`,
+                    color: pts > 0 ? 'var(--accent-success-text)' : 'var(--accent-danger-text)',
+                  }}>
+                    {pts > 0 ? '✓' : '✕'} {signalLabel(key)}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {!hasPriority && trustSignals.length === 0 && (
           <div style={{
-            padding: '16px 18px',
+            marginTop: 16, padding: '16px 18px',
             backgroundColor: 'var(--surface-mute)',
             border: '1px dashed var(--surface-border)',
-            borderRadius: 8,
-            fontSize: 12, color: 'var(--text-faint)',
+            borderRadius: 8, fontSize: 12, color: 'var(--text-faint)',
           }}>
-            No schema priority pages found. Pages either already have schema markup, or have fewer than 500 words.
+            No technical fixes outstanding — schema coverage looks healthy.
           </div>
         )}
       </Card>
@@ -82,6 +113,35 @@ export function SchemaSection({ schemaAudit }: Props) {
 }
 
 // ---------------------------------------------------------------------------
+
+function Disclosure({ open, onToggle, label, hint }: {
+  open: boolean; onToggle: () => void; label: string; hint?: string;
+}) {
+  return (
+    <button
+      onClick={onToggle}
+      style={{
+        display: 'flex', alignItems: 'center', gap: 10, width: '100%',
+        padding: '11px 14px',
+        backgroundColor: 'var(--surface-mute)',
+        border: '1px solid var(--surface-border)',
+        borderRadius: 10, cursor: 'pointer', textAlign: 'left',
+      }}
+    >
+      <span style={{ fontSize: 12, color: 'var(--text-faint)', flexShrink: 0 }}>
+        {open ? '▲' : '▼'}
+      </span>
+      <span style={{ flex: 1, fontSize: 13, fontWeight: 600, color: 'var(--text-strong)' }}>
+        {label}
+      </span>
+      {hint && (
+        <span style={{ fontSize: 11, color: 'var(--text-faint)', flexShrink: 0 }}>
+          {hint}
+        </span>
+      )}
+    </button>
+  );
+}
 
 function SchemaPageCard({ page }: { page: SchemaAuditReport['priority_pages_to_fix'][number] }) {
   const [open, setOpen] = useState(false);
@@ -93,7 +153,6 @@ function SchemaPageCard({ page }: { page: SchemaAuditReport['priority_pages_to_f
       border: '1px solid var(--surface-border)',
       borderRadius: 10, overflow: 'hidden',
     }}>
-      {/* Header row */}
       <div
         onClick={() => hasCode && setOpen(o => !o)}
         style={{
@@ -131,7 +190,6 @@ function SchemaPageCard({ page }: { page: SchemaAuditReport['priority_pages_to_f
         )}
       </div>
 
-      {/* Code blocks */}
       {open && hasCode && (
         <div style={{ padding: 12 }}>
           {page.generated_schema!.map((block, i) => (

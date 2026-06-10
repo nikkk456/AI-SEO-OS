@@ -212,6 +212,101 @@ class DataForSEOClient:
             return []
 
     # ------------------------------------------------------------------
+    # SERP — live Google organic SERP (organic + PAA + related + features)
+    # ------------------------------------------------------------------
+
+    def get_serp(
+        self,
+        keyword: str,
+        location_code: int = 2356,   # 2356 = India
+        language_code: str = "en",
+        depth: int = 10,
+    ) -> dict:
+        """
+        Live Google SERP for one keyword. Powers Phase-0 content-type
+        classification + SERP-intelligence storage (article-generation pipeline).
+
+        Endpoint: /v3/serp/google/organic/live/advanced (one task per keyword —
+        cost mandate: call only for the top-5 brief topics, never in bulk).
+
+        Returns a structured dict (degrades to an empty shape on any failure):
+          {
+            "keyword": str,
+            "organic": [{"rank", "title", "url", "domain", "description"}],
+            "paa_questions": [str],          # People-Also-Ask
+            "related_searches": [str],       # autocomplete/related proxy
+            "serp_features": [str],          # distinct item types present in SERP
+            "featured_snippet": {"title","url"} | None,
+          }
+        """
+        payload = [{
+            "keyword": keyword,
+            "location_code": location_code,
+            "language_code": language_code,
+            "depth": depth,
+            "people_also_ask_click_depth": 1,
+        }]
+
+        try:
+            results = self._post("/v3/serp/google/organic/live/advanced", payload)
+            if not results:
+                return _empty_serp(keyword)
+
+            res = results[0]
+            items = res.get("items") or []
+
+            organic: list[dict] = []
+            paa: list[str] = []
+            related: list[str] = []
+            features: list[str] = []
+            featured: dict | None = None
+
+            for it in items:
+                itype = it.get("type")
+                if itype:
+                    features.append(itype)
+
+                if itype == "organic":
+                    organic.append({
+                        "rank": it.get("rank_absolute") or it.get("rank_group"),
+                        "title": it.get("title") or "",
+                        "url": it.get("url") or "",
+                        "domain": it.get("domain") or "",
+                        "description": it.get("description") or "",
+                    })
+                elif itype == "people_also_ask":
+                    for sub in it.get("items") or []:
+                        q = sub.get("title")
+                        if q:
+                            paa.append(q)
+                elif itype == "related_searches":
+                    for s in it.get("items") or []:
+                        if isinstance(s, str):
+                            related.append(s)
+                elif itype == "featured_snippet" and featured is None:
+                    featured = {"title": it.get("title") or "", "url": it.get("url") or ""}
+
+            out = {
+                "keyword": keyword,
+                "organic": organic[:depth],
+                "paa_questions": _dedup_keep_order(paa),
+                "related_searches": _dedup_keep_order(related),
+                "serp_features": sorted(set(features)),
+                "featured_snippet": featured,
+            }
+            logger.info(
+                "DataForSEO SERP fetched",
+                keyword=keyword,
+                organic=len(out["organic"]),
+                paa=len(out["paa_questions"]),
+                features=len(out["serp_features"]),
+            )
+            return out
+        except Exception as exc:
+            logger.warning("DataForSEO SERP failed", keyword=keyword, error=str(exc))
+            return _empty_serp(keyword)
+
+    # ------------------------------------------------------------------
     # Internal
     # ------------------------------------------------------------------
 
@@ -245,6 +340,30 @@ class DataForSEOClient:
             for result in task.get("result") or []:
                 items.append(result)
         return items
+
+
+def _empty_serp(keyword: str) -> dict:
+    """Empty SERP shape so callers degrade gracefully on failure."""
+    return {
+        "keyword": keyword,
+        "organic": [],
+        "paa_questions": [],
+        "related_searches": [],
+        "serp_features": [],
+        "featured_snippet": None,
+    }
+
+
+def _dedup_keep_order(items: list[str]) -> list[str]:
+    """De-duplicate a list of strings while preserving first-seen order."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for s in items:
+        key = (s or "").strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            out.append(s.strip())
+    return out
 
 
 def _clean_domain(domain: str | None) -> str:

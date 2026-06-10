@@ -24,6 +24,19 @@ class ContentPlan(Base):
         UUID(as_uuid=True), ForeignKey("topics.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
+    # When this plan row was created from a strategy-driven Content Schedule item,
+    # this links back. NULL for gap/plan-engine rows. Used by /drafts/from-calendar.
+    source_calendar_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("content_calendar_items.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
+
+    # Phase-0 content brief for strategy-originated articles. Gap-originated plans
+    # read their brief from the source Topic; strategy plans have no Topic, so the
+    # brief built by StrategyBriefBuilder is stored here. Same shape as
+    # Topic.content_brief — generate_and_save() reads from whichever is present.
+    content_brief: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
     week_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     content_title: Mapped[str] = mapped_column(String(512), nullable=False)
     content_type: Mapped[str] = mapped_column(

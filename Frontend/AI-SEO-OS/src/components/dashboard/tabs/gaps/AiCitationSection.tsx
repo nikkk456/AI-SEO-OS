@@ -124,7 +124,7 @@ function AiCitationCard({ gap }: { gap: AiCitationGap }) {
           color: 'var(--accent-info-text)',
           borderRadius: 6,
         }}>
-          📝 {gap.recommended_format}
+          {gap.recommended_format}
         </span>
         {gap.schema_to_use.map(s => (
           <span key={s} style={{

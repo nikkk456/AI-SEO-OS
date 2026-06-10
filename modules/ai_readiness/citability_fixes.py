@@ -53,6 +53,7 @@ SYSTEM_PROMPT = """You are an expert AI-search optimization editor. You will be 
 For each page, generate concrete, site-specific fix instructions to raise its citability for AI search engines (Google AI Overviews, ChatGPT, Perplexity).
 
 Rules:
+0. RESPECT THE PAGE PROFILE. Each page has a `profile` (informational/commercial/navigational/transactional). The `score_breakdown` ALREADY contains only the signals that matter for that page type. NEVER suggest a fix for a signal that is not in the breakdown — e.g. do NOT tell a navigational/download landing page to add an FAQ, an author byline, or Article/HowTo schema. Only fix what is actually being scored.
 1. Only target the AREAS where the page scored 0 or below max points — do NOT suggest fixes for areas that are already passing.
 2. Each fix MUST be a concrete editorial step, not generic advice. E.g. bad: "Add an answer". Good: "Rewrite the first paragraph to directly answer 'How do I track cricket scores?' in 30-40 words, leading with the answer, no preamble."
 3. For each fix, include a short EXAMPLE (sample sentence, heading text, or markup snippet) the editor can copy-paste and adapt.
@@ -188,6 +189,7 @@ def _build_page_block(p: dict) -> dict:
         "url": p.get("url", ""),
         "title": (p.get("title") or "")[:160],
         "classification": p.get("page_classification") or "unknown",
+        "profile": p.get("citability_profile") or "informational",
         "word_count": p.get("word_count") or 0,
         "current_score": p.get("citability_score") or 0,
         "score_breakdown": p.get("citability_breakdown") or {},
