@@ -67,13 +67,30 @@ def generate_and_save(db: Session, page_id: uuid.UUID) -> None:
                 assembled = assembly_mod.assemble(ctx, units, decisions)
                 report = validation_mod.validate(ctx, assembled, decisions, units)
 
+        # Unverified content must NOT ship: drop the units of still-failed fixes
+        # (an insert disappears; a modify reverts to the preserved original) and
+        # re-assemble + re-audit so the reported numbers describe what ships.
+        if report["fix_failed"]:
+            failed = set(report["fix_failed"])
+            kept_units = [u for u in units if u["fix"] not in failed]
+            if len(kept_units) != len(units):
+                logger.info(
+                    "restructure_failed_fixes_dropped",
+                    page_id=str(page_id), dropped=sorted(failed),
+                )
+                units = kept_units
+                assembled = assembly_mod.assemble(ctx, units, decisions)
+                report = validation_mod.validate(ctx, assembled, decisions, units)
+
         impact = _build_impact(decisions, report)
         sections = assembled["sections"]
 
         record.status = "ready"
         record.restructured_sections = sections
         record.schema_jsonld = assembled["schema_jsonld"]
-        record.estimated_citability_score = None  # qualitative model; no fake number
+        # Not a model guess — the same deterministic audit the user's score comes
+        # from, re-run on the assembled page.
+        record.estimated_citability_score = report["after_audit"]["citability_score"]
         record.estimated_word_count = estimate_word_count(sections)
         record.fixes_applied = report["fix_verified"]  # evidence-based, not self-reported
         record.restructure_meta = {
@@ -84,6 +101,7 @@ def generate_and_save(db: Session, page_id: uuid.UUID) -> None:
             "fix_decisions":       decisions["decisions"],
             "competitor_gaps":     decisions["competitor_gaps_to_address"],
             "competitor_context":  ctx.competitor,
+            "meta_description":    assembled.get("meta_description"),
             "validation": {
                 "fix_verified": report["fix_verified"],
                 "fix_failed":   report["fix_failed"],
@@ -156,6 +174,11 @@ def _build_impact(decisions: dict, report: dict) -> dict:
     approved_n = len(decisions.get("approved") or [])
     before = report["before_audit"]["citability_score"]
     after = report["after_audit"]["citability_score"]
+    forfeited = sum(
+        d.get("points_at_stake") or 0
+        for d in (decisions.get("decisions") or [])
+        if d.get("status") == "skip"
+    )
 
     effort = "low" if approved_n <= 1 else "medium" if approved_n <= 3 else "high"
     citation = "higher" if verified else "unchanged"
@@ -168,12 +191,17 @@ def _build_impact(decisions: dict, report: dict) -> dict:
             f"citability {before}→{after}."
         )
         if failed:
-            summary += f" {len(failed)} could not be confirmed."
+            summary += f" {len(failed)} unconfirmed fix(es) were left out of the final content."
+        if forfeited:
+            summary += f" {forfeited} point(s) deliberately left on the table (see skipped fixes)."
 
     return {
         "ai_extractability":  report["ai_extractability"],
         "seo_risk":           "none",      # PRESERVE philosophy: preserved sections untouched
         "citation_potential": citation,
         "effort":             effort,
+        "score_before":       before,
+        "score_after":        after,
+        "points_forfeited":   forfeited,
         "summary":            summary[:300],
     }

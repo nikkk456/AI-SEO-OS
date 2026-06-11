@@ -230,17 +230,36 @@ async def create_draft_from_topic(
     }
 
 
+def _intent_from_strategy(item: ContentCalendarItem) -> str:
+    """Derive the search intent the STRATEGY implied, instead of hardcoding
+    'informational' (which silently demoted BOFU comparison pieces)."""
+    fmt = (item.content_format or "").lower()
+    funnel = (item.funnel_stage or "").upper()
+    if fmt in ("comparison", "listicle", "case_study", "review", "landing"):
+        return "commercial"
+    if fmt in ("how_to", "tool", "template"):
+        return "instructional"
+    if funnel == "BOFU":
+        return "commercial"
+    return "informational"
+
+
 def _calendar_item_to_plan_fields(item: ContentCalendarItem) -> dict:
     """Map a strategy-driven Content Schedule item to ContentPlan column values.
     The rich Phase-0 brief (content_type, business_context, …) is built later by
-    StrategyBriefBuilder; these are only the seeds the builder + pipeline start from."""
+    StrategyBriefBuilder; these are only the seeds the builder + pipeline start from.
+
+    The strategy_directive seeded into content_brief is the piece's IDENTITY —
+    the planned title, angle, audience, and rationale the strategy already decided.
+    Every downstream stage (brief builder, outline, writer, metadata, audit) reads
+    it; losing it was the root cause of generic off-plan articles."""
     keyword = item.target_keyword or item.title
     return {
         "content_title":   item.title,
         "content_type":    item.content_type or "blog",
         "target_topic":    item.target_keyword or item.title,
         "target_funnel_stage": item.funnel_stage or "TOFU",
-        "target_intent":   "informational",
+        "target_intent":   _intent_from_strategy(item),
         "priority":        item.source_priority or 1,
         "rationale":       item.recommended_angle or item.reason,
         "target_keyword":  keyword,
@@ -254,6 +273,19 @@ def _calendar_item_to_plan_fields(item: ContentCalendarItem) -> dict:
         "estimated_citability_score_target": 70,
         "source_calendar_item_id": item.id,
         "week_number": item.week_number or 1,
+        "content_brief": {
+            "strategy_directive": {
+                "planned_title": item.title,
+                "recommended_angle": item.recommended_angle,
+                "target_segment": item.target_segment,
+                "reason": item.reason,
+                "estimated_impact": item.estimated_impact,
+                "citation_vs_clicks": item.citation_vs_clicks,
+                "long_tail_variants": item.long_tail_variants or [],
+                "content_format": item.content_format,
+                "funnel_stage": item.funnel_stage,
+            }
+        },
     }
 
 

@@ -4,11 +4,9 @@
  * Sections (top to bottom):
  *   1. StrategyHero              — eyebrow · rec count · summary · monthly mix callout
  *   2. ContentMixSection         — 3-bucket monthly split (citation / click-protected / conversion)
- *   3. BusinessContextSection    — Business Deep Dive + Industry Analysis (2-col)
- *   4. AudiencePersonasSection   — persona cards grid
- *   5. NewsCalendarSection       — News Signals + Calendar Hooks (2-col)
- *   6. FunnelDistributionSection — TOFU/MOFU/BOFU distribution bar
- *   7. BlogRecommendationsSection— prioritised blog recommendation cards
+ *   3. AudiencePersonasSection   — persona cards grid
+ *   5. FunnelDistributionSection — TOFU/MOFU/BOFU distribution bar
+ *   6. BlogRecommendationsSection— prioritised blog recommendation cards
  *
  * All sections gracefully degrade when their backing data is absent.
  * Sub-components live in ./strategy/ for clarity.
@@ -18,9 +16,7 @@ import { Phase3Empty } from '../Phase3Empty';
 
 import { StrategyHero }             from './strategy/StrategyHero';
 import { ContentMixSection }        from './strategy/ContentMixSection';
-import { BusinessContextSection }   from './strategy/BusinessContextSection';
 import { AudiencePersonasSection }  from './strategy/AudiencePersonasSection';
-import { NewsCalendarSection }      from './strategy/NewsCalendarSection';
 import { FunnelDistributionSection }from './strategy/FunnelDistributionSection';
 import { BlogRecommendationsSection }from './strategy/BlogRecommendationsSection';
 
@@ -48,7 +44,7 @@ export function StrategyTab({
     );
   }
 
-  if (!strategy || (strategy.total_recommendations === 0 && !strategy.business_deep_dive)) {
+  if (!strategy || strategy.total_recommendations === 0) {
     return (
       <div style={{
         padding: '48px 32px', textAlign: 'center',
@@ -84,21 +80,8 @@ export function StrategyTab({
         <ContentMixSection mix={strategy.recommended_monthly_mix} />
       )}
 
-      <BusinessContextSection
-        businessDeepDive={strategy.business_deep_dive}
-        industryAnalysis={strategy.industry_analysis}
-      />
-
       {strategy.audience_personas && strategy.audience_personas.length > 0 && (
         <AudiencePersonasSection personas={strategy.audience_personas} />
-      )}
-
-      {((strategy.news_insights && strategy.news_insights.length > 0) ||
-        (strategy.calendar_opportunities && strategy.calendar_opportunities.length > 0)) && (
-        <NewsCalendarSection
-          newsInsights={strategy.news_insights ?? []}
-          calendarOpportunities={strategy.calendar_opportunities ?? []}
-        />
       )}
 
       {strategy.funnel_distribution && (

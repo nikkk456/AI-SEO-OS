@@ -33,6 +33,7 @@ import {
   getGscStatus, getGscInsights, getGscAuthUrl,
   getGscProperties, connectGscProperty,
   getContentCalendar, rebuildCalendar,
+  recrawlWebsite,
   type GscInsights, type ContentCalendarData,
 } from '../lib/api';
 
@@ -590,6 +591,12 @@ export default function DashboardPage() {
   const [entityOptimization, setEntityOptimization] = useState<EntityOptimizationData | null>(null);
   const [phase3Loading, setPhase3Loading] = useState(false);
 
+  // Re-crawl runs in the background while the dashboard stays usable (unlike the
+  // full-screen first-run pipeline). `recrawling` drives the in-progress banner;
+  // `recrawlDone` shows the one-time success note after scores refresh.
+  const [recrawling, setRecrawling] = useState(false);
+  const [recrawlDone, setRecrawlDone] = useState(false);
+
   // Content calendar state
   const [contentCalendar, setContentCalendar] = useState<ContentCalendarData | null>(null);
   const [calendarRebuilding, setCalendarRebuilding] = useState(false);
@@ -643,7 +650,16 @@ export default function DashboardPage() {
             if (s.status === 'fulfilled') setSummary(s.value);
             if (t.status === 'fulfilled') setTopics(t.value);
             loadPhase3Data(website_id);
-            getAiReadiness(website_id).then(d => { if (d) setAiReadiness(d); }).catch(() => {});
+            getAiReadiness(website_id).then(d => {
+              if (d) setAiReadiness(d);
+              // Analysis is already done but a crawl is running again → this is a
+              // re-crawl in flight. Re-attach the background indicator + poller so
+              // a page refresh mid-re-crawl still resolves and updates the scores.
+              if (crawlRunning && latestJob && !cancelled) {
+                setRecrawling(true);
+                void pollRecrawl(website_id, latestJob.id, d?.progress?.current_date ?? null);
+              }
+            }).catch(() => {});
             getEntityOptimization(website_id).then(d => { if (d) setEntityOptimization(d); }).catch(() => {});
             getGscStatus().then(s => {
               setGscConnected(s.connected);
@@ -768,9 +784,58 @@ export default function DashboardPage() {
     return await getIntelligence(wId);
   };
 
+  // Drive the background re-crawl indicator: wait for the new crawl job to
+  // finish, then wait for the analysis to land a fresh snapshot (the
+  // `progress.current_date` advancing past what it was before the re-crawl),
+  // then refresh every panel — including Progress vs Baseline. `beforeDate` is
+  // the snapshot date captured at dispatch time so we can tell the new run apart.
+  const pollRecrawl = async (wId: string, jobId: string, beforeDate: string | null): Promise<void> => {
+    try {
+      await pollCrawlStatus(wId, jobId);
+    } catch {
+      setRecrawling(false);   // crawl failed — drop the indicator
+      return;
+    }
+    for (let attempt = 0; attempt < 90; attempt++) {
+      await sleep(5000);
+      let ar: AiReadinessData | null = null;
+      try { ar = await getAiReadiness(wId); } catch { continue; }
+      const newDate = ar?.progress?.current_date ?? null;
+      if (ar && newDate && newDate !== beforeDate) {
+        setAiReadiness(ar);
+        try { setSummary(await getWebsiteSummary(wId)); } catch { /* non-fatal */ }
+        try { setIntelligence(await getIntelligence(wId)); } catch { /* non-fatal */ }
+        await loadPhase3Data(wId);
+        setRecrawling(false);
+        setRecrawlDone(true);
+        return;
+      }
+    }
+    // Timed out waiting for the new snapshot — refresh what we have and stop.
+    try { const ar = await getAiReadiness(wId); if (ar) setAiReadiness(ar); } catch { /* non-fatal */ }
+    setRecrawling(false);
+  };
+
   // -----------------------------------------------------------------------
   // Event handlers
   // -----------------------------------------------------------------------
+
+  // TEMPORARY: manual re-crawl trigger for the pre-production fallback. Remove
+  // this handler (and its button) before production launch — the automatic
+  // 14-day re-crawl on the backend is the permanent path. Behaves identically
+  // to the automatic one: same endpoint-dispatched crawl + pipeline cascade.
+  const handleRecrawl = async () => {
+    if (!websiteId || recrawling) return;
+    setRecrawlDone(false);
+    const beforeDate = aiReadiness?.progress?.current_date ?? null;
+    try {
+      const job = await recrawlWebsite(websiteId);
+      setRecrawling(true);
+      void pollRecrawl(websiteId, job.id, beforeDate);
+    } catch {
+      setRecrawling(false);   // non-fatal — user can retry
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -1020,6 +1085,23 @@ export default function DashboardPage() {
         { label: 'Words',    value: `${(summary.summary.total_words / 1000).toFixed(0)}k` },
         { label: 'Entities', value: intelligence?.entity_count ?? '—' },
       ]} />
+      {/* TEMPORARY: manual re-crawl button — pre-production fallback. Remove
+          before production launch; the automatic 14-day re-crawl is permanent. */}
+      <button
+        onClick={handleRecrawl}
+        disabled={recrawling}
+        title="Re-crawl your site and refresh all scores"
+        style={{
+          padding: '6px 14px', fontSize: 12, fontWeight: 600,
+          backgroundColor: 'transparent',
+          color: recrawling ? T.textMuted : T.green,
+          border: `1px solid ${recrawling ? T.border : 'rgba(0,217,126,0.35)'}`,
+          borderRadius: 7, cursor: recrawling ? 'default' : 'pointer',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {recrawling ? 'Re-crawling…' : 'Re-crawl'}
+      </button>
       <ThemeToggle />
     </div>
   ) : (
@@ -1040,6 +1122,49 @@ export default function DashboardPage() {
       topbarRight={topbarRight}
       error={state === 'error' ? error : null}
     >
+      {/* Background re-crawl indicator — non-blocking; dashboard stays usable. */}
+      {(recrawling || recrawlDone) && (
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 12,
+          padding: '12px 16px', marginBottom: 16, borderRadius: 10,
+          backgroundColor: recrawling ? 'rgba(0,217,126,0.06)' : 'var(--accent-success-bg)',
+          border: `1px solid ${recrawling ? 'rgba(0,217,126,0.22)' : 'var(--accent-success-border, rgba(0,217,126,0.3))'}`,
+          fontSize: 13, color: T.textSecondary,
+        }}>
+          <style>{`@keyframes _rc_spin{to{transform:rotate(360deg)}}`}</style>
+          {recrawling ? (
+            <>
+              <span style={{
+                width: 16, height: 16, flexShrink: 0,
+                border: `2px solid ${T.border}`, borderTopColor: T.green,
+                borderRadius: '50%', animation: '_rc_spin 0.8s linear infinite',
+              }} />
+              <span>
+                <strong style={{ color: T.textStrong }}>Re-crawling your site</strong> to refresh
+                your scores — keep working, we'll update everything automatically when it's done.
+              </span>
+            </>
+          ) : (
+            <>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
+                <circle cx="8" cy="8" r="6.5" stroke={T.green} strokeWidth="1.3" />
+                <path d="M5 8l2 2 4-4.5" stroke={T.green} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <span style={{ flex: 1 }}>
+                <strong style={{ color: T.textStrong }}>Re-crawl complete</strong> — your scores and
+                Progress vs Baseline are up to date.
+              </span>
+              <button onClick={() => setRecrawlDone(false)} style={{
+                padding: '3px 10px', fontSize: 12, fontWeight: 600,
+                backgroundColor: 'transparent', color: T.textMuted,
+                border: `1px solid ${T.border}`, borderRadius: 6, cursor: 'pointer',
+              }}>
+                Dismiss
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {summary && activeTab === 'overview' && (
         <OverviewTab
           summary={summary}

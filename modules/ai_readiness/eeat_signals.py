@@ -13,6 +13,11 @@ from __future__ import annotations
 
 import re
 
+try:
+    from bs4 import BeautifulSoup
+except ImportError:
+    BeautifulSoup = None  # type: ignore[assignment,misc]
+
 from core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -48,18 +53,41 @@ _ADDRESS_RE = re.compile(
 )
 
 
+def _extract_footer_text(raw_html: str) -> str:
+    """Extract plain text from <footer> and <address> tags in raw HTML."""
+    if not BeautifulSoup or not raw_html:
+        return ""
+    try:
+        soup = BeautifulSoup(raw_html, "lxml")
+        parts: list[str] = []
+        for tag in soup.find_all(["footer", "address"]):
+            parts.append(tag.get_text(separator=" ", strip=True))
+        return " ".join(parts)
+    except Exception:
+        return ""
+
+
 def extract_page_eeat_signals(
     classification: str | None,
     url: str,
     title: str | None,
     extracted_text: str | None,
     has_author_byline: bool,
+    raw_html: str | None = None,
 ) -> dict:
     """
     Per-page E-E-A-T signals. Cheap to compute, aggregated later across the site.
     """
     haystack = f"{url} {title or ''}"
-    text_sample = (extracted_text or "")[:4000]
+    # Check full extracted text (footer is stripped by content extractor, so no
+    # need to truncate — the content is already short enough).
+    text_sample = extracted_text or ""
+
+    # Address detection must also scan the raw HTML footer/address elements
+    # because ContentExtractor removes <footer> as boilerplate before storing
+    # extracted_text, so a physical address in the footer is never in text_sample.
+    footer_text = _extract_footer_text(raw_html or "")
+    has_address = bool(_ADDRESS_RE.search(text_sample)) or bool(_ADDRESS_RE.search(footer_text))
 
     return {
         "is_about_page": classification == "about" or bool(_ABOUT_RE.search(haystack)),
@@ -70,7 +98,7 @@ def extract_page_eeat_signals(
         "is_author_page": bool(_AUTHOR_PAGE_RE.search(haystack)),
         "has_author_bio": has_author_byline,
         "has_credentials": bool(_CREDENTIAL_RE.search(text_sample)),
-        "has_address": bool(_ADDRESS_RE.search(text_sample)),
+        "has_address": has_address,
         "word_count": len((extracted_text or "").split()),
     }
 

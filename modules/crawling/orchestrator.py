@@ -2,7 +2,7 @@ import heapq
 import time
 from urllib.parse import urljoin, urlparse
 
-from sqlalchemy import create_engine, update
+from sqlalchemy import create_engine, func, update
 from sqlalchemy.orm import Session
 
 from core.config import settings
@@ -118,9 +118,29 @@ class CrawlOrchestrator:
             session.execute(
                 update(CrawlJob)
                 .where(CrawlJob.id == self.crawl_job_id)
-                .values(status=CrawlStatus.IN_PROGRESS)
+                .values(status=CrawlStatus.IN_PROGRESS, started_at=func.now())
             )
             session.commit()
+
+            # Clear any pages from a previous crawl of this website so a re-crawl
+            # rebuilds a fresh snapshot instead of duplicating rows. On the very
+            # first crawl this is a no-op. Page children (entities, page_topics,
+            # link suggestions, etc.) are removed by DB-level ON DELETE CASCADE.
+            # NOTE: analysis_snapshots are intentionally NOT touched here — the
+            # baseline snapshot must survive across re-crawls so the dashboard's
+            # Progress vs Baseline comparison keeps working.
+            deleted = (
+                session.query(Page)
+                .filter(Page.website_id == self.website_id)
+                .delete(synchronize_session=False)
+            )
+            session.commit()
+            if deleted:
+                logger.info(
+                    "Cleared stale pages before re-crawl",
+                    website_id=self.website_id,
+                    deleted_pages=deleted,
+                )
 
         try:
             result = self._crawl()
@@ -133,6 +153,7 @@ class CrawlOrchestrator:
                         status=CrawlStatus.COMPLETED,
                         total_pages_found=result["total_found"],
                         total_pages_crawled=result["total_crawled"],
+                        completed_at=func.now(),
                     )
                 )
                 session.commit()
@@ -144,7 +165,11 @@ class CrawlOrchestrator:
                 session.execute(
                     update(CrawlJob)
                     .where(CrawlJob.id == self.crawl_job_id)
-                    .values(status=CrawlStatus.FAILED, error_message=str(e)[:2000])
+                    .values(
+                        status=CrawlStatus.FAILED,
+                        error_message=str(e)[:2000],
+                        completed_at=func.now(),
+                    )
                 )
                 session.commit()
             raise
@@ -227,6 +252,11 @@ class CrawlOrchestrator:
             # Check if the final URL after redirects is already visited
             final_url = page_data["url"]
             final_normalized = normalize_url(final_url)
+            # A redirect may land off-site (e.g. a /video link 302ing to YouTube).
+            # Those pages must never be stored as this website's pages.
+            if not self._is_same_domain(final_normalized or final_url):
+                logger.debug("Skipping external redirect", requested=url, final=final_url)
+                continue
             if final_normalized != url and final_normalized in visited:
                 logger.debug("Skipping redirect duplicate", requested=url, final=final_url)
                 continue

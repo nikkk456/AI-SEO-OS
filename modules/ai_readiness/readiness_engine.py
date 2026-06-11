@@ -30,10 +30,14 @@ from sqlalchemy.orm import Session
 
 from core.logging import get_logger
 from modules.crawling.sitemap import SitemapParser
+from modules.crawling.url_utils import canonical_page_url
 from modules.ai_readiness.schema_extractor import extract_schema_data
 from modules.ai_readiness.content_structure import extract_content_structure
-from modules.ai_readiness.citability import calculate_citability_score
-from modules.ai_readiness.citability_profiles import resolve_profile
+from modules.ai_readiness.citability import (
+    calculate_citability_score,
+    weighted_site_average,
+)
+from modules.ai_readiness.citability_profiles import is_listing_url, resolve_profile
 from modules.ai_readiness.eeat_signals import (
     extract_page_eeat_signals,
     aggregate_site_eeat,
@@ -45,9 +49,20 @@ from modules.ai_readiness.citability_fixes import CitabilityFixer
 
 logger = get_logger(__name__)
 
+# Render-blocked guard: lots of HTML but almost no extracted words means the
+# content is client-rendered and the crawler only saw the template shell.
+# Scoring the shell (it always lands ~10/100) corrupts the site average.
+_RENDER_SUSPECT_MAX_WORDS = 150
+_RENDER_SUSPECT_MIN_HTML = 40_000
+
 
 def _avg(values: list[float]) -> float:
     return round(sum(values) / len(values), 1) if values else 0.0
+
+
+def _bare_host(url: str) -> str:
+    host = (urlparse(url or "").netloc or "").lower()
+    return host[4:] if host.startswith("www.") else host
 
 
 class AIReadinessEngine:
@@ -90,9 +105,67 @@ class AIReadinessEngine:
         total_authority_links = 0
         org_schema_on_homepage = False
         is_https = root_url.startswith("https") if root_url else True
+        site_host = _bare_host(root_url)
 
-        scored = 0
-        for page in pages:
+        # ── Hygiene partition ────────────────────────────────────────────────
+        # 1) external_url: redirects that landed off-site are not this website's pages.
+        # 2) duplicate_url: the same canonical page crawled under tracking/pagination
+        #    params — scored once (shortest URL wins).
+        # 3) not_measurable: client-rendered shells the crawler couldn't read.
+        # Scoring any of these corrupts the site average; they get a NULL score
+        # and a reason band instead.
+        excluded: list[tuple] = []  # (page, reason_band)
+        keepers: list = []
+        canonical_seen: set[str] = set()
+
+        for page in sorted(pages, key=lambda p: (len(p.url or ""), p.url or "")):
+            url = page.url or ""
+            if site_host and _bare_host(url) != site_host:
+                excluded.append((page, "external_url"))
+                continue
+            canon = canonical_page_url(url)
+            if canon in canonical_seen:
+                excluded.append((page, "duplicate_url"))
+                continue
+            canonical_seen.add(canon)
+            wc = page.word_count or 0
+            if wc < 30 or (
+                wc < _RENDER_SUSPECT_MAX_WORDS
+                and len(page.raw_html or "") > _RENDER_SUSPECT_MIN_HTML
+            ):
+                # Under 30 extracted words there is nothing to assess at all,
+                # whatever the HTML size.
+                excluded.append((page, "not_measurable"))
+                continue
+            keepers.append(page)
+
+        excluded_counts: dict[str, int] = {}
+        for page, reason in excluded:
+            excluded_counts[reason] = excluded_counts.get(reason, 0) + 1
+            session.execute(
+                update(Page).where(Page.id == page.id).values(
+                    citability_score=None,
+                    citability_band=reason,
+                    citability_breakdown={},
+                    citability_profile="excluded",
+                    # Stale Phase-2 output must not survive on excluded pages.
+                    zero_click_risk=None,
+                    zero_click_query_type=None,
+                    zero_click_reasoning=None,
+                    citability_fix_plan=None,
+                )
+            )
+        if excluded_counts:
+            logger.info(
+                "ai_readiness_pages_excluded",
+                website_id=str(website_id),
+                **excluded_counts,
+            )
+
+        # ── Pass 1: extract signals for every kept page ──────────────────────
+        analyzed: list[tuple] = []  # (page, schema, structure, profile)
+        freshness_detectable = False
+        for page in keepers:
             html = page.raw_html or ""
             extracted = page.extracted_text or ""
 
@@ -100,17 +173,40 @@ class AIReadinessEngine:
             structure = extract_content_structure(
                 html, extracted_text=extracted, headings=page.headings
             )
-
-            meta_len = len(page.meta_description or "")
             profile = resolve_profile(
                 page.page_classification, page.intent, page.url or "", page.title
             )
+            # Freshness can live in meta tags OR JSON-LD — coalesce both sources.
+            structure["published_date"] = (
+                structure["published_date"] or schema.get("schema_date_published")
+            )
+            structure["last_modified_date"] = (
+                structure["last_modified_date"] or schema.get("schema_date_modified")
+            )
+            if structure["last_modified_date"] or structure["published_date"]:
+                freshness_detectable = True
+            analyzed.append((page, schema, structure, profile))
+
+        # ── Pass 2: score. If no page on the whole site exposes any date, the
+        # freshness weight is redistributed — an unwinnable signal is not a signal.
+        scored = 0
+        scored_pages: list = []
+        for page, schema, structure, profile in analyzed:
+            html = page.raw_html or ""
+            extracted = page.extracted_text or ""
+            meta_len = len(page.meta_description or "")
             citability = calculate_citability_score({
                 **schema,
                 **structure,
                 "word_count": page.word_count or 0,
                 "meta_description_length": meta_len,
-            }, profile=profile)
+            }, profile=profile, freshness_detectable=freshness_detectable)
+
+            # Listing indexes (/blog, /resources, ...) get a distinct band so the
+            # UI can say WHY they aren't scored.
+            band = citability["band"]
+            if citability["score"] is None and is_listing_url(page.url or ""):
+                band = "listing_index"
 
             # Persist per-page fields (schema_raw intentionally not stored)
             session.execute(
@@ -139,14 +235,17 @@ class AIReadinessEngine:
                     outbound_authority_links=structure["outbound_authority_links"],
                     has_original_data=structure["has_original_data"],
                     citability_score=citability["score"],
-                    citability_band=citability["band"],
+                    citability_band=band,
                     citability_breakdown=citability["breakdown"],
                     citability_profile=citability["profile"],
                 )
             )
-            scored += 1
+            if citability["score"] is not None:
+                scored += 1
+                scored_pages.append(page)
 
-            # Collect site-wide E-E-A-T inputs
+            # Collect site-wide E-E-A-T inputs (kept pages only — duplicates
+            # must not multiply byline/authority-link counts)
             total_authority_links += structure["outbound_authority_links"]
             page_eeat_signals.append(
                 extract_page_eeat_signals(
@@ -155,6 +254,7 @@ class AIReadinessEngine:
                     title=page.title,
                     extracted_text=extracted,
                     has_author_byline=structure["has_author_byline"],
+                    raw_html=html,
                 )
             )
 
@@ -164,7 +264,13 @@ class AIReadinessEngine:
                 org_schema_on_homepage = True
 
         session.commit()
-        logger.info("ai_readiness_pages_scored", website_id=str(website_id), pages=scored)
+        logger.info(
+            "ai_readiness_pages_scored",
+            website_id=str(website_id),
+            pages=scored,
+            excluded=len(excluded),
+            freshness_detectable=freshness_detectable,
+        )
 
         # --- Build all_known_urls: internal links seen across crawled pages
         # union sitemap. Used as fallback to detect trust pages (privacy, terms,
@@ -225,6 +331,17 @@ class AIReadinessEngine:
                 logger.warning("eeat_plan_error", website_id=str(website_id), error=str(exc))
                 eeat_plan = None
 
+        # Carry the previous improvement plan forward when this run didn't
+        # produce one (phase 2 disabled or LLM failure) — a rescore must not
+        # silently wipe the client's existing plan.
+        if eeat_plan is None:
+            prev = (
+                session.query(EEATScore.improvement_plan)
+                .filter(EEATScore.website_id == website_id)
+                .first()
+            )
+            eeat_plan = prev.improvement_plan if prev else None
+
         session.query(EEATScore).filter(
             EEATScore.website_id == website_id
         ).delete(synchronize_session=False)
@@ -253,7 +370,9 @@ class AIReadinessEngine:
                         "first_paragraph_text": p.first_paragraph_text,
                         "word_count": p.word_count,
                     }
-                    for p in pages
+                    # Only pages that earned a score — classifying duplicates,
+                    # external URLs, or unreadable shells wastes LLM tokens.
+                    for p in scored_pages
                 ]
                 zero_click_map = ZeroClickClassifier().classify_pages(zc_input)
                 logger.info(
@@ -323,11 +442,17 @@ class AIReadinessEngine:
 
         # --- Before/After snapshot ------------------------------------------
         # Re-read freshly scored citability values for accurate aggregates.
+        # Scored pages only — excluded pages (duplicates/external/unreadable)
+        # carry stale flags and must not inflate the counts.
         rows = (
             session.query(Page.citability_score, Page.has_faq_schema,
                           Page.has_article_schema, Page.has_answer_first_format,
-                          Page.schema_types_found, Page.zero_click_risk)
-            .filter(Page.website_id == website_id)
+                          Page.schema_types_found, Page.zero_click_risk,
+                          Page.citability_profile)
+            .filter(
+                Page.website_id == website_id,
+                Page.citability_score.isnot(None),
+            )
             .all()
         )
         cit_scores = [r.citability_score for r in rows if r.citability_score is not None]
@@ -338,11 +463,18 @@ class AIReadinessEngine:
             "pages_with_faq_schema": sum(1 for r in rows if r.has_faq_schema),
             "pages_with_article_schema": sum(1 for r in rows if r.has_article_schema),
             "pages_with_answer_first": sum(1 for r in rows if r.has_answer_first_format),
-            "avg_citability_score": _avg(cit_scores),
+            # Profile-weighted: informational/commercial pages (the real citation
+            # targets) drive the site score; navigational pages count for half.
+            "avg_citability_score": weighted_site_average(
+                (r.citability_score, r.citability_profile) for r in rows
+            ),
             "pages_above_80": sum(1 for s in cit_scores if s >= 80),
             "pages_below_30": sum(1 for s in cit_scores if s < 30),
             "eeat_score": eeat["score"],
             "high_zero_click_risk_pages": high_zc,
+            "pages_excluded_duplicate": excluded_counts.get("duplicate_url", 0),
+            "pages_excluded_external": excluded_counts.get("external_url", 0),
+            "pages_excluded_unreadable": excluded_counts.get("not_measurable", 0),
         }
 
         existing_baseline = (
@@ -378,6 +510,7 @@ class AIReadinessEngine:
         return {
             "status": "completed",
             "pages_scored": scored,
+            "pages_excluded": excluded_counts,
             "avg_citability_score": metrics["avg_citability_score"],
             "eeat_score": eeat["score"],
             "eeat_band": eeat["band"],

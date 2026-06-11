@@ -191,7 +191,12 @@ def extract_content_structure(
     sample = extracted_text or main.get_text(" ", strip=True)
     has_original_data = bool(
         re.search(
-            r"\d+(\.\d+)?\s?%|\d+\s+out of\s+\d+|\d+(,\d{3})*\s*(users|customers|companies|respondents|participants)",
+            r"\d+(\.\d+)?\s?%"
+            r"|\d+\s+out of\s+\d+"
+            # plain or abbreviated counts: "40,000 users", "40M+ users", "10k downloads"
+            r"|\d+(,\d{3})*(\.\d+)?\s*[kmb]?\+?\s*(users|customers|companies|respondents|participants|players|teams|matches|downloads|schools|students)"
+            # ratings: "4.6+ rating", "4.8 stars"
+            r"|\d\.\d\s*\+?\s*(stars?|ratings?)\b",
             sample,
             re.IGNORECASE,
         )

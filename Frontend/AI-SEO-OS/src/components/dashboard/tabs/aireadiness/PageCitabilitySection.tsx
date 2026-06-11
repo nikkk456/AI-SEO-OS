@@ -10,20 +10,25 @@
  * Deep-link: the parent can request a page open + scroll via expandPageId/expandTick
  * (fired from the Action Plan "Fix these first" rows).
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CitabilityPage } from '../../../../lib/api';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { HelpCircle, FileText, Zap, PenLine, Wrench } from 'lucide-react';
+import type { CitabilityPage, ExcludedSummary } from '../../../../lib/api';
 import { SectionHeader, useFadeIn } from '../_primitives';
 import { scoreColor, scoreBg } from './ReadinessHero';
 import { queryTypeLabel } from './readinessScore';
 import { rankPagesByPriority, isUtilityPage } from './pageRelevance';
 import { PageRestructureModal } from './PageRestructureModal';
 
-/** Rows rendered per "page" of the list — keeps the DOM small with 500+ pages. */
+/** Max pages shown by default with Restructure buttons. */
+const TOP_LIMIT = 10;
+/** Rows revealed per chunk when the user expands to "all pages". */
 const PAGE_SIZE = 25;
 
 interface Props {
   pages: CitabilityPage[];
   bandCounts: Record<string, number>;
+  /** Pages deliberately left out of scoring (duplicates, listings, utility, …). */
+  excludedSummary?: ExcludedSummary;
   /** Page the parent wants opened + scrolled into view (from the action plan). */
   expandPageId?: string | null;
   /** Bumped each time a deep-link is requested, so repeat clicks re-trigger. */
@@ -59,6 +64,7 @@ const BREAKDOWN_LABELS: Record<string, string> = {
   authority_links:    'Authority links',
   freshness:          'Freshness <12 mo',
   original_data:      'Original data/stats',
+  comparison:         'Comparison table/list',
   meta_desc:          'Meta description',
 };
 
@@ -75,6 +81,7 @@ const WHY_LABELS: Record<string, string> = {
   authority_links:    'No links out to trusted sources',
   freshness:          'Content hasn’t been updated recently',
   original_data:      'No original data, stats, or research to cite',
+  comparison:         'No comparison table or structured list AI can quote',
   meta_desc:          'Missing meta description',
 };
 
@@ -96,14 +103,16 @@ const FIX_AREA_LABELS: Record<string, string> = {
   meta_desc:      'Meta Description',
   original_data:  'Original Data',
   structure:      'Structure',
+  comparison:     'Comparison',
 };
 
-export function PageCitabilitySection({ pages, bandCounts, expandPageId, expandTick }: Props) {
+export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expandPageId, expandTick }: Props) {
   const ref = useFadeIn(160);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState<Record<string, boolean>>({});
   const [restructuringPage, setRestructuringPage] = useState<{ id: string; title: string } | null>(null);
   const [includeUtility, setIncludeUtility] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const pendingScroll = useRef<string | null>(null);
@@ -115,8 +124,8 @@ export function PageCitabilitySection({ pages, bandCounts, expandPageId, expandT
     () => (includeUtility ? ranked : ranked.filter(p => !isUtilityPage(p))),
     [ranked, includeUtility],
   );
-  // Only the first `visibleCount` rows are rendered — this is what kills the lag.
-  const visible = filtered.slice(0, visibleCount);
+  // Default: top 10 with restructure. "View all" mode: paginated batches of 25, no restructure.
+  const visible = showAll ? filtered.slice(0, visibleCount) : filtered.slice(0, TOP_LIMIT);
 
   // Deep-link request from the Action Plan: reveal + remember to scroll.
   useEffect(() => {
@@ -127,7 +136,12 @@ export function PageCitabilitySection({ pages, bandCounts, expandPageId, expandT
     if (utility && !includeUtility) setIncludeUtility(true);
     const list = utility ? ranked : filtered;
     const idx = list.findIndex(p => p.page_id === expandPageId);
-    if (idx >= 0) setVisibleCount(c => Math.max(c, idx + 1));
+    if (idx >= TOP_LIMIT) {
+      setShowAll(true);
+      setVisibleCount(c => Math.max(c, idx + 1));
+    } else if (idx >= 0) {
+      setVisibleCount(c => Math.max(c, idx + 1));
+    }
     setExpanded(expandPageId);
     pendingScroll.current = expandPageId;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -162,13 +176,34 @@ export function PageCitabilitySection({ pages, bandCounts, expandPageId, expandT
       {/* Band distribution strip */}
       <BandStrip counts={bandCounts} total={pages.length} />
 
+      {/* Transparency: pages deliberately left out of scoring */}
+      {excludedSummary && excludedSummary.total > 0 && (
+        <div style={{
+          marginTop: 10, fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.6,
+          padding: '8px 12px', background: 'var(--surface-mute)',
+          border: '1px solid var(--surface-border)', borderRadius: 8,
+        }}>
+          <b style={{ color: 'var(--text-strong)' }}>
+            {excludedSummary.total} {excludedSummary.total === 1 ? 'page' : 'pages'} excluded from scoring
+          </b>
+          {' — '}
+          {Object.entries(excludedSummary.counts)
+            .map(([key, n]) => `${n} ${excludedSummary.labels[key] ?? key}`)
+            .join(' · ')}
+          . Excluded pages don’t affect your score.
+        </div>
+      )}
+
       {/* Controls: count + utility filter */}
       <div style={{
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         gap: 12, marginTop: 16, flexWrap: 'wrap',
       }}>
         <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-          Showing <b style={{ color: 'var(--text-strong)' }}>{visible.length}</b> of {filtered.length} pages
+          {showAll
+            ? <>Showing <b style={{ color: 'var(--text-strong)' }}>{visible.length}</b> of {filtered.length} pages</>
+            : <>Showing top <b style={{ color: 'var(--text-strong)' }}>{Math.min(TOP_LIMIT, filtered.length)}</b> priority pages</>
+          }
         </div>
         {utilityCount > 0 && (
           <button
@@ -269,34 +304,36 @@ export function PageCitabilitySection({ pages, bandCounts, expandPageId, expandT
                 )}
 
                 {/* Signal icons */}
-                <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-                  {page.has_faq_schema         && <span title="Has FAQ schema"     style={{ fontSize: 13 }}>❓</span>}
-                  {page.has_article_schema      && <span title="Has Article schema" style={{ fontSize: 13 }}>📄</span>}
-                  {page.has_answer_first_format && <span title="Answer-first format" style={{ fontSize: 13 }}>⚡</span>}
-                  {page.has_author_byline       && <span title="Has author byline"  style={{ fontSize: 13 }}>✍️</span>}
-                  {page.citability_fix_plan     && <span title="Has a fix plan"      style={{ fontSize: 13 }}>🛠️</span>}
+                <div style={{ display: 'flex', gap: 5, flexShrink: 0, alignItems: 'center' }}>
+                  {page.has_faq_schema         && <SignalIcon icon={HelpCircle} title="Has FAQ schema"      color="var(--accent-info-text)" />}
+                  {page.has_article_schema      && <SignalIcon icon={FileText}   title="Has Article schema"  color="var(--accent-info-text)" />}
+                  {page.has_answer_first_format && <SignalIcon icon={Zap}        title="Answer-first format" color="var(--accent-warning-text)" />}
+                  {page.has_author_byline       && <SignalIcon icon={PenLine}    title="Has author byline"   color="var(--accent-success-text)" />}
+                  {page.citability_fix_plan     && <SignalIcon icon={Wrench}     title="Has a fix plan"      color="var(--accent-teal-text)" />}
                 </div>
 
                 <span style={{ fontSize: 12, color: 'var(--text-faint)', flexShrink: 0 }}>
                   {isOpen ? '▲' : '▼'}
                 </span>
 
-                {/* Restructure button */}
-                <button
-                  onClick={e => {
-                    e.stopPropagation();
-                    setRestructuringPage({ id: page.page_id, title: page.title || page.url });
-                  }}
-                  title="AI restructure this page for citation"
-                  style={{
-                    padding: '5px 12px', fontSize: 11, fontWeight: 700, flexShrink: 0,
-                    background: 'var(--shell-green)', color: '#000',
-                    border: 'none', borderRadius: 7, cursor: 'pointer',
-                    letterSpacing: '-0.01em',
-                  }}
-                >
-                  Restructure
-                </button>
+                {/* Restructure button — only on top-10 priority view, and only for pages below 80 */}
+                {!showAll && page.citability_score < 80 && (
+                  <button
+                    onClick={e => {
+                      e.stopPropagation();
+                      setRestructuringPage({ id: page.page_id, title: page.title || page.url });
+                    }}
+                    title="AI restructure this page for citation"
+                    style={{
+                      padding: '5px 12px', fontSize: 11, fontWeight: 700, flexShrink: 0,
+                      background: 'var(--shell-green)', color: '#000',
+                      border: 'none', borderRadius: 7, cursor: 'pointer',
+                      letterSpacing: '-0.01em',
+                    }}
+                  >
+                    Restructure
+                  </button>
+                )}
               </div>
 
               {/* Expanded content — plain English first */}
@@ -468,20 +505,50 @@ export function PageCitabilitySection({ pages, bandCounts, expandPageId, expandT
         })}
       </div>
 
-      {/* Pagination — load the next chunk instead of rendering all 500 at once */}
-      {visibleCount < filtered.length && (
-        <button
-          onClick={() => setVisibleCount(c => c + PAGE_SIZE)}
-          style={{
-            marginTop: 12, padding: '10px 14px', width: '100%',
-            fontSize: 12, fontWeight: 600, color: 'var(--text-muted)',
-            background: 'var(--surface-mute)', border: '1px solid var(--surface-border)',
-            borderRadius: 8, cursor: 'pointer',
-          }}
-        >
-          Show {Math.min(PAGE_SIZE, filtered.length - visibleCount)} more
-          <span style={{ color: 'var(--text-faint)' }}> · {filtered.length - visibleCount} remaining</span>
-        </button>
+      {/* Footer — "View all pages" in default mode; pagination + back in expanded mode */}
+      {!showAll ? (
+        filtered.length > TOP_LIMIT && (
+          <button
+            onClick={() => { setShowAll(true); setVisibleCount(PAGE_SIZE); }}
+            style={{
+              marginTop: 12, padding: '10px 14px', width: '100%',
+              fontSize: 12, fontWeight: 600, color: 'var(--text-muted)',
+              background: 'var(--surface-mute)', border: '1px solid var(--surface-border)',
+              borderRadius: 8, cursor: 'pointer',
+            }}
+          >
+            View all {filtered.length} pages
+            <span style={{ color: 'var(--text-faint)' }}> · read-only, no restructure</span>
+          </button>
+        )
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
+          {visibleCount < filtered.length && (
+            <button
+              onClick={() => setVisibleCount(c => c + PAGE_SIZE)}
+              style={{
+                padding: '10px 14px', width: '100%',
+                fontSize: 12, fontWeight: 600, color: 'var(--text-muted)',
+                background: 'var(--surface-mute)', border: '1px solid var(--surface-border)',
+                borderRadius: 8, cursor: 'pointer',
+              }}
+            >
+              Show {Math.min(PAGE_SIZE, filtered.length - visibleCount)} more
+              <span style={{ color: 'var(--text-faint)' }}> · {filtered.length - visibleCount} remaining</span>
+            </button>
+          )}
+          <button
+            onClick={() => { setShowAll(false); setExpanded(null); }}
+            style={{
+              padding: '10px 14px', width: '100%',
+              fontSize: 12, fontWeight: 600, color: 'var(--text-muted)',
+              background: 'var(--surface-mute)', border: '1px solid var(--surface-border)',
+              borderRadius: 8, cursor: 'pointer',
+            }}
+          >
+            ← Back to top {TOP_LIMIT} priority pages
+          </button>
+        </div>
       )}
 
       {/* Restructure modal */}
@@ -493,6 +560,20 @@ export function PageCitabilitySection({ pages, bandCounts, expandPageId, expandT
         />
       )}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function SignalIcon({ icon: Icon, title, color }: {
+  icon: React.ComponentType<{ size?: number; color?: string }>;
+  title: string;
+  color: string;
+}) {
+  return (
+    <span title={title} style={{ display: 'flex', alignItems: 'center', color }}>
+      <Icon size={13} color={color} />
+    </span>
   );
 }
 

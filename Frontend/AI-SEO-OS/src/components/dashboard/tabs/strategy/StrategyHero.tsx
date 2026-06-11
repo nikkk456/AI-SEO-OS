@@ -70,13 +70,11 @@ export function StrategyHero({ strategy }: Props) {
           <div style={{
             marginTop: 24,
             display: 'grid',
-            gridTemplateColumns: 'repeat(4, max-content)',
+            gridTemplateColumns: 'repeat(2, max-content)',
             gap: 40,
           }}>
-            <SubStat label="Focus Areas"    value={strategy.focus_areas?.length ?? 0} />
-            <SubStat label="Personas"       value={strategy.audience_personas?.length ?? 0} />
-            <SubStat label="News Signals"   value={strategy.news_insights?.length ?? 0} />
-            <SubStat label="Calendar Hooks" value={strategy.calendar_opportunities?.length ?? 0} />
+            <SubStat label="Focus Areas" value={strategy.focus_areas?.length ?? 0} />
+            <SubStat label="Personas"    value={strategy.audience_personas?.length ?? 0} />
           </div>
         </div>
 

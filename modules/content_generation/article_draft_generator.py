@@ -44,10 +44,34 @@ class ArticleDraftGenerator:
         self._writer = ArticleWriter()
 
     def generate(self, research: dict, rule: ContentTypeRule) -> dict:
+        from modules.content_generation.link_sanitizer import sanitize_article
+
         # Call 1 — outline (audited; regenerated if it fails structural checks)
         outline, outline_audit = self._outliner.generate_and_audit(research, rule)
         # Call 2 — full prose from the approved outline
         article = self._writer.write(outline, research, rule)
+        article = _enforce_planned_h1(article, research)
+        article, link_report = sanitize_article(article, research)
+
+        # One targeted revision pass when the deterministic quality scan fails —
+        # same pattern as the outline retry: name the failures, fix once. The
+        # revision can regress on OTHER checks (observed: it dropped the internal
+        # links while fixing brand density), so keep whichever draft scores better.
+        issues = _quality_issues(article, research, rule)
+        if issues:
+            logger.info("article_quality_revision", issues=issues)
+            revised = self._writer.write(outline, research, rule, fix_notes=issues)
+            revised = _enforce_planned_h1(revised, research)
+            revised, rev_link_report = sanitize_article(revised, research)
+            revised_issues = _quality_issues(revised, research, rule)
+            if len(revised_issues) <= len(issues):
+                article, link_report = revised, rev_link_report
+            else:
+                logger.info(
+                    "article_revision_discarded",
+                    original_issues=len(issues), revised_issues=len(revised_issues),
+                )
+
         # Call 3 — SEO metadata only
         meta = self._writer.metadata(article, research, rule)
 
@@ -66,6 +90,47 @@ class ArticleDraftGenerator:
             word_count=article_word_count(article),
         )
         return result
+
+
+def _enforce_planned_h1(article: dict, research: dict) -> dict:
+    """Deterministic guarantee for named head-to-head pieces: the H1 keeps the
+    strategy's planned comparison promise. If the writer's H1 dropped any named
+    rival, the planned title replaces it outright."""
+    directive = research.get("strategy_directive") or {}
+    planned = (directive.get("planned_title") or "").strip()
+    rivals = research.get("named_competitors") or []
+    if not planned or not rivals:
+        return article
+    h1 = (article.get("h1") or "").lower()
+    if any(r.lower() not in h1 for r in rivals):
+        logger.info("h1_replaced_with_planned_title", old=article.get("h1"), new=planned)
+        article["h1"] = planned
+    return article
+
+
+def _quality_issues(article: dict, research: dict, rule: ContentTypeRule) -> list[str]:
+    """Deterministic quality scan (the post_audit quality block, run early) —
+    returns human-readable fix notes for the one-shot revision pass."""
+    from modules.content_generation.post_audit import _Ctx, _quality
+
+    q = _quality(_Ctx(article, research, rule, {}))
+    checks, m = q["checks"], q["metrics"]
+    notes: list[str] = []
+    if not checks["no_duplicate_faq_questions"]:
+        notes.append(f"The FAQ contains {m['duplicate_faq_questions']} duplicate question(s) — every FAQ question must be unique.")
+    if not checks["no_verbatim_repetition"]:
+        notes.append(f"A sentence is repeated verbatim {m['max_sentence_repetition']} times — rewrite repeats in different natural wording (especially the USP).")
+    if not checks["brand_density_within_limit"]:
+        notes.append(f"The brand is mentioned {m['brand_mentions']} times (budget {m['brand_mention_budget']}) — reduce mentions; use 'it'/'the app' between them.")
+    if not checks["faq_not_all_pivoting_to_product"]:
+        notes.append(f"{m['faq_product_pivots']} of {len(article.get('faq') or [])} FAQ answers pivot to the product — at most half may; answer the rest plainly.")
+    if not checks["has_internal_links"]:
+        notes.append("No internal links — weave 2-3 contextual markdown links from INTERNAL LINK CANDIDATES into the body.")
+    if not checks["has_outbound_citation"]:
+        notes.append("No outbound citations — cite the source_url of at least 2 statistics/competitor facts inline as markdown links.")
+    if m["named_competitors_missing"]:
+        notes.append(f"These named competitors are missing from the article: {', '.join(m['named_competitors_missing'])} — each must be compared by name per its fact sheet.")
+    return notes
 
 
 def _build_schema_jsonld(result: dict, brief: dict) -> dict:

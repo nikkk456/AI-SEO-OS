@@ -21,6 +21,7 @@ from core.database.models import (
     SnapshotType,
 )
 from core.logging import get_logger
+from modules.ai_readiness.citability import weighted_site_average
 from modules.ai_readiness.schema_audit import (
     generate_schema_audit_report,
     recommend_schema_for_page,
@@ -69,6 +70,25 @@ async def get_ai_readiness(
     scored = [r for r in rows if r.citability_score is not None]
     computed = len(scored) > 0
 
+    # Pages deliberately left out of scoring, with the reason (hygiene bands set
+    # by the readiness engine + page types that are not citation targets).
+    _EXCLUSION_LABELS = {
+        "duplicate_url": "duplicates of another page (tracking-parameter URLs)",
+        "external_url": "external pages (redirects off this site)",
+        "not_measurable": "unreadable (content is JavaScript-rendered)",
+        "listing_index": "listing/index pages (e.g. /blog) — not citation targets",
+        "not_applicable": "utility pages (legal, contact, login)",
+    }
+    excluded_counts: dict[str, int] = {}
+    for r in rows:
+        if r.citability_score is None and r.citability_band in _EXCLUSION_LABELS:
+            excluded_counts[r.citability_band] = excluded_counts.get(r.citability_band, 0) + 1
+    excluded_summary = {
+        "total": sum(excluded_counts.values()),
+        "counts": excluded_counts,
+        "labels": {k: _EXCLUSION_LABELS[k] for k in excluded_counts},
+    }
+
     # --- Citability summary ---
     cit_scores = [r.citability_score for r in scored]
     band_counts = {b: 0 for b in _BANDS}
@@ -79,7 +99,11 @@ async def get_ai_readiness(
     citability_summary = {
         "computed": computed,
         "pages_scored": len(scored),
-        "avg_score": round(sum(cit_scores) / len(cit_scores), 1) if cit_scores else 0.0,
+        # Profile-weighted: informational/commercial pages (the real citation
+        # targets) drive the site score; navigational pages count for half.
+        "avg_score": weighted_site_average(
+            (r.citability_score, r.citability_profile) for r in scored
+        ),
         "band_counts": band_counts,
         "pages_above_80": sum(1 for s in cit_scores if s >= 80),
         "pages_below_30": sum(1 for s in cit_scores if s < 30),
@@ -108,6 +132,8 @@ async def get_ai_readiness(
     }
 
     # --- Schema audit report (rule-based) ---
+    # Scored pages only: duplicates/external/unreadable pages must not dilute
+    # schema-coverage percentages.
     page_dicts = [
         {
             "url": r.url,
@@ -122,7 +148,7 @@ async def get_ai_readiness(
             "has_numbered_list": r.has_numbered_list,
             "citability_score": r.citability_score,
         }
-        for r in rows
+        for r in scored
     ]
     schema_audit = generate_schema_audit_report(page_dicts)
 
@@ -202,6 +228,7 @@ async def get_ai_readiness(
         "website_id": str(website_id),
         "computed": computed,
         "citability_summary": citability_summary,
+        "excluded_summary": excluded_summary,
         "zero_click_summary": zero_click_summary,
         "eeat": eeat_out,
         "schema_audit": schema_audit,

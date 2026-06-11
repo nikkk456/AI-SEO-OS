@@ -213,6 +213,108 @@ def _business(ctx: _Ctx) -> dict:
     }
 
 
+def _norm_q(q: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (q or "").lower()).strip()
+
+
+def _quality(ctx: _Ctx) -> dict:
+    """Anti-AI-slop checks + link-trust checks — all deterministic.
+
+    These are the failure modes of the first-generation articles: the same USP
+    sentence pasted five times, every FAQ pivoting to the brand, duplicate FAQ
+    questions, zero internal links, zero outbound citations.
+    """
+    from urllib.parse import urlsplit
+
+    # Duplicate FAQ questions.
+    seen: set[str] = set()
+    dup_faq = 0
+    for f in ctx.faq:
+        k = _norm_q(f.get("question") or "")
+        if k in seen:
+            dup_faq += 1
+        elif k:
+            seen.add(k)
+
+    # Verbatim repetition: the most-repeated long sentence (>= 8 words).
+    counts: dict[str, int] = {}
+    for sent in re.split(r"(?<=[.!?])\s+", ctx.full_text):
+        s = sent.strip().lower()
+        if len(s.split()) >= 8:
+            counts[s] = counts.get(s, 0) + 1
+    max_repeat = max(counts.values()) if counts else 1
+
+    rivals = [str(r) for r in (ctx.research.get("named_competitors") or [])]
+    is_comparison = bool(rivals)
+
+    # Brand-mention density (the writer is told ~1 per 120 words max). Mentions
+    # inside markdown TABLE rows are structural (column header + cells), not
+    # salesy — exclude them. A head-to-head page also names the brand in every
+    # per-option section and verdict by design, so its budget is looser.
+    prose = "\n".join(l for l in ctx.full_text.splitlines() if not l.strip().startswith("|"))
+    brand_count = prose.lower().count(ctx.brand.lower()) if ctx.brand else 0
+    brand_budget = max(10, ctx.word_count // 90) if is_comparison else max(5, ctx.word_count // 120)
+
+    # FAQ product-pivot share: at most half the FAQ answers should sell. On a
+    # named comparison page the FAQs ARE about the products — vacuous pass.
+    pivots = sum(
+        1 for f in ctx.faq
+        if ctx.brand and ctx.brand.lower() in (f.get("answer") or "").lower()
+    )
+    pivot_ok = True if is_comparison else ((pivots / len(ctx.faq)) <= 0.6 if ctx.faq else True)
+
+    # Internal vs outbound markdown links.
+    own_host = ""
+    if ctx.cta_url:
+        try:
+            own_host = urlsplit(ctx.cta_url).netloc.lower().removeprefix("www.")
+        except Exception:
+            own_host = ""
+    internal = outbound = 0
+    for url in _MD_LINK_RE.findall(ctx.full_text):
+        host = ""
+        if url.startswith("/"):
+            internal += 1
+            continue
+        try:
+            host = urlsplit(url).netloc.lower().removeprefix("www.")
+        except Exception:
+            pass
+        if own_host and host == own_host:
+            internal += 1
+        else:
+            outbound += 1
+
+    had_link_candidates = bool(ctx.research.get("internal_link_candidates"))
+    evidence_urls = bool(ctx.sourced_statistics) or bool(ctx.research.get("comparison_competitors"))
+
+    # Named rivals of a head-to-head piece must actually be compared.
+    rivals_missing = [r for r in rivals if r.lower() not in ctx.low]
+
+    checks = {
+        "no_duplicate_faq_questions": dup_faq == 0,
+        "no_verbatim_repetition": max_repeat <= 2,
+        "brand_density_within_limit": brand_count <= brand_budget,
+        "faq_not_all_pivoting_to_product": pivot_ok,
+        # Vacuous pass when the piece had no candidates/evidence to link to.
+        "has_internal_links": internal >= 1 if had_link_candidates else True,
+        "has_outbound_citation": outbound >= 1 if evidence_urls else True,
+        "named_competitors_compared": not rivals_missing,
+    }
+    metrics = {
+        "duplicate_faq_questions": dup_faq,
+        "max_sentence_repetition": max_repeat,
+        "brand_mentions": brand_count,
+        "brand_mention_budget": brand_budget,
+        "faq_product_pivots": pivots,
+        "internal_link_count": internal,
+        "outbound_link_count": outbound,
+        "named_competitors": rivals,
+        "named_competitors_missing": rivals_missing,
+    }
+    return {"checks": checks, "metrics": metrics}
+
+
 def _citability(ctx: _Ctx, entity_pct: float, question_pct: float) -> dict:
     q_headings = sum(1 for h in ctx.headings if h.strip().endswith("?"))
     answer_first = _answer_first(ctx)
@@ -390,6 +492,7 @@ def audit(article: dict, research: dict, rule: ContentTypeRule, schema_jsonld: d
     structural = _structural(ctx)
     business = _business(ctx)
     citability = _citability(ctx, entity_pct, question_pct)
+    quality = _quality(ctx)
 
     rubric_results = [_eval_check(c, ctx) for c in rule.scoring_rubric]
     evaluated = [r for r in rubric_results if r["status"] in ("pass", "fail")]
@@ -402,7 +505,8 @@ def audit(article: dict, research: dict, rule: ContentTypeRule, schema_jsonld: d
         return round(100.0 * sum(pool) / len(pool), 1) if pool else 0.0
 
     axis_scores = {
-        "structural": _axis_pool(structural, AXIS_STRUCTURAL),
+        # Quality (anti-slop + links) counts into the structural axis.
+        "structural": _axis_pool({**structural, **quality["checks"]}, AXIS_STRUCTURAL),
         "business": _axis_pool(business, AXIS_BUSINESS),
         "coverage": round((entity_pct + question_pct) / 2, 1),
         "citability": citability["final_score"],
@@ -410,6 +514,10 @@ def audit(article: dict, research: dict, rule: ContentTypeRule, schema_jsonld: d
 
     # Hard gates: rubric hard-gate fails + the type-aware core business minimum.
     hard_fails = [r["key"] for r in rubric_results if r["hard_gate"] and r["status"] == "fail"]
+    # A named head-to-head that fails to compare its planned rivals missed the
+    # entire point of the piece — block publish.
+    if not quality["checks"]["named_competitors_compared"]:
+        hard_fails.append("named_competitors_compared")
     if not business["brand_mentioned"]:
         hard_fails.append("brand_mentioned")
     if not business["cta_present"]:
@@ -435,6 +543,7 @@ def audit(article: dict, research: dict, rule: ContentTypeRule, schema_jsonld: d
         },
         "structural": structural,
         "business_integration": business,
+        "quality": quality,
         "citability_score": citability,
         "rubric_checks": rubric_results,
         "axis_scores": axis_scores,

@@ -124,8 +124,35 @@ def _build_outline_prompt(research: dict, rule: ContentTypeRule) -> str:
             "fix coverage/structure gaps, refresh stale stats, and improve on the prior "
             f"version. Existing headings: {json.dumps(ex.get('headings') or [])}\n"
         )
+    # Strategy identity — for strategy-planned pieces the outline serves the
+    # PLANNED article (title, angle, audience), not a generic take on the keyword.
+    directive = research.get("strategy_directive") or {}
+    rivals = research.get("named_competitors") or []
+    directive_note = ""
+    if directive.get("planned_title"):
+        directive_note = (
+            "\n--- STRATEGY DIRECTIVE (binding) ---\n"
+            f"PLANNED TITLE: {directive.get('planned_title')}\n"
+            f"The H1 MUST be this planned title (you may tighten the wording, but keep its "
+            f"promise{' and every named option' if rivals else ''}).\n"
+            f"ANGLE: {directive.get('recommended_angle') or '(none)'}\n"
+            f"AUDIENCE SEGMENT: {directive.get('target_segment') or '(none)'}\n"
+            f"WHY THIS PIECE EXISTS: {directive.get('reason') or '(none)'}\n"
+        )
+    comparison_note = ""
+    if rivals:
+        sheets = research.get("comparison_competitors") or []
+        comparison_note = (
+            "\n--- NAMED HEAD-TO-HEAD COMPARISON ---\n"
+            f"This article compares {bc.get('brand') or 'our product'} against: {', '.join(rivals)}.\n"
+            "Required structure: a comparison-table section near the TOP (structure: 'table'), "
+            "then ONE individual section per option (our product first, then each rival BY NAME), "
+            "an evaluation-criteria section, and a clear-verdict section. "
+            "Base rival sections strictly on the COMPETITOR FACT SHEETS below.\n"
+            f"COMPETITOR FACT SHEETS:\n{json.dumps(sheets, indent=2)}\n"
+        )
     return f"""Design the outline for this article.
-{refresh_note}
+{refresh_note}{directive_note}{comparison_note}
 
 CONTENT TYPE: {rule.id} ({rule.name})
 Structure requirements for this type:
@@ -228,5 +255,24 @@ def _audit_outline(outline: dict, research: dict, rule: ContentTypeRule) -> dict
         failures.append("How-To outline has no 'steps' section.")
     if rule.id in ("3", "7") and "table" not in structures:
         failures.append(f"Type {rule.id} outline has no comparison 'table' section.")
+
+    # Named head-to-head: every planned rival must own outline real estate, and
+    # the H1 must keep the planned comparison promise (each rival named in it).
+    rivals = research.get("named_competitors") or []
+    if rivals:
+        h1 = (outline.get("h1") or "").lower()
+        pool = assigned_text + " " + h1
+        missing = [r for r in rivals if r.lower() not in pool]
+        if missing:
+            failures.append(
+                f"Named competitors missing from the outline: {', '.join(missing)} — "
+                f"each rival needs its own section (use the COMPETITOR FACT SHEETS)."
+            )
+        missing_h1 = [r for r in rivals if r.lower() not in h1]
+        if missing_h1:
+            failures.append(
+                f"H1 must name every compared option (missing: {', '.join(missing_h1)}) — "
+                f"follow the PLANNED TITLE."
+            )
 
     return {"passed": not failures, "failures": failures, "section_count": len(sections)}

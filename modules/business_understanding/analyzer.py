@@ -27,7 +27,7 @@ Analyze the provided web pages to build a comprehensive AI-search-aware business
 
 Return JSON with EXACTLY this structure:
 {
-  "business_model": "B2B SaaS | B2C ecommerce | Agency | Marketplace | etc.",
+  "business_model": "B2C Consumer App (Freemium) | B2C Consumer App (Subscription) | B2C ecommerce | B2B SaaS | B2B Agency / Services | B2B Marketplace | Media / Content | Local Business | etc.",
   "target_audience": "Detailed description of their ideal customers",
   "pain_points": ["List of problems they solve for customers"],
   "monetization_model": "How they make money (subscriptions, one-time, freemium, etc.)",
@@ -77,7 +77,9 @@ Rules:
 - ai_search_query_types and ai_protected_query_types MUST be industry-specific, not generic.
 - citation_content_types MUST describe formats, not topics.
 - brand_entity_strength: 'strong' means clearly recognised brand (named press coverage, Wikipedia, household name); 'medium' means established but niche; 'weak' means new/unknown/no entity footprint.
-- competitors: 3–6 direct competitors. Infer from the industry/niche — they must be real websites that target the same audience. If any competitors are explicitly mentioned on the pages, include them. Use domain names without https:// (e.g. "cricheros.com", "sportzvillage.com")."""
+- competitors: 3–6 direct competitors. Infer from the industry/niche — they must be real websites that target the same audience. If any competitors are explicitly mentioned on the pages, include them. Use domain names without https:// (e.g. "cricheros.com", "sportzvillage.com").
+- business_model B2B vs B2C rule: B2B means the PRIMARY PAYING CUSTOMER is a business or organisation (e.g. enterprises buy software seats, agencies sell services to other companies). B2C means the primary user/buyer is an INDIVIDUAL CONSUMER — this includes consumer apps (even free ones used by sports teams, clubs, families, hobbyists), freemium tools, e-commerce stores, and subscription products sold directly to individuals. A cricket scoring app used by local cricket clubs = B2C Consumer App. A project-management SaaS sold to company teams = B2B SaaS. When in doubt, ask: "Does an individual person sign up and use this directly, or does a company purchase it for employees?" If individual → B2C.
+- business_model examples beyond the obvious: "B2C Consumer App (Freemium)", "B2C Consumer App (Subscription)", "B2C ecommerce", "B2B SaaS", "B2B Agency / Services", "B2B Marketplace", "Media / Content", "Local Business", "Non-profit / Community"."""
 
 
 # Page types that are most informative for business understanding

@@ -30,10 +30,16 @@ celery_app.conf.update(
             "task": "apps.worker.tasks.article_performance.sync_all_article_performance",
             "schedule": crontab(hour=4, minute=0),
         },
+        # Daily 02:00 UTC — re-crawl every website whose last crawl is >14 days old
+        "auto-recrawl-daily": {
+            "task": "apps.worker.tasks.recrawl.enqueue_due_recrawls",
+            "schedule": crontab(hour=2, minute=0),
+        },
     },
     task_routes={
         # Phase 1
         "apps.worker.tasks.crawl.*": {"queue": "crawl"},
+        "apps.worker.tasks.recrawl.*": {"queue": "crawl"},
         # Phase 2
         "apps.worker.tasks.extraction.*": {"queue": "extraction"},
         "apps.worker.tasks.classification.*": {"queue": "classification"},
@@ -57,6 +63,7 @@ celery_app.autodiscover_tasks([
 
 celery_app.conf.include = [
     "apps.worker.tasks.crawl",
+    "apps.worker.tasks.recrawl",
     "apps.worker.tasks.analyze",
     # Phase 3
     "apps.worker.tasks.authority",

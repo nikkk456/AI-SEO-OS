@@ -9,6 +9,8 @@ definition of the fix keys, section types, enums and normalizers — no drift.
 from __future__ import annotations
 
 # Potential AEO fixes the strategist evaluates. Every one must EARN its place.
+# The last four exist because they are SCORED citability signals — the audit told
+# the user to fix them, so the restructure must be able to deliver them.
 FIX_KEYS = {
     "answer_first",
     "faq",
@@ -19,6 +21,10 @@ FIX_KEYS = {
     "schema",
     "comparison_section",
     "summary_block",
+    "authority_links",
+    "original_data",
+    "meta_desc",
+    "freshness",
 }
 
 # How each restructured section relates to the original content.
@@ -69,6 +75,11 @@ def validate_changes(raw: list, with_status: bool) -> list[dict]:
         if with_status:
             status = str(c.get("status") or "").strip().lower()
             row["status"] = status if status in {"apply", "optional"} else "optional"
+        # scoreboard stakes (additive, frontend shows "+N pts" / "forfeits N pts")
+        if isinstance(c.get("points_at_stake"), int):
+            row["points_at_stake"] = c["points_at_stake"]
+        if c.get("escalated"):
+            row["escalated"] = True
         out.append(row)
     return out
 
@@ -96,13 +107,22 @@ def validate_section(s: dict) -> dict | None:
         ctype = "preserved"
     items = None
     if stype == "faq":
-        items = [
-            {
-                "question": str(i.get("question", ""))[:400],
+        items = []
+        seen_questions: set[str] = set()
+        for i in (s.get("items") or []):
+            if not isinstance(i, dict):
+                continue
+            question = str(i.get("question", ""))[:400]
+            # PAA feeds often repeat near-identical questions — dedupe.
+            key = "".join(ch for ch in question.lower() if ch.isalnum())
+            if not key or key in seen_questions:
+                continue
+            seen_questions.add(key)
+            items.append({
+                "question": question,
                 "answer":   str(i.get("answer", ""))[:800],
-            }
-            for i in (s.get("items") or []) if isinstance(i, dict)
-        ][:10]
+            })
+        items = items[:10]
     return {
         "type":        stype,
         "heading":     str(s.get("heading") or "")[:256] or None,

@@ -18,7 +18,7 @@ logger = get_logger(__name__)
     name="apps.worker.tasks.draft_generation.generate_article_draft",
     bind=True,
     max_retries=1,
-    time_limit=360,   # multi-stage pipeline (research + outline+audit + draft + metadata)
+    time_limit=600,   # multi-stage pipeline (research + outline+audit + draft + quality revision + metadata)
 )
 def generate_article_draft(self, draft_id: str) -> dict:
     """Generate and persist an article draft."""
@@ -40,7 +40,7 @@ def generate_article_draft(self, draft_id: str) -> dict:
     name="apps.worker.tasks.draft_generation.generate_calendar_article",
     bind=True,
     max_retries=1,
-    time_limit=480,   # full Phase-0 enrichment (live SERP + competitor crawl) + generation
+    time_limit=900,   # full Phase-0 enrichment (live SERP + competitor crawl + rival fact sheets) + generation + quality revision
 )
 def generate_calendar_article(self, draft_id: str) -> dict:
     """Generate a strategy-driven article: build the Phase-0 content_brief on the
@@ -73,7 +73,7 @@ def generate_calendar_article(self, draft_id: str) -> dict:
     name="apps.worker.tasks.draft_generation.refresh_article_draft",
     bind=True,
     max_retries=1,
-    time_limit=360,
+    time_limit=600,
 )
 def refresh_article_draft(self, draft_id: str) -> dict:
     """Phase 6 — re-run the pipeline in refresh mode for a flagged article."""

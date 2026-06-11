@@ -252,9 +252,27 @@ class BriefGenerator:
             "\n".join(f"  - {p['url']}  ({p['title'] or 'untitled'})" for p in pages)
             or "  (no crawled pages — use HOMEPAGE for cta_url)"
         )
+        directive = gap_context.get("strategy_directive") or {}
+        directive_block = ""
+        if directive.get("planned_title"):
+            rivals = directive.get("named_competitors") or []
+            directive_block = (
+                "\nSTRATEGY DIRECTIVE — this piece was already planned by the SEO strategy. "
+                "Your brief must serve THIS exact piece, not a generic article on the keyword:\n"
+                f"  Planned title (binding): {directive.get('planned_title')}\n"
+                f"  Angle: {directive.get('recommended_angle') or '(none)'}\n"
+                f"  Audience segment: {directive.get('target_segment') or '(none)'}\n"
+                f"  Why this piece: {directive.get('reason') or '(none)'}\n"
+                f"  Funnel stage: {directive.get('funnel_stage') or '(none)'}\n"
+                + (f"  Named competitors to compare head-to-head: {', '.join(rivals)}\n" if rivals else "")
+                + "The answer_first_opening, entity_cluster, brand_angle, and conversion_logic "
+                  "must all fit the planned title and angle"
+                + (" — including the head-to-head comparison framing.\n" if rivals else ".\n")
+            )
         prompt = (
             f"Business context: {self._business_context()}\n"
-            f"Homepage: {homepage or '(unknown)'}\n\n"
+            f"Homepage: {homepage or '(unknown)'}\n"
+            f"{directive_block}\n"
             f"CANDIDATE PAGES — pick the gap's cta_url from these EXACT URLs (or HOMEPAGE):\n"
             f"{pages_str}\n\n"
             f"Validated content gaps (write one brief each):\n"

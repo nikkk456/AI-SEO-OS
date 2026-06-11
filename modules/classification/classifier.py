@@ -174,8 +174,10 @@ TITLE_RULES: list[tuple[str, list[str]]] = [
     (CATEGORY_FAQ, [
         "faq", "frequently asked", "help center",
     ]),
+    # Title-based pricing detection must be conservative: bare "plans"/"cost"
+    # misfires on content like "Types of Lesson Plans" or "How much does X cost".
     (CATEGORY_PRICING, [
-        "pricing", "plans", "packages", "cost",
+        "pricing", "plans & pricing", "pricing plans",
     ]),
 ]
 

@@ -13,6 +13,7 @@ import json
 from bs4 import BeautifulSoup
 
 from core.logging import get_logger
+from modules.ai_readiness.citability_profiles import normalize_schema_type
 
 logger = get_logger(__name__)
 
@@ -92,6 +93,8 @@ def extract_schema_data(html: str) -> dict:
         "has_breadcrumb_schema": False,
         "has_product_schema": False,
         "has_organization_schema": False,
+        "schema_date_published": None,
+        "schema_date_modified": None,
         "schema_raw": [],
         "schema_errors": [],
     }
@@ -120,23 +123,37 @@ def extract_schema_data(html: str) -> dict:
         schemas.extend(_flatten_schemas(parsed))
 
     types: list[str] = []
+    date_published = None
+    date_modified = None
     for schema in schemas:
         types.extend(_iter_types(schema.get("@type")))
+        # Many sites expose freshness ONLY in JSON-LD (no meta tags) — capture it
+        # here so the freshness signal doesn't false-negative on correct markup.
+        if not date_published and isinstance(schema.get("datePublished"), str):
+            date_published = schema["datePublished"].strip()[:64]
+        if not date_modified and isinstance(schema.get("dateModified"), str):
+            date_modified = schema["dateModified"].strip()[:64]
 
     type_set = {t for t in types}
+    # Resolve schema.org subtypes (EducationalOrganization, BlogPosting, Restaurant,
+    # ...) to the parent types the flags ask about — exact matching denied credit
+    # for perfectly valid markup.
+    normalized = type_set | {normalize_schema_type(t) for t in type_set}
 
     return {
         "schema_types_found": sorted(type_set),
-        "has_faq_schema": "FAQPage" in type_set,
+        "has_faq_schema": "FAQPage" in normalized,
         "has_article_schema": bool(
-            type_set & {"Article", "NewsArticle", "BlogPosting"}
+            normalized & {"Article", "NewsArticle", "BlogPosting"}
         ),
-        "has_howto_schema": "HowTo" in type_set,
-        "has_breadcrumb_schema": "BreadcrumbList" in type_set,
-        "has_product_schema": "Product" in type_set,
+        "has_howto_schema": "HowTo" in normalized,
+        "has_breadcrumb_schema": "BreadcrumbList" in normalized,
+        "has_product_schema": "Product" in normalized,
         "has_organization_schema": bool(
-            type_set & {"Organization", "LocalBusiness"}
+            normalized & {"Organization", "LocalBusiness"}
         ),
+        "schema_date_published": date_published,
+        "schema_date_modified": date_modified,
         "schema_raw": schemas,
         "schema_errors": parse_errors + _validate_schemas(schemas),
     }

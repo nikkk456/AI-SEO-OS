@@ -100,6 +100,67 @@ async def submit_website(
     )
 
 
+# ---------------------------------------------------------------------------
+# TEMPORARY: manual re-crawl trigger for the pre-production fallback. Remove
+# this ENDPOINT before production launch — the permanent path is the automatic
+# 14-day re-crawl driven by the Celery beat task
+# `apps.worker.tasks.recrawl.enqueue_due_recrawls`. The crawl it dispatches
+# behaves identically to the automatic one (same task, same pipeline cascade).
+# ---------------------------------------------------------------------------
+@router.post("/{website_id}/recrawl", response_model=CrawlJobResponse, status_code=202)
+async def recrawl_website(
+    website_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> CrawlJobResponse:
+    """Re-crawl an already-registered website and re-run the full pipeline.
+
+    The crawl orchestrator clears the website's previous pages before crawling,
+    and every downstream stage (analysis → authority → gaps → strategy →
+    planning) is clear-and-rebuild, so this produces a fresh `update` snapshot
+    while preserving the original baseline.
+    """
+    result = await db.execute(select(Website).where(Website.id == website_id))
+    website = result.scalar_one_or_none()
+    if website is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    # Don't double-dispatch if a crawl is already running/queued.
+    active_job_result = await db.execute(
+        select(CrawlJob).where(
+            CrawlJob.website_id == website.id,
+            CrawlJob.status.in_([CrawlStatus.PENDING, CrawlStatus.IN_PROGRESS]),
+        )
+    )
+    active_job = active_job_result.scalar_one_or_none()
+    if active_job:
+        return CrawlJobResponse(
+            id=active_job.id,
+            website_id=active_job.website_id,
+            status=active_job.status.value,
+            total_pages_found=active_job.total_pages_found or 0,
+            total_pages_crawled=active_job.total_pages_crawled or 0,
+            created_at=active_job.created_at,
+        )
+
+    crawl_job = CrawlJob(website_id=website.id, status=CrawlStatus.PENDING)
+    db.add(crawl_job)
+    await db.flush()
+
+    from apps.worker.tasks.crawl import start_crawl_job
+
+    start_crawl_job.delay(str(crawl_job.id), str(website.id), website.root_url)
+    logger.info("Re-crawl dispatched", website_id=str(website.id), crawl_job_id=str(crawl_job.id))
+
+    return CrawlJobResponse(
+        id=crawl_job.id,
+        website_id=crawl_job.website_id,
+        status=crawl_job.status.value,
+        total_pages_found=crawl_job.total_pages_found,
+        total_pages_crawled=crawl_job.total_pages_crawled,
+        created_at=crawl_job.created_at,
+    )
+
+
 @router.get("/{website_id}", response_model=WebsiteResponse)
 async def get_website(
     website_id: uuid.UUID,

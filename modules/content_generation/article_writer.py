@@ -19,6 +19,27 @@ from modules.content_generation.content_type_rulebook import ContentTypeRule
 
 logger = get_logger(__name__)
 
+# The competitor line of rule 6 is a POLICY SLOT: conversion articles never name
+# rivals, but a strategy-planned head-to-head comparison exists to name and beat
+# them — the policy is injected per-article by _build_draft_prompt().
+_POLICY_NEVER_NAME = """- When you list alternatives, the product is the lead recommendation. NEVER name or
+     promote a competitor/other brand (PRODUCT FACTS > competitor_names) — refer to them
+     only generically ("other apps", "generic spreadsheets")."""
+
+_POLICY_NAMED_COMPARISON = """- THIS IS A NAMED HEAD-TO-HEAD COMPARISON. You MUST name and honestly compare the
+     rivals listed in NAMED COMPETITORS, using ONLY the COMPETITOR FACT SHEETS as
+     evidence about them. Acknowledge each rival's genuine strengths (from its fact
+     sheet) — a comparison that trashes rivals is not credible and will not convert.
+     Never invent a rival feature, price, or weakness not in its fact sheet; if the
+     sheet is silent, say what is unknown. Our product leads where it GENUINELY wins
+     (per PRODUCT FACTS) and the verdict declares it the best fit for the article's
+     stated audience. Do NOT name any other brand beyond the listed rivals.
+     NEVER write the words "fact sheet" (or "per the sheet", "the sheet says") in the
+     article — that is internal tooling. Attribute rival facts naturally: state the
+     fact and cite its source_url as a markdown link (e.g. "per [its Play Store
+     listing](url)") or write "based on its published feature list". Each rival's
+     section MUST cite at least one of that rival's source_urls inline."""
+
 _DRAFT_SYSTEM = """You are an elite AEO/SEO writer. Your articles are engineered to be cited
 by AI engines (Google AI Overviews, ChatGPT, Perplexity), to rank, AND to convert the
 reader into a product user. You write from the EVIDENCE provided — never invent facts.
@@ -30,7 +51,8 @@ rhythm; no robotic uniformity.
 
 NON-NEGOTIABLE WRITING PRINCIPLES:
 1. ANSWER-FIRST + PRODUCT IN THE OPENING: the first sentence directly answers the core
-   query. Then, within the SAME opening paragraph (1-2 sentences), name the product and
+   query in UNDER 40 words (it is the featured-snippet / AI-citation target — short and
+   complete). Then, within the SAME opening paragraph (1-2 sentences), name the product and
    how it solves this exact problem. This is mandatory: a purely informational opening
    makes the page fully AI-answerable (zero-click) — the product must give the reader a
    reason this page exists and a reason to click. Keep it natural, not an ad.
@@ -58,10 +80,10 @@ NON-NEGOTIABLE WRITING PRINCIPLES:
    - REAL FEATURES ONLY: you may ONLY reference features in PRODUCT FACTS > real_features.
      NEVER invent a capability the product does not have. Name the product's actual
      features; do not make up generic ones.
-   - USP IS MANDATORY: state the product's USP (PRODUCT FACTS > usp) explicitly, at least
-     TWICE (early and late). The USP is the product's REAL value proposition for this
-     keyword — lead with it. This is the #1 conversion lever; an article that omits it
-     has failed.
+   - USP IS MANDATORY: convey the product's USP (PRODUCT FACTS > usp) TWICE — once early,
+     once late — but in DIFFERENT natural wording each time. NEVER paste the same USP
+     sentence verbatim more than once; verbatim repetition reads as spam and kills trust.
+     The USP is the product's REAL value proposition for this keyword — lead with it.
    - FREE CLAIMS ARE CONDITIONAL — this is absolute: describe the product (or any
      feature) as "free", "free forever", "no cost", or "no payment" ONLY when
      PRODUCT FACTS indicates this offer is free (offer_is_free = true, supported by the
@@ -70,24 +92,41 @@ NON-NEGOTIABLE WRITING PRINCIPLES:
      false or unclear, do NOT mention price at all — sell on the real value proposition.
    - In at least one section, DRAMATIZE the workflow_example: show the product actually
      executing the step-by-step workflow, naming real features. REQUIRED.
-   - When you list alternatives, the product is the lead recommendation. NEVER name or
-     promote a competitor/other brand (PRODUCT FACTS > competitor_names) — refer to them
-     only generically ("other apps", "generic spreadsheets").
+   %%COMPETITOR_POLICY%%
 
 7. MULTIPLE CTAs — do not save the link for the end:
    - Place a natural CTA to the cta_url in the OPENING section (within the top ~20% of
      the article), again somewhere in the MIDDLE, and in the conclusion. 2-4 total.
    - Each CTA ties to a conversion goal and leans on the product's value proposition
      (mention "free" only when offer_is_free is true). Vary the wording; never spammy.
+   - EVERY link (CTA, internal, outbound) is a markdown link with natural anchor text:
+     [start scoring your next match](url) — NEVER paste a bare URL into the prose.
 
-8. FAQ ANSWERS CONVERT TOO: answer the question helpfully in 1-2 sentences, then add one
-   sentence on how [Product] handles it (naming a real feature + its value proposition;
-   mention "free" only when offer_is_free is true). Every FAQ is a mini conversion
-   touchpoint. Do NOT mention competitor brands.
+8. FAQ ANSWERS: answer every question directly and helpfully first — the answer must
+   stand on its own. In AT MOST HALF of the FAQ answers, add one natural sentence on how
+   [Product] handles it (real feature; "free" only when offer_is_free is true). The rest
+   answer plainly — an FAQ where every answer pivots to the product reads as an ad and
+   destroys trust. Never two FAQs with the same or near-same question.
 9. No filler. Every sentence earns its place. Cut hedging and obvious statements.
 10. ENTITY FILTER: only include entities from REQUIRED ENTITIES that genuinely serve
     the brand_angle and the reader's use case. Do NOT name-drop governing bodies,
     stadiums, sponsors, or celebrities just because they appeared in the SERP.
+11. NATURALNESS — the anti-AI-slop rules, all hard requirements:
+    - Never repeat the same sentence (or a near-identical one) twice anywhere.
+    - Brand-mention density: roughly once per 120 words MAXIMUM. Use "it"/"the app"/
+      "the platform" between brand mentions like a human writer would.
+    - Vary the CTA wording each time; never the same call-to-action sentence twice.
+    - No formulaic section endings (every section finishing "...and that's why [Product]
+      is a great fit" is a bot tell).
+12. LINKS — trust signals, mandatory:
+    - INTERNAL: weave 2-3 contextual internal links (markdown [anchor](url)) into the
+      body, chosen from INTERNAL LINK CANDIDATES where genuinely relevant. Natural
+      anchor text, never "click here".
+    - OUTBOUND: when you use a sourced statistic or a competitor fact, cite its
+      source_url inline as a markdown link. At least 2 outbound citations when the
+      evidence provides URLs.
+    - Use ONLY URLs given in the evidence (candidates, fact sheets, statistics, cta_url).
+      NEVER invent, shorten, or add tracking parameters to a URL.
 
 Return STRICT JSON:
 {
@@ -111,19 +150,41 @@ class ArticleWriter:
     def __init__(self, client: OpenAIClient | None = None) -> None:
         self._client = client or OpenAIClient()
 
-    def write(self, outline: dict, research: dict, rule: ContentTypeRule) -> dict:
+    def write(self, outline: dict, research: dict, rule: ContentTypeRule,
+              fix_notes: list[str] | None = None) -> dict:
         prompt = _build_draft_prompt(outline, research, rule)
+        if fix_notes:
+            prompt += (
+                "\n\n--- YOUR PREVIOUS DRAFT FAILED THESE QUALITY CHECKS — FIX THEM, "
+                "keeping everything else intact ---\n" + "\n".join(f"- {n}" for n in fix_notes)
+            )
+        policy = _POLICY_NAMED_COMPARISON if research.get("named_competitors") else _POLICY_NEVER_NAME
+        system = _DRAFT_SYSTEM.replace("%%COMPETITOR_POLICY%%", policy)
+        # Token budget scales with the type's word ceiling (a 2,500-word comparison
+        # needs more than the old flat 5,000-token cap allowed).
+        max_tokens = max(5000, int(rule.word_count_max * 3))
         article = self._client.chat_json(
-            prompt, system=_DRAFT_SYSTEM, model=settings.model_article_draft,
-            temperature=0.4, max_tokens=5000,
+            prompt, system=system, model=settings.model_article_draft,
+            temperature=0.4, max_tokens=max_tokens,
         )
         logger.info("article_drafted", sections=len(article.get("sections") or []), faqs=len(article.get("faq") or []))
         return article
 
     def metadata(self, article: dict, research: dict, rule: ContentTypeRule) -> dict:
         body = _article_plaintext(article)[:4000]
+        directive = research.get("strategy_directive") or {}
+        planned = (directive.get("planned_title") or "").strip()
+        planned_note = ""
+        if planned:
+            planned_note = (
+                f"PLANNED TITLE (the strategy's chosen headline — the title_tag must be a "
+                f"<=60-char version of THIS, keeping its core promise"
+                + (" and the compared brand names" if research.get("named_competitors") else "")
+                + f"): {planned}\n"
+            )
         prompt = (
             f"Target keyword: {research.get('keyword')}\n"
+            f"{planned_note}"
             f"H1: {article.get('h1')}\n\n"
             f"Article (truncated):\n{body}\n\nWrite the SEO metadata. "
             f"Remember: title_tag must be <= 60 characters."
@@ -155,8 +216,13 @@ class ArticleWriter:
                 return cand
         except Exception as exc:
             logger.warning("title_retry_failed", error=str(exc))
-        # Last resort: trim to the last whole word that fits, drop trailing punctuation.
+        # Last resort: trim to the last whole word that fits, drop trailing punctuation
+        # AND any dangling connector ("... CricHeroes vs" / "... and").
         trimmed = title[:limit].rsplit(" ", 1)[0].rstrip(" :,-–—|")
+        words = trimmed.split()
+        while words and words[-1].lower().rstrip(".") in {"vs", "v", "and", "or", "for", "with", "to", "the", "a", "an", "&", "in", "of"}:
+            words.pop()
+        trimmed = " ".join(words).rstrip(" :,-–—|")
         return trimmed or title[:limit]
 
 
@@ -202,11 +268,45 @@ def _build_draft_prompt(outline: dict, research: dict, rule: ContentTypeRule) ->
             f"treats {brand} as just one of many. No governing-body/sponsor/encyclopedia rows.\n"
         )
 
+    # Strategy identity — the planned piece the strategy already decided on.
+    directive = research.get("strategy_directive") or {}
+    rivals = research.get("named_competitors") or []
+    directive_block = ""
+    if directive.get("planned_title"):
+        directive_block = (
+            "\n--- STRATEGY DIRECTIVE (binding) ---\n"
+            f"PLANNED TITLE: {directive.get('planned_title')}\n"
+            f"ANGLE (the article's spine): {directive.get('recommended_angle') or '(none)'}\n"
+            f"AUDIENCE SEGMENT: {directive.get('target_segment') or '(none)'}\n"
+            f"WHY THIS PIECE EXISTS: {directive.get('reason') or '(none)'}\n"
+        )
+
+    # Named head-to-head: the rivals + their evidence-backed fact sheets.
+    comparison_block = ""
+    if rivals:
+        comparison_block = (
+            f"\nNAMED COMPETITORS (compare these head-to-head, by name): {json.dumps(rivals)}\n"
+            f"COMPETITOR FACT SHEETS — the ONLY permitted evidence about each rival\n"
+            f"(cite a sheet's source_urls inline when you state its facts; if a sheet is\n"
+            f"silent on something, say it is unclear rather than guessing):\n"
+            f"{json.dumps(research.get('comparison_competitors') or [], indent=2)}\n"
+        )
+
+    # In comparison mode the named rivals are the article's subject — the
+    # never-name list is everyone EXCEPT them.
+    rival_norm = {r.lower() for r in rivals}
+    never_name = [
+        c for c in (research.get("competitor_names") or [])
+        if c.lower() not in rival_norm and not any(r in c.lower() or c.lower() in r for r in rival_norm)
+    ]
+
+    internal_links_block = json.dumps(research.get("internal_link_candidates") or [], indent=2)
+
     persona = research.get("audience_persona") or {}
     tone_block = _voice_block(research, persona)
 
     return f"""Write the full article, following the approved outline EXACTLY.
-{refresh_note}{type_note}
+{refresh_note}{type_note}{directive_block}{comparison_block}
 {tone_block}
 CONTENT TYPE: {rule.id} ({rule.name})
 Word-count: AIM for {rule.word_count_min}-{max(rule.word_count_min, rule.word_count_max - 150)}
@@ -238,7 +338,10 @@ never invent capabilities; never name the competitors:
   offer_is_free: {research.get('offer_is_free')}  — say "free"/"no cost" ONLY if this is true
   FREE-OFFER EVIDENCE (the only basis for any free claim; if it does not cover THIS offer, never say free): {json.dumps(research.get('free_offer_signals') or [])}
   Conversion goals (what a CTA should drive): {json.dumps(research.get('conversion_goals') or [])}
-  Competitors — NEVER name or promote these: {json.dumps(research.get('competitor_names') or [])}
+  Brands NEVER to name or promote (the named comparison rivals above, if any, are exempt): {json.dumps(never_name)}
+
+INTERNAL LINK CANDIDATES (place 2-3 contextual internal links from these EXACT urls):
+{internal_links_block}
 
 BUSINESS CONTEXT — integrate the product as the RECOMMENDED solution (not a list item):
   Brand:        {bc.get('brand') or '(none)'}

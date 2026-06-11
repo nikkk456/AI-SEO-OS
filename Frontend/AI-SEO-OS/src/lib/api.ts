@@ -618,6 +618,17 @@ export async function getCrawlJobs(websiteId: string): Promise<CrawlJobInfo[]> {
   return res.json();
 }
 
+// Re-crawl an already-registered website: re-runs the full pipeline and refreshes
+// every score (incl. Progress vs Baseline). Returns the new (or already-active)
+// crawl job so the caller can poll it like a first crawl.
+// NOTE: the manual trigger backing this is a TEMPORARY pre-production fallback;
+// the permanent path is the automatic 14-day re-crawl on the backend.
+export async function recrawlWebsite(websiteId: string): Promise<CrawlJobInfo> {
+  const res = await fetch(`${API_BASE}/${websiteId}/recrawl`, { method: 'POST' });
+  if (!res.ok) throw new Error(`Re-crawl failed`);
+  return res.json();
+}
+
 export async function classifyPages(websiteId: string): Promise<ClassifyResponse> {
   const res = await fetch(`${API_BASE}/${websiteId}/classify`, { method: 'POST' });
   if (!res.ok) throw new Error(`Classification failed`);
@@ -896,10 +907,18 @@ export interface CitabilityPage {
   citability_fix_plan: CitabilityFixPlan | null;
 }
 
+export interface ExcludedSummary {
+  total: number;
+  counts: Record<string, number>;
+  /** band key → plain-English reason (e.g. "duplicates of another page") */
+  labels: Record<string, string>;
+}
+
 export interface AiReadinessData {
   website_id: string;
   computed: boolean;
   citability_summary: CitabilitySummary;
+  excluded_summary?: ExcludedSummary;
   zero_click_summary?: ZeroClickSummary;
   eeat: EEATReport | null;
   schema_audit: SchemaAuditReport;
@@ -1227,11 +1246,14 @@ export interface RecommendedChange {
   fix: string;
   status: 'apply' | 'optional';
   reason: string;
+  points_at_stake?: number;   // rubric points this fix can win on this page
+  escalated?: boolean;        // forced apply: deterministic audit overruled a skip
 }
 
 export interface SkippedChange {
   fix: string;
   reason: string;
+  points_at_stake?: number;   // rubric points forfeited by this skip
 }
 
 export interface EstimatedImpact {
@@ -1239,6 +1261,9 @@ export interface EstimatedImpact {
   seo_risk: 'none' | 'low' | 'medium' | 'high';
   citation_potential: 'higher' | 'unchanged';
   effort: 'low' | 'medium' | 'high';
+  score_before?: number;      // deterministic citability before restructure
+  score_after?: number;       // same audit re-run on the restructured page
+  points_forfeited?: number;
   summary: string | null;
 }
 
@@ -1273,6 +1298,8 @@ export interface PageRestructure {
   competitor_gaps: string[];
   competitor_context: Record<string, unknown> | null;
   validation: RestructureValidation | Record<string, never>;
+  estimated_citability_score?: number | null;
+  meta_description?: string | null;
   restructured_sections: RestructureSection[];
   schema_jsonld: Record<string, unknown> | null;
   estimated_word_count: number | null;

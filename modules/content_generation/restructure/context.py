@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
+from urllib.parse import urlparse
 
 from core.logging import get_logger
 
@@ -46,6 +47,8 @@ class RestructureContext:
     target_audience: str = ""
     core_offers: str = ""
     eeat_band: str = "unknown"
+    meta_description: str = ""
+    brand_name: str = ""
 
     fix_plan: dict = field(default_factory=dict)
 
@@ -126,8 +129,26 @@ def assemble_context(db, page_id: uuid.UUID) -> RestructureContext:
         target_audience=bu.target_audience if bu else "",
         core_offers=", ".join((bu.core_offers or [])[:3]) if bu else "",
         eeat_band=eeat.band if eeat else "unknown",
+        meta_description=page.meta_description or "",
+        brand_name=_brand_name(page.url or "", page.title or ""),
         fix_plan=page.citability_fix_plan or {},
     )
+
+
+def _brand_name(url: str, title: str) -> str:
+    """The site's own brand name — generation must never showcase rivals over it.
+
+    Prefer the brand as it's cased in the page title (e.g. 'CricFight' from
+    '… | CricFight'); fall back to the registrable domain label ('cricfight').
+    """
+    host = (urlparse(url).hostname or "").lower().removeprefix("www.")
+    label = host.split(".")[0] if host else ""
+    if label and title:
+        for word in title.replace("|", " ").replace("-", " ").split():
+            word = word.strip(".,!?:;()\"'")
+            if word.lower() == label:
+                return word
+    return label.capitalize() if label else ""
 
 
 def _page_summary(page, outline: list[dict]) -> str:

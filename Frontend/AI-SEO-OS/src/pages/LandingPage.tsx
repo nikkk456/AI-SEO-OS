@@ -1,760 +1,1162 @@
-import { useEffect, useState } from 'react';
+/**
+ * LandingPage — fully animated marketing home for AISEO.
+ *
+ * Design language: "AI command center". Aurora gradient field + engineering
+ * grid, glassmorphism panels, scroll-triggered reveals, count-up metrics,
+ * live agent console, animated pipeline, spotlight cards, conic-border CTA.
+ *
+ * Theming: every color routes through CSS variables that flip with the
+ * `data-theme` attribute on <html> (see ThemeContext + shell/theme.ts), so
+ * dark AND light mode are first-class. Animations are transform/opacity
+ * only and respect prefers-reduced-motion.
+ */
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ThemeToggle, shellTheme as T } from '../components/shell';
+import { ThemeToggle } from '../components/shell';
+import { Reveal, CountUp, useInView, REVEAL_CSS } from '../lib/anim';
 
-// Kept for SVG *presentation* attributes — CSS vars don't work there
-const G = '#00d97e';
-
+/* ────────────────────────────────────────────────────────────────────────
+   Stylesheet
+   ──────────────────────────────────────────────────────────────────────── */
 const CSS = `
-  /* ── Landing-page theme tokens ───────────────────────────────────── */
+  @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+  html { scroll-behavior: smooth; }
+
+  /* ── Theme tokens ────────────────────────────────────────────────── */
   :root {
-    --lp-nav-bg:          rgba(8,8,8,.94);
-    --lp-alt-bg:          #0a0a0a;
-    --lp-green-tint:      rgba(0,217,126,.08);
-    --lp-green-tint-md:   rgba(0,217,126,.13);
-    --lp-green-border:    rgba(0,217,126,.22);
-    --lp-green-border-md: rgba(0,217,126,.32);
-    --lp-green-glow:      rgba(0,217,126,.055);
-    --lp-green-line:      rgba(0,217,126,.3);
-    --lp-score-bg:        #111111;
-    --lp-score-row:       rgba(255,255,255,.03);
-    /* Terminal tokens */
-    --lp-term-bg:         #0d0d0d;
-    --lp-term-chrome:     #111111;
-    --lp-term-border:     rgba(255,255,255,.1);
-    --lp-term-divider:    rgba(255,255,255,.06);
-    --lp-term-shadow:     0 0 0 1px rgba(255,255,255,.03), 0 28px 72px rgba(0,0,0,.5);
-    --lp-term-label:      rgba(255,255,255,.15);
-    --lp-term-ts:         rgba(255,255,255,.12);
-    --lp-term-msg:        rgba(255,255,255,.55);
-    --lp-term-task:       rgba(255,255,255,.38);
-    --lp-term-proc:       rgba(255,255,255,.22);
-    --lp-term-indent:     rgba(255,255,255,.05);
+    --lx-bg:            #050608;
+    --lx-bg-alt:        #08090c;
+    --lx-grid:          rgba(255,255,255,.035);
+    --lx-grid-strong:   rgba(255,255,255,.06);
+    --lx-glow-a:        rgba(0,217,126,.17);
+    --lx-glow-b:        rgba(34,211,238,.11);
+    --lx-glow-c:        rgba(167,139,250,.13);
+    --lx-card-bg:       rgba(255,255,255,.025);
+    --lx-card-border:   rgba(255,255,255,.08);
+    --lx-card-border-h: rgba(0,217,126,.45);
+    --lx-card-shadow:   0 24px 60px rgba(0,0,0,.45);
+    --lx-glass:         rgba(10,12,15,.62);
+    --lx-nav-bg:        rgba(8,9,12,.55);
+    --lx-nav-bg-solid:  rgba(8,9,12,.82);
+    --lx-spot:          rgba(0,217,126,.09);
+    --lx-chip-bg:       rgba(255,255,255,.04);
+    --lx-grad:          linear-gradient(100deg, #00d97e 0%, #22d3ee 50%, #a78bfa 100%);
+    --lx-term-bg:       rgba(7,9,11,.88);
+    --lx-term-border:   rgba(255,255,255,.09);
+    --lx-term-chrome:   rgba(255,255,255,.03);
+    --lx-term-dim:      rgba(255,255,255,.28);
+    --lx-term-text:     rgba(255,255,255,.72);
+    --lx-green-tint:    rgba(0,217,126,.08);
+    --lx-green-border:  rgba(0,217,126,.25);
+    --lx-btn-glow:      0 0 0 1px rgba(0,217,126,.4), 0 8px 32px rgba(0,217,126,.35);
+    --lx-btn-glow-h:    0 0 0 1px rgba(0,217,126,.6), 0 12px 48px rgba(0,217,126,.5);
+    --lx-float-shadow:  0 20px 50px rgba(0,0,0,.55);
+    --lx-noise-op:      .5;
   }
   :root[data-theme="light"] {
-    --lp-nav-bg:          rgba(248,250,252,.96);
-    --lp-alt-bg:          #eef2f7;
-    --lp-green-tint:      rgba(21,128,61,.07);
-    --lp-green-tint-md:   rgba(21,128,61,.12);
-    --lp-green-border:    rgba(21,128,61,.28);
-    --lp-green-border-md: rgba(21,128,61,.42);
-    --lp-green-glow:      rgba(21,128,61,.06);
-    --lp-green-line:      rgba(21,128,61,.35);
-    --lp-score-bg:        #ffffff;
-    --lp-score-row:       rgba(0,0,0,.03);
-    /* Terminal tokens — light mode */
-    --lp-term-bg:         #ffffff;
-    --lp-term-chrome:     #f8fafc;
-    --lp-term-border:     #e2e8f0;
-    --lp-term-divider:    #e2e8f0;
-    --lp-term-shadow:     0 0 0 1px #e2e8f0, 0 12px 40px rgba(0,0,0,.08);
-    --lp-term-label:      #94a3b8;
-    --lp-term-ts:         #94a3b8;
-    --lp-term-msg:        #334155;
-    --lp-term-task:       #475569;
-    --lp-term-proc:       #94a3b8;
-    --lp-term-indent:     #e2e8f0;
+    --lx-bg:            #f7f9fc;
+    --lx-bg-alt:        #eef2f8;
+    --lx-grid:          rgba(15,23,42,.05);
+    --lx-grid-strong:   rgba(15,23,42,.08);
+    --lx-glow-a:        rgba(16,185,129,.16);
+    --lx-glow-b:        rgba(14,165,233,.12);
+    --lx-glow-c:        rgba(139,92,246,.10);
+    --lx-card-bg:       rgba(255,255,255,.8);
+    --lx-card-border:   rgba(15,23,42,.09);
+    --lx-card-border-h: rgba(21,128,61,.5);
+    --lx-card-shadow:   0 16px 44px rgba(15,23,42,.08);
+    --lx-glass:         rgba(255,255,255,.7);
+    --lx-nav-bg:        rgba(255,255,255,.55);
+    --lx-nav-bg-solid:  rgba(255,255,255,.85);
+    --lx-spot:          rgba(16,185,129,.08);
+    --lx-chip-bg:       rgba(15,23,42,.04);
+    --lx-grad:          linear-gradient(100deg, #059669 0%, #0891b2 50%, #7c3aed 100%);
+    --lx-term-bg:       rgba(255,255,255,.92);
+    --lx-term-border:   rgba(15,23,42,.1);
+    --lx-term-chrome:   rgba(15,23,42,.03);
+    --lx-term-dim:      rgba(15,23,42,.38);
+    --lx-term-text:     rgba(15,23,42,.78);
+    --lx-green-tint:    rgba(21,128,61,.07);
+    --lx-green-border:  rgba(21,128,61,.3);
+    --lx-btn-glow:      0 0 0 1px rgba(21,128,61,.35), 0 8px 28px rgba(21,128,61,.3);
+    --lx-btn-glow-h:    0 0 0 1px rgba(21,128,61,.55), 0 12px 40px rgba(21,128,61,.4);
+    --lx-float-shadow:  0 20px 50px rgba(15,23,42,.14);
+    --lx-noise-op:      .25;
+  }
+  :root[data-theme="light"] .lx-btn-primary { color: #fff; }
+
+  .lx-root {
+    background: var(--lx-bg);
+    color: var(--shell-text-primary);
+    font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    overflow-x: hidden;
+    min-height: 100vh;
+  }
+  .lx-mono { font-family: 'JetBrains Mono', 'Courier New', monospace; }
+
+  ${REVEAL_CSS}
+
+  /* ── Keyframes ───────────────────────────────────────────────────── */
+  @keyframes lx-rise      { from { opacity:0; transform: translateY(40px); filter: blur(8px); } to { opacity:1; transform:none; filter:blur(0); } }
+  @keyframes lx-fade      { from { opacity:0; } to { opacity:1; } }
+  @keyframes lx-drift-a   { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(70px,-50px) scale(1.18); } }
+  @keyframes lx-drift-b   { 0%,100% { transform: translate(0,0) scale(1.1); } 50% { transform: translate(-60px,40px) scale(.95); } }
+  @keyframes lx-drift-c   { 0%,100% { transform: translate(0,0) scale(.95); } 50% { transform: translate(40px,60px) scale(1.12); } }
+  @keyframes lx-grad-move { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } }
+  @keyframes lx-float     { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-12px); } }
+  @keyframes lx-float-r   { 0%,100% { transform: translateY(-6px) rotate(-1deg); } 50% { transform: translateY(8px) rotate(1deg); } }
+  @keyframes lx-pulse     { 0%,100% { opacity:1; } 50% { opacity:.3; } }
+  @keyframes lx-ping      { 0% { transform: scale(1); opacity:.7; } 100% { transform: scale(2.6); opacity:0; } }
+  @keyframes lx-blink     { 0%,49% { opacity:1; } 50%,100% { opacity:0; } }
+  @keyframes lx-scroll    { to { transform: translateX(-50%); } }
+  @keyframes lx-spin      { to { transform: rotate(360deg); } }
+  @keyframes lx-orbit     { to { transform: rotate(360deg); } }
+  @keyframes lx-orbit-rev { to { transform: rotate(-360deg); } }
+  @keyframes lx-scanline  { 0% { top: 8%; opacity:0; } 12% { opacity:.8; } 88% { opacity:.8; } 100% { top: 92%; opacity:0; } }
+  @keyframes lx-beam      { 0% { left: -18%; } 100% { left: 118%; } }
+  @keyframes lx-beam-v    { 0% { top: -20%; } 100% { top: 120%; } }
+  @keyframes lx-ring-in   { from { stroke-dashoffset: 215; } }
+  @keyframes lx-shimmer   { 0% { transform: translateX(-150%) skewX(-18deg); } 100% { transform: translateX(280%) skewX(-18deg); } }
+
+  /* ── Background machinery ────────────────────────────────────────── */
+  .lx-orb { position:absolute; border-radius:50%; filter: blur(95px); pointer-events:none; will-change: transform; }
+  .lx-orb-a { background: var(--lx-glow-a); animation: lx-drift-a 16s ease-in-out infinite; }
+  .lx-orb-b { background: var(--lx-glow-b); animation: lx-drift-b 21s ease-in-out infinite; }
+  .lx-orb-c { background: var(--lx-glow-c); animation: lx-drift-c 26s ease-in-out infinite; }
+
+  .lx-gridbg {
+    position:absolute; inset:0; pointer-events:none;
+    background-image:
+      linear-gradient(var(--lx-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--lx-grid) 1px, transparent 1px);
+    background-size: 56px 56px;
+    -webkit-mask-image: radial-gradient(ellipse 90% 80% at 50% 20%, #000 30%, transparent 75%);
+            mask-image: radial-gradient(ellipse 90% 80% at 50% 20%, #000 30%, transparent 75%);
   }
 
-  /* ── Light-mode component overrides ─────────────────────────────── */
-
-  /* CTA button — dark green bg in light mode needs white text, not black */
-  :root[data-theme="light"] .lp-cta { color: #ffffff; }
-
-  /* Ghost button — border far too faint on white */
-  :root[data-theme="light"] .lp-ghost {
-    border-color: #94a3b8;
-    color: #475569;
-  }
-  :root[data-theme="light"] .lp-ghost:hover {
-    border-color: #475569;
-    color: #0f172a;
+  /* ── Scroll progress ─────────────────────────────────────────────── */
+  .lx-progress {
+    position: fixed; top:0; left:0; right:0; height:2px; z-index:300;
+    background: var(--lx-grad); transform-origin: 0 50%;
   }
 
-  /* Nav buttons — better contrast on light nav */
-  :root[data-theme="light"] .lp-nav-btn { color: #64748b; }
-  :root[data-theme="light"] .lp-nav-btn:hover { color: #0f172a; }
+  /* ── Nav ─────────────────────────────────────────────────────────── */
+  .lx-nav {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+    width: min(1180px, calc(100% - 28px));
+    display:flex; align-items:center; justify-content:space-between;
+    padding: 0 18px 0 20px; height: 58px; border-radius: 16px; z-index: 200;
+    background: var(--lx-nav-bg);
+    border: 1px solid var(--lx-card-border);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    transition: background .3s, box-shadow .3s, border-color .3s;
+    animation: lx-fade .8s ease both;
+  }
+  .lx-nav.scrolled { background: var(--lx-nav-bg-solid); box-shadow: 0 12px 40px rgba(0,0,0,.18); }
+  .lx-nav-btn {
+    background:none; border:none; color: var(--shell-text-muted); font-size:13.5px; font-weight:500;
+    cursor:pointer; padding: 7px 13px; font-family:inherit; border-radius:9px;
+    transition: color .18s, background .18s;
+  }
+  .lx-nav-btn:hover { color: var(--shell-text-strong); background: var(--lx-chip-bg); }
 
-  /* Cards — add a subtle shadow so they lift off the background */
-  :root[data-theme="light"] .lp-card {
-    border-color: #dde3ec;
-    box-shadow: 0 1px 4px rgba(0,0,0,.06);
+  /* ── Buttons ─────────────────────────────────────────────────────── */
+  .lx-btn-primary {
+    position:relative; overflow:hidden;
+    background: var(--shell-green); color:#03130b; font-weight:700; border:none;
+    cursor:pointer; font-family:inherit; border-radius:12px;
+    box-shadow: var(--lx-btn-glow);
+    transition: transform .2s cubic-bezier(.16,1,.3,1), box-shadow .25s;
   }
-  :root[data-theme="light"] .lp-card:hover {
-    border-color: rgba(21,128,61,.4);
-    box-shadow: 0 4px 16px rgba(0,0,0,.08);
+  .lx-btn-primary:hover { transform: translateY(-2px); box-shadow: var(--lx-btn-glow-h); }
+  .lx-btn-primary:active { transform: translateY(0); }
+  .lx-btn-primary::after {
+    content:''; position:absolute; top:0; bottom:0; width:42%;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.5), transparent);
+    transform: translateX(-150%) skewX(-18deg);
+  }
+  .lx-btn-primary:hover::after { animation: lx-shimmer .9s ease; }
+
+  .lx-btn-ghost {
+    background: var(--lx-chip-bg); color: var(--shell-text-secondary); font-weight:600;
+    border: 1px solid var(--lx-card-border); cursor:pointer; font-family:inherit; border-radius:12px;
+    backdrop-filter: blur(8px);
+    transition: color .18s, border-color .18s, transform .2s, background .18s;
+  }
+  .lx-btn-ghost:hover { color: var(--shell-text-strong); border-color: var(--lx-card-border-h); transform: translateY(-2px); }
+
+  /* ── Hero ────────────────────────────────────────────────────────── */
+  .lx-hero-word { display:inline-block; opacity:0; animation: lx-rise 1s cubic-bezier(.16,1,.3,1) forwards; }
+  .lx-grad-text {
+    background: var(--lx-grad); background-size: 200% auto;
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent; -webkit-text-fill-color: transparent;
+    animation: lx-grad-move 7s linear infinite;
+  }
+  .lx-badge {
+    display:inline-flex; align-items:center; gap:9px;
+    background: var(--lx-green-tint); border:1px solid var(--lx-green-border);
+    border-radius: 999px; padding: 7px 16px;
+    font-size: 11px; font-weight:700; color: var(--shell-green); letter-spacing:1.6px;
+    animation: lx-rise .9s cubic-bezier(.16,1,.3,1) both;
+  }
+  .lx-badge-dot { position:relative; width:7px; height:7px; border-radius:50%; background: var(--shell-green); }
+  .lx-badge-dot::after {
+    content:''; position:absolute; inset:0; border-radius:50%;
+    background: var(--shell-green); animation: lx-ping 1.8s cubic-bezier(0,0,.2,1) infinite;
+  }
+  .lx-chip {
+    display:inline-flex; align-items:center; gap:7px;
+    padding: 6px 13px; border-radius:999px; font-size:12px; font-weight:600;
+    background: var(--lx-chip-bg); border:1px solid var(--lx-card-border);
+    color: var(--shell-text-muted); transition: border-color .2s, color .2s, transform .2s;
+  }
+  .lx-chip:hover { border-color: var(--lx-card-border-h); color: var(--shell-text-secondary); transform: translateY(-2px); }
+
+  /* ── Console / terminal ──────────────────────────────────────────── */
+  .lx-console {
+    position:relative; border-radius: 18px; overflow:hidden;
+    background: var(--lx-term-bg); border: 1px solid var(--lx-term-border);
+    backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+    box-shadow: var(--lx-card-shadow);
+  }
+  .lx-console::after {
+    content:''; position:absolute; left:0; right:0; height:60px; pointer-events:none;
+    background: linear-gradient(180deg, transparent, var(--lx-glow-a), transparent);
+    opacity:.5; animation: lx-scanline 7s ease-in-out infinite;
+  }
+  .lx-float-card {
+    position:absolute; border-radius:16px; padding: 14px 18px;
+    background: var(--lx-glass); border:1px solid var(--lx-card-border);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    box-shadow: var(--lx-float-shadow); z-index: 3;
+  }
+  .lx-ring-anim { animation: lx-ring-in 1.8s cubic-bezier(.16,1,.3,1) both .6s; }
+
+  .lx-orbit-field { position:absolute; inset:0; pointer-events:none; display:flex; align-items:center; justify-content:center; }
+  .lx-orbit-ring { position:absolute; border-radius:50%; border:1px dashed var(--lx-grid-strong); }
+  .lx-orbit-spin { position:absolute; inset:0; animation: lx-orbit linear infinite; }
+  .lx-orbit-node {
+    position:absolute; width:30px; height:30px; border-radius:10px;
+    background: var(--lx-glass); border:1px solid var(--lx-card-border);
+    display:flex; align-items:center; justify-content:center;
+    backdrop-filter: blur(8px); box-shadow: var(--lx-float-shadow);
   }
 
-  /* Phase / zone cards — white surface on the grey section bg */
-  :root[data-theme="light"] .lp-phase-card,
-  :root[data-theme="light"] .lp-zone-card {
-    background: #ffffff;
-    border-color: #dde3ec;
-    box-shadow: 0 2px 8px rgba(0,0,0,.06), 0 0 0 1px rgba(0,0,0,.02);
+  /* ── Marquee ─────────────────────────────────────────────────────── */
+  .lx-marquee {
+    overflow:hidden; padding: 22px 0; border-top:1px solid var(--lx-card-border); border-bottom:1px solid var(--lx-card-border);
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+            mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
   }
-  :root[data-theme="light"] .lp-phase-card:hover,
-  :root[data-theme="light"] .lp-zone-card:hover {
-    border-color: rgba(21,128,61,.4);
-    box-shadow: 0 4px 16px rgba(0,0,0,.08);
+  .lx-marquee-track { display:flex; gap: 56px; width:max-content; animation: lx-scroll 36s linear infinite; }
+  .lx-marquee:hover .lx-marquee-track { animation-play-state: paused; }
+
+  /* ── Cards / spotlight ───────────────────────────────────────────── */
+  .lx-card {
+    position:relative; border-radius:18px; padding: 28px;
+    background: var(--lx-card-bg); border: 1px solid var(--lx-card-border);
+    backdrop-filter: blur(10px); overflow:hidden;
+    transition: transform .35s cubic-bezier(.16,1,.3,1), border-color .3s, box-shadow .35s;
+  }
+  .lx-card:hover { transform: translateY(-5px); border-color: var(--lx-card-border-h); box-shadow: var(--lx-card-shadow); }
+  .lx-card::before {
+    content:''; position:absolute; inset:0; pointer-events:none; opacity:0; transition: opacity .35s;
+    background: radial-gradient(420px circle at var(--mx,50%) var(--my,50%), var(--lx-spot), transparent 42%);
+  }
+  .lx-card:hover::before { opacity:1; }
+
+  /* ── Pipeline ────────────────────────────────────────────────────── */
+  .lx-pipe-line { position:relative; height:2px; background: var(--lx-grid-strong); overflow:hidden; border-radius:2px; }
+  .lx-pipe-line::before {
+    content:''; position:absolute; top:0; bottom:0; width:18%; border-radius:2px;
+    background: linear-gradient(90deg, transparent, var(--shell-green), transparent);
+    animation: lx-beam 2.8s linear infinite;
+  }
+  .lx-pipe-line-v { position:relative; width:2px; background: var(--lx-grid-strong); overflow:hidden; border-radius:2px; }
+  .lx-pipe-line-v::before {
+    content:''; position:absolute; left:0; right:0; height:22%; border-radius:2px;
+    background: linear-gradient(180deg, transparent, var(--shell-green), transparent);
+    animation: lx-beam-v 2.4s linear infinite;
   }
 
-  /* Roadmap cards */
-  :root[data-theme="light"] .lp-road-card {
-    border-color: #dde3ec;
-    box-shadow: 0 1px 3px rgba(0,0,0,.05);
-  }
-  :root[data-theme="light"] .lp-road-card:hover {
-    border-color: rgba(21,128,61,.35);
+  /* ── Score bars ──────────────────────────────────────────────────── */
+  .lx-bar { height:4px; border-radius:3px; background: var(--lx-grid-strong); overflow:hidden; }
+  .lx-bar-fill { height:100%; border-radius:3px; width:0; transition: width 1.3s cubic-bezier(.16,1,.3,1); transition-delay: var(--bar-delay, 0ms); }
+  .lx-in .lx-bar-fill { width: var(--bar-w); }
+
+  /* ── Timeline ────────────────────────────────────────────────────── */
+  .lx-tl-dot {
+    position:absolute; left:-5px; top:26px; width:11px; height:11px; border-radius:50%;
+    background: var(--lx-bg); border:2px solid var(--shell-green); z-index:1;
   }
 
-  /* ── Animations ──────────────────────────────────────────────────── */
-  @keyframes cur { 0%,49%{opacity:1} 50%,100%{opacity:0} }
-  .lp-cursor { animation: cur .55s step-end infinite; }
-
-  @keyframes lp-pulse { 0%,100%{opacity:1} 50%{opacity:0.35} }
-  .lp-dot-pulse { animation: lp-pulse 1.8s ease-in-out infinite; }
-
-  /* ── UI classes ──────────────────────────────────────────────────── */
-  .lp-nav-btn {
-    background: none; border: none; color: var(--shell-text-muted); font-size: 14px;
-    cursor: pointer; padding: 6px 14px; font-family: inherit; transition: color .15s;
+  /* ── Conic spinning border ───────────────────────────────────────── */
+  .lx-border-spin { position:relative; border-radius:26px; padding:1.5px; overflow:hidden; }
+  .lx-border-spin::before {
+    content:''; position:absolute; inset:-160%;
+    background: conic-gradient(from 0deg, transparent 0deg 260deg, #00d97e 300deg, #22d3ee 330deg, transparent 360deg);
+    animation: lx-spin 5.5s linear infinite;
   }
-  .lp-nav-btn:hover { color: var(--shell-text-primary); }
-
-  .lp-cta {
-    background: var(--shell-green); color: #000; font-weight: 700; border: none;
-    cursor: pointer; font-family: inherit; transition: opacity .15s, transform .15s;
+  :root[data-theme="light"] .lx-border-spin::before {
+    background: conic-gradient(from 0deg, transparent 0deg 260deg, #059669 300deg, #0891b2 330deg, transparent 360deg);
   }
-  .lp-cta:hover { opacity:.85; transform:translateY(-1px); }
-
-  .lp-ghost {
-    background: transparent; color: var(--shell-text-muted); font-weight: 500;
-    border: 1px solid var(--shell-border); cursor: pointer; font-family: inherit;
-    transition: color .15s, border-color .15s;
+  .lx-border-spin-inner {
+    position:relative; border-radius:24.5px; overflow:hidden;
+    background: var(--lx-bg-alt);
   }
-  .lp-ghost:hover { color: var(--shell-text-primary); border-color: var(--shell-border-strong); }
 
-  .lp-card {
-    background: var(--shell-bg-elevated); border: 1px solid var(--shell-border);
-    border-radius: 14px; padding: 28px; transition: border-color .2s, transform .2s;
-  }
-  .lp-card:hover { border-color: var(--lp-green-border); transform: translateY(-2px); }
+  /* ── Misc ────────────────────────────────────────────────────────── */
+  .lx-pulse { animation: lx-pulse 1.9s ease-in-out infinite; }
+  .lx-blink { animation: lx-blink .65s step-end infinite; }
+  .lx-float-slow { animation: lx-float 7s ease-in-out infinite; }
+  .lx-float-alt  { animation: lx-float-r 9s ease-in-out infinite; }
+  .lx-foot-link { font-size:13px; color: var(--shell-text-muted); margin-bottom:11px; cursor:pointer; transition: color .18s, transform .18s; }
+  .lx-foot-link:hover { color: var(--shell-green); transform: translateX(3px); }
 
-  .lp-phase-card {
-    flex: 1; min-width: 0; background: var(--lp-alt-bg);
-    border: 1px solid var(--shell-border); border-radius: 16px; padding: 32px 28px;
-    transition: border-color .25s;
+  @media (prefers-reduced-motion: reduce) {
+    .lx-orb, .lx-console::after, .lx-marquee-track, .lx-pipe-line::before, .lx-pipe-line-v::before,
+    .lx-border-spin::before, .lx-orbit-spin, .lx-float-slow, .lx-float-alt, .lx-badge-dot::after { animation: none !important; }
+    .lx-hero-word, .lx-badge { animation: none !important; opacity:1 !important; }
   }
-  .lp-phase-card:hover { border-color: var(--lp-green-border); }
 
-  .lp-zone-card {
-    background: var(--lp-alt-bg); border: 1px solid var(--shell-border);
-    border-radius: 14px; padding: 26px; transition: border-color .2s;
+  @media (max-width: 960px) {
+    .lx-hero-grid { grid-template-columns: 1fr !important; gap: 56px !important; }
+    .lx-nav-links { display: none !important; }
+    .lx-float-card { display:none; }
   }
-  .lp-zone-card:hover { border-color: var(--lp-green-border-md); }
-
-  .lp-road-card {
-    background: var(--shell-bg-elevated); border: 1px solid var(--shell-border);
-    border-radius: 12px; padding: 22px; transition: border-color .2s;
-  }
-  .lp-road-card:hover { border-color: var(--lp-green-border); }
 `;
 
-// ── Terminal data (unchanged) ─────────────────────────────────────────────────
-const LOGS = [
-  { ts: '[08:42:11]', label: 'INFO', lc: '#22d3ee', msg: 'Initializing deep crawl on /v3/production...' },
-  { ts: '[08:42:14]', label: 'WARN', lc: '#f59e0b', msg: 'Detected 42 orphan pages in /blog/category/*' },
-  { ts: '[08:42:15]', label: 'EXEC', lc: G,         msg: 'Applying auto-relink on internal architecture...' },
-];
-const TASKS = [
-  'Updating breadcrumb JSON-LD',
-  'Optimizing LCP for hero-image.webp',
-  'Rewriting meta descriptions (842)',
-  'Generating rank-fluid title tags',
-];
-const TOTAL = LOGS.length + TASKS.length + 2;
+/* ────────────────────────────────────────────────────────────────────────
+   Helpers
+   ──────────────────────────────────────────────────────────────────────── */
+const WRAP: CSSProperties = { maxWidth: 1180, margin: '0 auto', padding: '104px 28px' };
 
-const W = { maxWidth: 1160, margin: '0 auto', padding: '88px 40px' };
+/** mouse-tracking spotlight for .lx-card */
+function trackSpot(e: React.MouseEvent<HTMLDivElement>) {
+  const r = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty('--mx', `${e.clientX - r.left}px`);
+  e.currentTarget.style.setProperty('--my', `${e.clientY - r.top}px`);
+}
 
-function Tag({ children }: { children: string }) {
+function SectionTag({ children }: { children: string }) {
   return (
-    <div style={{ fontFamily: 'monospace', fontSize: 11, color: T.green, letterSpacing: '2px', marginBottom: 16 }}>
+    <div className="lx-mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--shell-green)', letterSpacing: 2.5, marginBottom: 18 }}>
+      <span style={{ width: 22, height: 1, background: 'var(--shell-green)', opacity: .6 }} />
       {children}
     </div>
   );
 }
 
-// ── SVG icons — use currentColor so they respect the green CSS variable ───────
-const SvgIcon = ({ children, size = 22 }: { children: React.ReactNode; size?: number }) => (
-  <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} fill="none" style={{ color: T.green }}>
-    {children}
-  </svg>
-);
-
-function IconCrawl() {
+function H2({ children, center, maxWidth = 640 }: { children: ReactNode; center?: boolean; maxWidth?: number }) {
   return (
-    <SvgIcon>
-      <circle cx="11" cy="11" r="8.5" stroke="currentColor" strokeWidth="1.3"/>
-      <circle cx="11" cy="11" r="2" fill="currentColor"/>
-      <path d="M11 2.5V11M11 11l6-5.5M11 11l-6-5.5M11 11v8.5M11 11l5.5 5.5M11 11l-5.5 5.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round"/>
-    </SvgIcon>
-  );
-}
-function IconAuthority() {
-  return (
-    <SvgIcon>
-      <rect x="2" y="13" width="4" height="7" rx="1" fill="currentColor" fillOpacity=".25" stroke="currentColor" strokeWidth="1.2"/>
-      <rect x="9" y="8" width="4" height="12" rx="1" fill="currentColor" fillOpacity=".25" stroke="currentColor" strokeWidth="1.2"/>
-      <rect x="16" y="3" width="4" height="17" rx="1" fill="currentColor" fillOpacity=".55" stroke="currentColor" strokeWidth="1.2"/>
-      <path d="M3 9l6-5 5 4 5-5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
-    </SvgIcon>
-  );
-}
-function IconGap() {
-  return (
-    <SvgIcon>
-      <circle cx="11" cy="11" r="9" stroke="currentColor" strokeWidth="1.3" strokeDasharray="4 2.5"/>
-      <circle cx="11" cy="11" r="5.5" stroke="currentColor" strokeWidth="1.2"/>
-      <circle cx="11" cy="11" r="2" fill="currentColor"/>
-      <path d="M18.5 18.5L15 15" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-    </SvgIcon>
-  );
-}
-function IconLink() {
-  return (
-    <SvgIcon>
-      <path d="M8.5 13.5a5 5 0 0 0 7.07 0l2.5-2.5a5 5 0 0 0-7.07-7.07l-1.26 1.27" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
-      <path d="M13.5 8.5a5 5 0 0 0-7.07 0l-2.5 2.5a5 5 0 0 0 7.07 7.07l1.25-1.25" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
-    </SvgIcon>
-  );
-}
-function IconKeyword() {
-  return (
-    <SvgIcon>
-      <circle cx="9.5" cy="9.5" r="6.5" stroke="currentColor" strokeWidth="1.4"/>
-      <path d="M14.5 14.5L19 19" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-      <path d="M7 9.5h5M9.5 7v5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
-    </SvgIcon>
-  );
-}
-function IconPlan() {
-  return (
-    <SvgIcon>
-      <rect x="3" y="5" width="16" height="14" rx="2" stroke="currentColor" strokeWidth="1.4"/>
-      <path d="M3 9h16M7 3v4M15 3v4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
-      <path d="M7 13h4M7 16h8" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-    </SvgIcon>
-  );
-}
-function IconShield() {
-  return (
-    <SvgIcon>
-      <path d="M11 2.5l7.5 3v6c0 4.2-3.5 7.5-7.5 8.5C4.5 19 1 15.7 1 11.5v-6L11 2.5z" stroke="currentColor" strokeWidth="1.4" fill="currentColor" fillOpacity=".08"/>
-      <path d="M7.5 11l2.5 2.5 5-5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
-    </SvgIcon>
-  );
-}
-function IconEntity() {
-  return (
-    <SvgIcon>
-      <circle cx="11" cy="5" r="2.5" stroke="currentColor" strokeWidth="1.3"/>
-      <circle cx="4" cy="17" r="2.5" stroke="currentColor" strokeWidth="1.3"/>
-      <circle cx="18" cy="17" r="2.5" stroke="currentColor" strokeWidth="1.3"/>
-      <path d="M11 7.5L4.5 14.5M11 7.5L17.5 14.5M4.5 17h13" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-    </SvgIcon>
+    <h2 style={{
+      fontSize: 'clamp(28px,3.6vw,46px)', fontWeight: 700, letterSpacing: '-1.4px', lineHeight: 1.1,
+      margin: center ? '0 auto 16px' : '0 0 16px', maxWidth, color: 'var(--shell-text-strong)',
+      textAlign: center ? 'center' : 'left',
+    }}>
+      {children}
+    </h2>
   );
 }
 
-// ── Component ─────────────────────────────────────────────────────────────────
-export default function LandingPage() {
-  const navigate = useNavigate();
-  const goAuth     = () => navigate('/auth');
-  const goFeatures = () => navigate('/features');
-  const goAeo      = () => navigate('/aeo-geo');
-  const [rev, setRev] = useState(0);
+function Sub({ children, center, maxWidth = 560 }: { children: ReactNode; center?: boolean; maxWidth?: number }) {
+  return (
+    <p style={{
+      fontSize: 15.5, color: 'var(--shell-text-muted)', lineHeight: 1.85,
+      margin: center ? '0 auto' : 0, maxWidth, textAlign: center ? 'center' : 'left',
+    }}>
+      {children}
+    </p>
+  );
+}
+
+function Logo({ size = 30 }: { size?: number }) {
+  return (
+    <div style={{
+      width: size, height: size, borderRadius: size * .3, flexShrink: 0,
+      background: 'var(--lx-green-tint)', border: '1px solid var(--lx-green-border)',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      boxShadow: '0 0 18px var(--lx-glow-a)',
+    }}>
+      <svg width={size * .52} height={size * .52} viewBox="0 0 14 14" fill="none" style={{ color: 'var(--shell-green)' }}>
+        <path d="M7 1L13 4v6l-6 3L1 10V4L7 1z" stroke="currentColor" strokeWidth="1.2" fill="currentColor" fillOpacity=".14" />
+        <path d="M7 1v12M1 4l6 3 6-3" stroke="currentColor" strokeWidth=".8" strokeOpacity=".55" />
+      </svg>
+    </div>
+  );
+}
+
+/* ────────────────────────────────────────────────────────────────────────
+   Scroll progress + Nav
+   ──────────────────────────────────────────────────────────────────────── */
+function ScrollChrome({ onAuth, onFeatures, onAeo }: { onAuth: () => void; onFeatures: () => void; onAeo: () => void }) {
+  const [progress, setProgress] = useState(0);
+  const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
-    if (rev < TOTAL) {
-      const delay = rev < LOGS.length ? 700 : rev < LOGS.length + TASKS.length ? 550 : 800;
-      const t = setTimeout(() => setRev(r => r + 1), delay);
-      return () => clearTimeout(t);
-    } else {
-      const t = setTimeout(() => setRev(0), 4000);
-      return () => clearTimeout(t);
-    }
-  }, [rev]);
+    const onScroll = () => {
+      const h = document.documentElement;
+      const max = h.scrollHeight - h.clientHeight;
+      setProgress(max > 0 ? h.scrollTop / max : 0);
+      setScrolled(h.scrollTop > 24);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
-  const logsShown  = Math.min(rev, LOGS.length);
-  const tasksShown = Math.max(0, Math.min(rev - LOGS.length, TASKS.length));
-  const showWait   = rev >= LOGS.length + TASKS.length + 1;
+  const toRoadmap = () => document.getElementById('roadmap')?.scrollIntoView({ behavior: 'smooth' });
 
   return (
     <>
-      <style>{CSS}</style>
-      <div style={{ minHeight: '100vh', background: T.bg, color: T.textPrimary, fontFamily: '-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif', overflowX: 'hidden' }}>
+      <div className="lx-progress" style={{ transform: `scaleX(${progress})` }} />
+      <nav className={`lx-nav${scrolled ? ' scrolled' : ''}`}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
+          <Logo size={30} />
+          <span style={{ fontWeight: 700, fontSize: 14.5, letterSpacing: .4, color: 'var(--shell-text-strong)' }}>
+            AISEO<span style={{ color: 'var(--shell-green)' }}>_OS</span>
+          </span>
+        </div>
+        <div className="lx-nav-links" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <button className="lx-nav-btn" onClick={onFeatures}>Features</button>
+          <button className="lx-nav-btn" onClick={onAeo}>AEO / GEO</button>
+          <button className="lx-nav-btn" onClick={toRoadmap}>Roadmap</button>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+          <ThemeToggle />
+          <button className="lx-btn-ghost" onClick={onAuth} style={{ padding: '8px 16px', fontSize: 13 }}>Sign In</button>
+          <button className="lx-btn-primary" onClick={onAuth} style={{ padding: '9px 18px', fontSize: 13 }}>Start Free Audit</button>
+        </div>
+      </nav>
+    </>
+  );
+}
 
-        {/* ══ NAV ═══════════════════════════════════════════════════════════════ */}
-        <nav style={{ position: 'sticky', top: 0, zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 40px', height: 60, background: 'var(--lp-nav-bg)', backdropFilter: 'blur(12px)', borderBottom: `1px solid ${T.border}` }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ width: 28, height: 28, borderRadius: 7, background: 'var(--lp-green-tint-md)', border: '1px solid var(--lp-green-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-                <path d="M7 1L13 4v6l-6 3L1 10V4L7 1z" stroke={G} strokeWidth="1.2" fill="rgba(0,217,126,.15)"/>
-                <path d="M7 1v12M1 4l6 3 6-3" stroke={G} strokeWidth="0.8" strokeOpacity=".55"/>
-              </svg>
+/* ────────────────────────────────────────────────────────────────────────
+   Hero — staggered headline + live agent console + floating proof cards
+   ──────────────────────────────────────────────────────────────────────── */
+const SCAN_LINES = [
+  { tone: 'cmd', text: 'aiseo scan https://yoursite.com' },
+  { tone: 'ok', text: 'Crawled 312 pages — sitemap parsed, robots.txt respected' },
+  { tone: 'ok', text: 'Scored 11 AI-citability signals on every page' },
+  { tone: 'warn', text: '41 pages are invisible to ChatGPT & Perplexity' },
+  { tone: 'ok', text: 'Topic authority mapped across 4 strategic zones' },
+  { tone: 'run', text: 'Generating per-page fix plans + 12-week roadmap…' },
+  { tone: 'done', text: 'Strategy ready → open dashboard' },
+] as const;
+
+const TONE_STYLE: Record<string, { mark: string; color: string }> = {
+  cmd:  { mark: '$',  color: 'var(--shell-green)' },
+  ok:   { mark: '✓',  color: '#34d399' },
+  warn: { mark: '!',  color: '#fbbf24' },
+  run:  { mark: '»',  color: '#22d3ee' },
+  done: { mark: '★',  color: '#a78bfa' },
+};
+
+function AgentConsole() {
+  const [shown, setShown] = useState(0);
+
+  useEffect(() => {
+    const t = setTimeout(
+      () => setShown(s => (s >= SCAN_LINES.length ? 0 : s + 1)),
+      shown === 0 ? 900 : shown >= SCAN_LINES.length ? 4200 : 720,
+    );
+    return () => clearTimeout(t);
+  }, [shown]);
+
+  return (
+    <div className="lx-console">
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 18px', background: 'var(--lx-term-chrome)', borderBottom: '1px solid var(--lx-term-border)' }}>
+        <div style={{ display: 'flex', gap: 7 }}>
+          {['#ff5f57', '#febc2e', '#28c840'].map(c => <span key={c} style={{ width: 11, height: 11, borderRadius: '50%', background: c, opacity: .85 }} />)}
+        </div>
+        <span className="lx-mono" style={{ fontSize: 10.5, color: 'var(--lx-term-dim)', letterSpacing: 2 }}>AISEO_AGENT // LIVE</span>
+        <span className="lx-mono lx-pulse" style={{ fontSize: 10, color: 'var(--shell-green)', display: 'flex', alignItems: 'center', gap: 5 }}>
+          <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--shell-green)' }} />REC
+        </span>
+      </div>
+      <div className="lx-mono" style={{ padding: '20px 22px 24px', fontSize: 12.5, minHeight: 268, lineHeight: 2.05 }}>
+        {SCAN_LINES.slice(0, shown).map((l, i) => {
+          const s = TONE_STYLE[l.tone];
+          return (
+            <div key={i} style={{ display: 'flex', gap: 12, animation: 'lx-rise .45s cubic-bezier(.16,1,.3,1) both' }}>
+              <span style={{ color: s.color, fontWeight: 700, width: 12, flexShrink: 0 }}>{s.mark}</span>
+              <span style={{ color: l.tone === 'cmd' ? 'var(--shell-text-strong)' : 'var(--lx-term-text)', fontWeight: l.tone === 'cmd' ? 700 : 400 }}>
+                {l.text}
+              </span>
             </div>
-            <span style={{ fontWeight: 800, fontSize: 14, letterSpacing: '.5px' }}>AI_SEO_OS</span>
+          );
+        })}
+        <span className="lx-blink" style={{ color: 'var(--shell-green)' }}>▍</span>
+      </div>
+    </div>
+  );
+}
+
+function ScoreRingCard() {
+  return (
+    <div className="lx-float-card lx-float-slow" style={{ top: -34, right: -26, display: 'flex', alignItems: 'center', gap: 13 }}>
+      <svg width="58" height="58" viewBox="0 0 80 80">
+        <circle cx="40" cy="40" r="34" fill="none" stroke="var(--lx-grid-strong)" strokeWidth="7" />
+        <circle
+          className="lx-ring-anim"
+          cx="40" cy="40" r="34" fill="none" stroke="var(--shell-green)" strokeWidth="7" strokeLinecap="round"
+          strokeDasharray="214" strokeDashoffset={214 * (1 - 0.82)} transform="rotate(-90 40 40)"
+          style={{ filter: 'drop-shadow(0 0 6px var(--lx-glow-a))' }}
+        />
+        <text x="40" y="46" textAnchor="middle" fontSize="20" fontWeight="800" fill="var(--shell-text-strong)" fontFamily="'Space Grotesk',sans-serif">82</text>
+      </svg>
+      <div>
+        <div className="lx-mono" style={{ fontSize: 9.5, letterSpacing: 1.8, color: 'var(--shell-text-faint)', marginBottom: 4 }}>AEO SCORE</div>
+        <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--shell-text-strong)' }}>Highly Citable</div>
+        <div style={{ fontSize: 11, color: '#34d399', fontWeight: 600 }}>▲ +27 this month</div>
+      </div>
+    </div>
+  );
+}
+
+function CitedToast() {
+  return (
+    <div className="lx-float-card lx-float-alt" style={{ bottom: -30, left: -30, display: 'flex', alignItems: 'center', gap: 11 }}>
+      <div style={{
+        width: 34, height: 34, borderRadius: 10, flexShrink: 0,
+        background: 'var(--lx-green-tint)', border: '1px solid var(--lx-green-border)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+      }}>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+          <path d="M3 8.5l3.5 3.5L13 5" stroke="var(--shell-green)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </div>
+      <div>
+        <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--shell-text-strong)' }}>Cited in Perplexity</div>
+        <div className="lx-mono" style={{ fontSize: 10, color: 'var(--shell-text-faint)', marginTop: 2 }}>/blog/best-practices · just now</div>
+      </div>
+    </div>
+  );
+}
+
+function OrbitField() {
+  const engines = [
+    { label: 'GPT', ring: 0, dur: 26, start: 0 },
+    { label: 'PPLX', ring: 0, dur: 26, start: 180 },
+    { label: 'GEM', ring: 1, dur: 38, start: 90 },
+    { label: 'AIO', ring: 1, dur: 38, start: 270 },
+  ];
+  const ringSize = [430, 560];
+  return (
+    <div className="lx-orbit-field" aria-hidden>
+      {ringSize.map(s => <div key={s} className="lx-orbit-ring" style={{ width: s, height: s }} />)}
+      {engines.map(e => (
+        <div key={e.label} style={{ position: 'absolute', width: ringSize[e.ring], height: ringSize[e.ring] }}>
+          <div className="lx-orbit-spin" style={{ animationDuration: `${e.dur}s`, transform: `rotate(${e.start}deg)` }}>
+            <div className="lx-orbit-node" style={{ top: -15, left: '50%', marginLeft: -15 }}>
+              <span className="lx-mono" style={{ fontSize: 7.5, fontWeight: 700, color: 'var(--shell-green)', letterSpacing: .5 }}>{e.label}</span>
+            </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-            <button onClick={goFeatures} className="lp-nav-btn">Features</button>
-            <button onClick={goAeo}      className="lp-nav-btn">AEO / GEO</button>
-            <button className="lp-nav-btn">Roadmap</button>
-            <div style={{ width: 1, height: 20, background: T.border, margin: '0 10px' }} />
-            <ThemeToggle />
-            <button onClick={goAuth} className="lp-ghost" style={{ padding: '7px 16px', fontSize: 13, borderRadius: 8, marginLeft: 6 }}>Sign In</button>
-            <button onClick={goAuth} className="lp-cta"   style={{ padding: '8px 20px', fontSize: 13, borderRadius: 8, marginLeft: 6 }}>Start Free Audit</button>
-          </div>
-        </nav>
+        </div>
+      ))}
+    </div>
+  );
+}
 
-        {/* ══ HERO ══════════════════════════════════════════════════════════════ */}
-        <section style={{ ...W, padding: '80px 40px 72px', display: 'flex', alignItems: 'center', gap: 56, minHeight: 'calc(100vh - 60px)', boxSizing: 'border-box' }}>
-          <div style={{ flex: '0 0 500px', minWidth: 0 }}>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, background: 'var(--lp-green-tint)', border: '1px solid var(--lp-green-border)', borderRadius: 6, padding: '5px 12px', fontSize: 11, fontWeight: 700, color: T.green, letterSpacing: '1.5px', marginBottom: 28, fontFamily: 'monospace' }}>
-              <div className="lp-dot-pulse" style={{ width: 6, height: 6, borderRadius: '50%', background: T.green }} />
-              AEO + GEO · AI OVERVIEW OPTIMIZATION
-            </div>
+function Hero({ onAuth }: { onAuth: () => void }) {
+  const line1 = 'The SEO engine'.split(' ');
+  const line2 = 'built for AI answers.'.split(' ');
+  let w = 0;
+  const word = (text: string, grad = false) => {
+    w += 1;
+    return (
+      <span key={`${text}-${w}`} className={`lx-hero-word${grad ? ' lx-grad-text' : ''}`} style={{ animationDelay: `${120 + w * 90}ms`, marginRight: '0.26em' }}>
+        {text}
+      </span>
+    );
+  };
 
-            <h1 style={{ fontSize: 'clamp(44px,4.5vw,64px)', fontWeight: 900, lineHeight: 1.05, letterSpacing: '-2.5px', margin: '0 0 22px', color: T.textStrong }}>
-              The SEO platform<br />built for AI search.
-            </h1>
+  return (
+    <section style={{ position: 'relative', paddingTop: 158, overflow: 'hidden' }}>
+      {/* background field */}
+      <div className="lx-orb lx-orb-a" style={{ width: 560, height: 560, top: -180, left: -140 }} />
+      <div className="lx-orb lx-orb-b" style={{ width: 480, height: 480, top: 60, right: -160 }} />
+      <div className="lx-orb lx-orb-c" style={{ width: 420, height: 420, bottom: -200, left: '38%' }} />
+      <div className="lx-gridbg" />
 
-            <p style={{ fontSize: 16, color: T.textSecondary, lineHeight: 1.85, maxWidth: 460, margin: '0 0 36px' }}>
-              AISEO crawls your website, audits every page for AI citability, maps content gaps across five dimensions, and delivers a structured strategy to get cited in ChatGPT, Perplexity, and Google AI Overviews.
-            </p>
-
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 32 }}>
-              <button onClick={goAuth} className="lp-cta"   style={{ padding: '14px 30px', fontSize: 15, borderRadius: 10 }}>Run Free Audit →</button>
-              <button onClick={goAuth} className="lp-ghost" style={{ padding: '14px 24px', fontSize: 15, borderRadius: 10 }}>Sign In</button>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' }}>
-              {['GPT-4o', 'DataForSEO', 'pgvector', 'Tavily'].map((t, i) => (
-                <span key={t} style={{ fontSize: 12, color: T.textFaint, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  {i > 0 && <span style={{ margin: '0 8px', opacity: .5 }}>·</span>}
-                  {t}
-                </span>
-              ))}
-            </div>
+      <div className="lx-hero-grid" style={{ ...WRAP, padding: '0 28px 96px', display: 'grid', gridTemplateColumns: '1.02fr .98fr', gap: 64, alignItems: 'center', position: 'relative' }}>
+        {/* left — copy */}
+        <div>
+          <div className="lx-badge lx-mono" style={{ marginBottom: 30 }}>
+            <span className="lx-badge-dot" />
+            AEO + GEO · ANSWER ENGINE OPTIMIZATION
           </div>
 
-          {/* Terminal — themed via --lp-term-* CSS variables */}
-          <div style={{ flex: 1, minWidth: 0, background: 'var(--lp-term-bg)', border: '1px solid var(--lp-term-border)', borderRadius: 14, overflow: 'hidden', boxShadow: 'var(--lp-term-shadow)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '11px 16px', background: 'var(--lp-term-chrome)', borderBottom: '1px solid var(--lp-term-divider)' }}>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {['#ef4444','#f59e0b','#22c55e'].map(c => <div key={c} style={{ width: 11, height: 11, borderRadius: '50%', background: c, opacity: .75 }} />)}
-              </div>
-              <span style={{ fontFamily: 'monospace', fontSize: 11, color: 'var(--lp-term-label)', letterSpacing: '1.5px' }}>AGENT_CONSOLE_V4.0</span>
-              <div style={{ width: 48 }} />
-            </div>
-            <div style={{ padding: '20px 22px', fontFamily: '"Courier New",Courier,monospace', fontSize: 13, minHeight: 290, lineHeight: 1.6 }}>
-              {LOGS.slice(0, logsShown).map((l, i) => (
-                <div key={i} style={{ display: 'flex', gap: 10, marginBottom: 5 }}>
-                  <span style={{ color: 'var(--lp-term-ts)', flexShrink: 0 }}>{l.ts}</span>
-                  <span style={{ color: l.lc, fontWeight: 700, width: 34, flexShrink: 0 }}>{l.label}</span>
-                  <span style={{ color: 'var(--lp-term-msg)' }}>{l.msg}</span>
-                </div>
-              ))}
-              {tasksShown > 0 && (
-                <div style={{ margin: '14px 0', borderLeft: '2px solid var(--lp-term-indent)', paddingLeft: 12 }}>
-                  {TASKS.slice(0, tasksShown).map((name, i) => {
-                    const isLast = i === tasksShown - 1;
-                    const isDone = !isLast || showWait;
-                    return (
-                      <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 6px', fontSize: 12 }}>
-                        <span style={{ color: 'var(--lp-term-task)' }}>{name}</span>
-                        {isDone
-                          ? <span style={{ color: 'var(--shell-green)', fontWeight: 700, flexShrink: 0 }}>DONE</span>
-                          : <span style={{ color: 'var(--lp-term-proc)', flexShrink: 0 }}>Processing...</span>}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-              {showWait && (
-                <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 4 }}>
-                  <span style={{ color: 'var(--lp-term-ts)', flexShrink: 0 }}>[08:42:20]</span>
-                  <span style={{ color: '#f97316', fontWeight: 700, width: 34, flexShrink: 0 }}>WAIT</span>
-                  <span style={{ color: 'var(--lp-term-msg)' }}>Awaiting approval for 12 canonical redirects</span>
-                  <span className="lp-cursor" style={{ color: 'var(--shell-green)', marginLeft: 2 }}>█</span>
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
+          <h1 style={{ fontSize: 'clamp(42px,5vw,68px)', fontWeight: 700, lineHeight: 1.04, letterSpacing: '-2.6px', margin: '0 0 26px', color: 'var(--shell-text-strong)' }}>
+            <span style={{ display: 'block' }}>{line1.map(t => word(t))}</span>
+            <span style={{ display: 'block' }}>{line2.map(t => word(t, true))}</span>
+          </h1>
 
-        {/* ══ STAT STRIP ════════════════════════════════════════════════════════ */}
-        <div style={{ borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}`, background: 'var(--lp-alt-bg)' }}>
-          <div style={{ maxWidth: 1160, margin: '0 auto', padding: '0 40px', display: 'flex', flexWrap: 'wrap' }}>
-            {[
-              { val: '500+', label: 'Pages crawled per run' },
-              { val: '11',   label: 'AI citability signals scored' },
-              { val: '3',    label: 'Automated pipeline phases' },
-              { val: '7',    label: 'Dashboard intelligence tabs' },
-            ].map((s, i) => (
-              <div key={s.label} style={{ flex: 1, minWidth: 160, padding: '28px 24px', borderRight: i < 3 ? `1px solid ${T.border}` : 'none' }}>
-                <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-1.5px', marginBottom: 4, color: T.textStrong }}>{s.val}</div>
-                <div style={{ fontSize: 12, color: T.textMuted }}>{s.label}</div>
-              </div>
+          <p style={{ fontSize: 16.5, color: 'var(--shell-text-muted)', lineHeight: 1.9, maxWidth: 470, margin: '0 0 38px', animation: 'lx-rise 1s cubic-bezier(.16,1,.3,1) both .75s' }}>
+            Google ranks pages. AI engines pick answers. AISEO crawls your site, scores every page on
+            11 citability signals, finds the gaps your competitors own — and ships a strategy that gets you
+            cited in <strong style={{ color: 'var(--shell-text-secondary)' }}>ChatGPT, Perplexity, and Google AI Overviews</strong>.
+          </p>
+
+          <div style={{ display: 'flex', gap: 13, flexWrap: 'wrap', marginBottom: 36, animation: 'lx-rise 1s cubic-bezier(.16,1,.3,1) both .9s' }}>
+            <button className="lx-btn-primary" onClick={onAuth} style={{ padding: '15px 32px', fontSize: 15 }}>
+              Run Free Audit&nbsp;&nbsp;→
+            </button>
+            <button className="lx-btn-ghost" onClick={() => document.getElementById('pipeline')?.scrollIntoView({ behavior: 'smooth' })} style={{ padding: '15px 26px', fontSize: 15 }}>
+              See how it works
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', gap: 9, flexWrap: 'wrap', animation: 'lx-fade 1.4s ease both 1.2s' }}>
+            {['ChatGPT', 'Perplexity', 'Gemini', 'AI Overviews', 'Copilot'].map(e => (
+              <span key={e} className="lx-chip">
+                <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--shell-green)' }} />
+                {e}
+              </span>
             ))}
           </div>
         </div>
 
-        {/* ══ THE AEO SHIFT ═════════════════════════════════════════════════════ */}
-        <section style={W}>
-          <Tag>[01] THE SHIFT</Tag>
-          <h2 style={{ fontSize: 'clamp(26px,3.5vw,44px)', fontWeight: 800, letterSpacing: '-1px', margin: '0 0 16px', maxWidth: 600, color: T.textStrong }}>
-            Ranking in AI search requires a different playbook.
-          </h2>
-          <p style={{ fontSize: 15, color: T.textMuted, lineHeight: 1.85, maxWidth: 580, margin: '0 0 52px' }}>
-            Google AI Overviews, ChatGPT, and Perplexity answer queries directly from your content — or your competitors'. Being indexed is no longer enough. You need to be <span style={{ color: T.textSecondary, fontWeight: 600 }}>cited</span>.
-          </p>
+        {/* right — console + orbits + floating proof */}
+        <div style={{ position: 'relative', animation: 'lx-rise 1.1s cubic-bezier(.16,1,.3,1) both .5s' }}>
+          <OrbitField />
+          <div style={{ position: 'relative' }}>
+            <AgentConsole />
+            <ScoreRingCard />
+            <CitedToast />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))', gap: 14, marginBottom: 48 }}>
-            {[
-              { label: 'Google AI Overviews', dot: '#4285F4', pct: '40%',  stat: 'of searches trigger an AI Overview',    desc: 'Synthesizes top-ranking pages into a single answer. Pages not structured for citation don\'t appear — regardless of ranking position.' },
-              { label: 'ChatGPT + Browse',    dot: '#10A37F', pct: '100M+', stat: 'daily users asking domain questions',    desc: 'GPT-4o cites sources directly. Without FAQ schema, answer-first structure, and E-E-A-T signals, your pages are invisible to the model.' },
-              { label: 'Perplexity AI',       dot: '#20B2AA', pct: '15M+',  stat: 'monthly users expecting cited answers', desc: 'Perplexity rewards factual density, clear authorship, and structured data — the exact signals AISEO audits and improves per page.' },
-            ].map(c => (
-              <div key={c.label} className="lp-card">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-                  <div style={{ width: 8, height: 8, borderRadius: '50%', background: c.dot }} />
-                  <span style={{ fontSize: 13, fontWeight: 600, color: T.textSecondary }}>{c.label}</span>
-                </div>
-                <p style={{ fontSize: 13, color: T.textMuted, lineHeight: 1.75, margin: '0 0 20px' }}>{c.desc}</p>
-                <div style={{ borderTop: `1px solid ${T.border}`, paddingTop: 16 }}>
-                  <div style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-1px', marginBottom: 4, color: T.textStrong }}>{c.pct}</div>
-                  <div style={{ fontSize: 11, color: T.textFaint }}>{c.stat}</div>
-                </div>
+/* ────────────────────────────────────────────────────────────────────────
+   Marquee + animated stats
+   ──────────────────────────────────────────────────────────────────────── */
+function Marquee() {
+  const items = [
+    'ANSWER-FIRST STRUCTURE', 'FAQ SCHEMA', 'E-E-A-T SIGNALS', 'ZONE MATRIX', 'CITATION GAPS',
+    'PGVECTOR EMBEDDINGS', 'TOPICAL AUTHORITY', 'ZERO-CLICK RISK', 'KEYWORD INTELLIGENCE',
+    '12-WEEK ROADMAP', 'INTERNAL LINK GRAPH', 'ENTITY COVERAGE',
+  ];
+  const row = [...items, ...items];
+  return (
+    <div className="lx-marquee">
+      <div className="lx-marquee-track">
+        {row.map((t, i) => (
+          <span key={i} className="lx-mono" style={{ fontSize: 11.5, letterSpacing: 2.4, color: 'var(--shell-text-faint)', display: 'flex', alignItems: 'center', gap: 56, whiteSpace: 'nowrap' }}>
+            {t}
+            <span style={{ color: 'var(--shell-green)', fontSize: 9 }}>◆</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Stats() {
+  const stats = [
+    { to: 500, suffix: '+', label: 'Pages crawled per run' },
+    { to: 11, suffix: '', label: 'AI citability signals scored' },
+    { to: 4, suffix: '', label: 'Strategic AEO zones mapped' },
+    { to: 12, suffix: 'wk', label: 'Keyword-backed content roadmap' },
+  ];
+  return (
+    <div style={{ background: 'var(--lx-bg-alt)', borderBottom: '1px solid var(--lx-card-border)' }}>
+      <div style={{ maxWidth: 1180, margin: '0 auto', padding: '0 28px', display: 'flex', flexWrap: 'wrap' }}>
+        {stats.map((s, i) => (
+          <Reveal key={s.label} delay={i * 120} style={{ flex: 1, minWidth: 180 }}>
+            <div style={{ padding: '38px 26px', borderRight: i < stats.length - 1 ? '1px solid var(--lx-card-border)' : 'none' }}>
+              <div style={{ fontSize: 40, fontWeight: 700, letterSpacing: '-2px', color: 'var(--shell-text-strong)', marginBottom: 6 }}>
+                <CountUp to={s.to} suffix={s.suffix} />
               </div>
-            ))}
-          </div>
-
-          <div style={{ background: 'var(--lp-green-tint)', border: '1px solid var(--lp-green-border)', borderRadius: 14, padding: '22px 26px', display: 'flex', alignItems: 'center', gap: 16 }}>
-            <div style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--lp-green-tint-md)', border: '1px solid var(--lp-green-border)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <path d="M8 1.5L14 5v6l-6 3.5L2 11V5L8 1.5z" stroke={G} strokeWidth="1.2" fill="rgba(0,217,126,.12)"/>
-                <circle cx="8" cy="8" r="2" fill={G}/>
-              </svg>
+              <div className="lx-mono" style={{ fontSize: 11, letterSpacing: 1, color: 'var(--shell-text-muted)' }}>{s.label.toUpperCase()}</div>
             </div>
-            <p style={{ margin: 0, fontSize: 14, color: T.textSecondary, lineHeight: 1.7 }}>
-              <span style={{ color: T.green, fontWeight: 600 }}>AISEO surfaces exactly why AI skips your content</span> — and generates a per-page fix plan covering schema, structure, author signals, and content format for every page under 70.
-            </p>
-          </div>
-        </section>
+          </Reveal>
+        ))}
+      </div>
+    </div>
+  );
+}
 
-        {/* ══ HOW IT WORKS ══════════════════════════════════════════════════════ */}
-        <section style={{ background: 'var(--lp-alt-bg)', borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}` }}>
-          <div style={W}>
-            <Tag>[02] HOW IT WORKS</Tag>
-            <h2 style={{ fontSize: 'clamp(26px,3.5vw,44px)', fontWeight: 800, letterSpacing: '-1px', margin: '0 0 12px', color: T.textStrong }}>
-              Three phases. One complete AEO strategy.
-            </h2>
-            <p style={{ fontSize: 15, color: T.textMuted, margin: '0 0 52px', maxWidth: 520, lineHeight: 1.85 }}>
-              Drop your URL. The pipeline runs automatically — no configuration, no integrations, no manual work required.
-            </p>
+/* ────────────────────────────────────────────────────────────────────────
+   [01] The shift
+   ──────────────────────────────────────────────────────────────────────── */
+function ShiftSection() {
+  const cards = [
+    { label: 'Google AI Overviews', dot: '#4285F4', pct: '40%', stat: 'of searches now trigger an AI Overview', desc: 'One synthesized answer replaces ten blue links. Pages that aren\'t structured for citation simply don\'t appear — no matter how well they rank.' },
+    { label: 'ChatGPT + Search', dot: '#10A37F', pct: '100M+', stat: 'daily users asking buying questions', desc: 'ChatGPT cites sources directly. Without answer-first structure, FAQ schema, and author signals, your pages are invisible to the model.' },
+    { label: 'Perplexity', dot: '#20B2AA', pct: '15M+', stat: 'monthly users expecting cited answers', desc: 'Perplexity rewards factual density, clear authorship, and structured data — exactly the signals AISEO audits and fixes on every page.' },
+  ];
+  return (
+    <section style={{ ...WRAP, position: 'relative' }}>
+      <Reveal>
+        <SectionTag>[01] // THE SHIFT</SectionTag>
+        <H2>Search didn't die.<br />It started <span className="lx-grad-text">answering back.</span></H2>
+        <Sub>AI engines answer queries directly from your content — or your competitors'. Being indexed is no
+        longer the game. Being <strong style={{ color: 'var(--shell-text-secondary)' }}>cited</strong> is.</Sub>
+      </Reveal>
 
-            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-              {[
-                { phase: '01', label: 'Phase 1', title: 'Crawl',    phaseColor: '#22d3ee', rgb: '34,211,238',
-                  desc: 'BFS deep crawler discovers every page on your domain. Respects robots.txt, parses sitemaps, and extracts full body text, headings, metadata, and publishing signals.',
-                  items: ['BFS traversal · robots.txt compliance', 'Sitemap parsing + URL normalisation', 'Full content + metadata extraction', 'Page type, funnel stage + intent detection'] },
-                { phase: '02', label: 'Phase 2', title: 'Analyse',  phaseColor: '#00d97e', rgb: '0,217,126',
-                  desc: 'Every page is scored across 11 AI citability signals, E-E-A-T audited, and embedded into pgvector. A GPT-4o call builds a full business intelligence profile.',
-                  items: ['11-signal citability scoring (0–100)', 'E-E-A-T audit + zero-click risk rating', 'GPT-4o business profile + entity map', '1536D pgvector embeddings for semantic search'] },
-                { phase: '03', label: 'Phase 3', title: 'Strategy', phaseColor: '#a78bfa', rgb: '167,139,250',
-                  desc: 'Authority scoring, zone classification, and a live Tavily web research agent build the complete strategy — published as a 12-week keyword-backed content roadmap.',
-                  items: ['AEO Zone Matrix + topical authority scores', 'AI Citation + Click-Worthy gap detection', 'Tavily-powered SEO strategy research agent', '12-week DataForSEO keyword-backed roadmap'] },
-              ].map(p => (
-                <div key={p.phase} className="lp-phase-card">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 22 }}>
-                    <div style={{ width: 32, height: 32, borderRadius: 8, background: `rgba(${p.rgb},.1)`, border: `1px solid rgba(${p.rgb},.28)`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <span style={{ fontFamily: 'monospace', fontSize: 11, color: p.phaseColor, fontWeight: 700 }}>{p.phase}</span>
-                    </div>
-                    <span style={{ fontSize: 10, color: p.phaseColor, fontFamily: 'monospace', letterSpacing: '1.5px' }}>{p.label.toUpperCase()}</span>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(290px,1fr))', gap: 16, margin: '52px 0 40px' }}>
+        {cards.map((c, i) => (
+          <Reveal key={c.label} delay={i * 140}>
+            <div className="lx-card" onMouseMove={trackSpot} style={{ height: '100%', boxSizing: 'border-box' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 16 }}>
+                <span style={{ width: 9, height: 9, borderRadius: '50%', background: c.dot, boxShadow: `0 0 10px ${c.dot}` }} />
+                <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--shell-text-secondary)' }}>{c.label}</span>
+              </div>
+              <p style={{ fontSize: 13.5, color: 'var(--shell-text-muted)', lineHeight: 1.8, margin: '0 0 22px' }}>{c.desc}</p>
+              <div style={{ borderTop: '1px solid var(--lx-card-border)', paddingTop: 18 }}>
+                <div style={{ fontSize: 30, fontWeight: 700, letterSpacing: '-1.2px', color: 'var(--shell-text-strong)', marginBottom: 4 }}>{c.pct}</div>
+                <div className="lx-mono" style={{ fontSize: 10.5, color: 'var(--shell-text-faint)', letterSpacing: .6 }}>{c.stat.toUpperCase()}</div>
+              </div>
+            </div>
+          </Reveal>
+        ))}
+      </div>
+
+      <Reveal delay={120}>
+        <div style={{
+          background: 'var(--lx-green-tint)', border: '1px solid var(--lx-green-border)', borderRadius: 16,
+          padding: '22px 26px', display: 'flex', alignItems: 'center', gap: 18,
+        }}>
+          <Logo size={40} />
+          <p style={{ margin: 0, fontSize: 14.5, color: 'var(--shell-text-secondary)', lineHeight: 1.75 }}>
+            <span style={{ color: 'var(--shell-green)', fontWeight: 700 }}>AISEO shows you exactly why AI skips your content</span> — then
+            generates a per-page fix plan covering schema, structure, authorship, and format for every page that scores under 70.
+          </p>
+        </div>
+      </Reveal>
+    </section>
+  );
+}
+
+/* ────────────────────────────────────────────────────────────────────────
+   [02] Pipeline — three connected phases
+   ──────────────────────────────────────────────────────────────────────── */
+function PipelineSection() {
+  const phases = [
+    {
+      n: '01', title: 'Crawl', color: '#22d3ee', rgb: '34,211,238',
+      desc: 'A BFS deep crawler maps every page on your domain — content, headings, metadata, schema, publishing signals. Zero configuration.',
+      items: ['500+ pages per run, robots.txt respected', 'Sitemap parsing + URL normalisation', 'Page type, funnel stage & intent detection'],
+    },
+    {
+      n: '02', title: 'Analyse', color: '#00d97e', rgb: '0,217,126',
+      desc: 'Every page is scored on 11 AI-citability signals, E-E-A-T audited, and embedded into a 1536-dimension vector space.',
+      items: ['Citability score 0–100 per page', 'E-E-A-T audit + zero-click risk rating', 'Business intelligence profile via GPT-4o'],
+    },
+    {
+      n: '03', title: 'Strategize', color: '#a78bfa', rgb: '167,139,250',
+      desc: 'Authority scoring, zone classification, and live web research compile into a 12-week keyword-backed content roadmap.',
+      items: ['AEO Zone Matrix + topical authority', 'Signal-validated content gap detection', '12-week roadmap with writer briefs'],
+    },
+  ];
+  return (
+    <section id="pipeline" style={{ background: 'var(--lx-bg-alt)', borderTop: '1px solid var(--lx-card-border)', borderBottom: '1px solid var(--lx-card-border)', position: 'relative', overflow: 'hidden' }}>
+      <div className="lx-orb lx-orb-b" style={{ width: 460, height: 460, top: -200, right: '20%', opacity: .6 }} />
+      <div style={WRAP}>
+        <Reveal>
+          <SectionTag>[02] // THE PIPELINE</SectionTag>
+          <H2>Drop a URL.<br />The agent does the rest.</H2>
+          <Sub>Three autonomous phases run back-to-back — no setup, no integrations, no manual tagging.
+          Re-crawls keep everything fresh automatically.</Sub>
+        </Reveal>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))', gap: 0, marginTop: 60, alignItems: 'stretch' }}>
+          {phases.map((p, i) => (
+            <div key={p.n} style={{ display: 'flex', flexDirection: 'column' }}>
+              {/* connector row */}
+              <div style={{ display: 'flex', alignItems: 'center', marginBottom: 26 }}>
+                <Reveal delay={i * 200} dir="scale">
+                  <div style={{
+                    width: 52, height: 52, borderRadius: 15, flexShrink: 0,
+                    background: `rgba(${p.rgb},.1)`, border: `1px solid rgba(${p.rgb},.35)`,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    boxShadow: `0 0 24px rgba(${p.rgb},.18)`,
+                  }}>
+                    <span className="lx-mono" style={{ fontSize: 15, fontWeight: 700, color: p.color }}>{p.n}</span>
                   </div>
-                  <h3 style={{ fontSize: 22, fontWeight: 800, margin: '0 0 12px', letterSpacing: '-.5px', color: T.textStrong }}>{p.title}</h3>
-                  <p style={{ fontSize: 13, color: T.textMuted, lineHeight: 1.8, margin: '0 0 22px' }}>{p.desc}</p>
-                  <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 9 }}>
+                </Reveal>
+                {i < phases.length - 1 && <div className="lx-pipe-line" style={{ flex: 1, margin: '0 14px' }} />}
+                {i === phases.length - 1 && <div style={{ flex: 1 }} />}
+              </div>
+
+              <Reveal delay={i * 200 + 120} style={{ flex: 1, display: 'flex' }}>
+                <div className="lx-card" onMouseMove={trackSpot} style={{ marginRight: i < phases.length - 1 ? 18 : 0, flex: 1, boxSizing: 'border-box' }}>
+                  <h3 style={{ fontSize: 21, fontWeight: 700, margin: '0 0 12px', letterSpacing: '-.5px', color: 'var(--shell-text-strong)' }}>{p.title}</h3>
+                  <p style={{ fontSize: 13.5, color: 'var(--shell-text-muted)', lineHeight: 1.8, margin: '0 0 20px' }}>{p.desc}</p>
+                  <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     {p.items.map(item => (
-                      <li key={item} style={{ display: 'flex', alignItems: 'flex-start', gap: 9, fontSize: 12, color: T.textSecondary }}>
-                        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ marginTop: 1, flexShrink: 0 }}>
-                          <path d="M2 6l3 3 5-5" stroke={p.phaseColor} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
+                      <li key={item} style={{ display: 'flex', alignItems: 'flex-start', gap: 9, fontSize: 12.5, color: 'var(--shell-text-secondary)' }}>
+                        <svg width="13" height="13" viewBox="0 0 12 12" fill="none" style={{ marginTop: 2, flexShrink: 0 }}>
+                          <path d="M2 6l3 3 5-5" stroke={p.color} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
                         </svg>
                         {item}
                       </li>
                     ))}
                   </ul>
                 </div>
-              ))}
+              </Reveal>
             </div>
-          </div>
-        </section>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
 
-        {/* ══ AEO CITABILITY SCORING ════════════════════════════════════════════ */}
-        <section style={W}>
-          <div style={{ display: 'flex', gap: 64, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-            <div style={{ flex: '0 0 360px', minWidth: 0 }}>
-              <Tag>[03] AEO CITABILITY</Tag>
-              <h2 style={{ fontSize: 'clamp(24px,3vw,38px)', fontWeight: 800, letterSpacing: '-.8px', margin: '0 0 16px', color: T.textStrong }}>
-                Every page scored across 11 AI citation signals.
-              </h2>
-              <p style={{ fontSize: 14, color: T.textMuted, lineHeight: 1.85, margin: '0 0 28px' }}>
-                AISEO scores every crawled page on the exact signals that determine whether AI models cite, summarize, or skip it. Pages under 70 receive an AI-generated fix plan with copy-paste schema examples.
-              </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
-                {[
-                  { band: 'Highly Citable',    range: '≥ 80',  color: '#4ade80' },
-                  { band: 'Partially Citable', range: '55–79', color: '#fbbf24' },
-                  { band: 'Needs Work',        range: '30–54', color: '#f97316' },
-                  { band: 'Not AI-Ready',      range: '< 30',  color: '#f87171' },
-                ].map(b => (
-                  <div key={b.band} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div style={{ width: 8, height: 8, borderRadius: '50%', background: b.color, flexShrink: 0 }} />
-                    <span style={{ fontSize: 13, color: T.textSecondary, flex: 1 }}>{b.band}</span>
-                    <span style={{ fontSize: 11, color: T.textFaint, fontFamily: 'monospace' }}>{b.range}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
+/* ────────────────────────────────────────────────────────────────────────
+   [03] Citability scoring — bars animate in on scroll
+   ──────────────────────────────────────────────────────────────────────── */
+const SIGNALS = [
+  { signal: 'Answer-first opening paragraph', pts: 15, max: 15 },
+  { signal: 'FAQ schema markup', pts: 15, max: 15 },
+  { signal: 'Article / HowTo schema', pts: 8, max: 10 },
+  { signal: 'Question-style headings', pts: 9, max: 10 },
+  { signal: 'Citable block structure', pts: 8, max: 10 },
+  { signal: 'Author byline present', pts: 10, max: 10 },
+  { signal: 'Original data or statistics', pts: 7, max: 10 },
+  { signal: 'Word count in optimal range', pts: 5, max: 5 },
+  { signal: 'Authority outbound links', pts: 3, max: 5 },
+  { signal: 'Freshness (< 12 months)', pts: 0, max: 5 },
+  { signal: 'Meta description quality', pts: 2, max: 5 },
+];
 
-            <div style={{ flex: 1, minWidth: 280 }}>
-              <div style={{ background: 'var(--lp-score-bg)', border: `1px solid ${T.borderStrong}`, borderRadius: 16, overflow: 'hidden' }}>
-                <div style={{ padding: '15px 20px', borderBottom: `1px solid ${T.border}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: 12, color: T.textFaint, fontFamily: 'monospace' }}>yoursite.com/blog/best-practices</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: 22, fontWeight: 800, color: T.green }}>82</span>
-                    <span style={{ fontSize: 10, padding: '3px 8px', background: 'rgba(74,222,128,.1)', border: '1px solid rgba(74,222,128,.25)', borderRadius: 5, color: '#4ade80', fontWeight: 700 }}>Highly Citable</span>
-                  </div>
-                </div>
-                <div style={{ padding: '6px 20px 14px' }}>
-                  {[
-                    { signal: 'Answer-first opening paragraph', pts: 15, max: 15 },
-                    { signal: 'FAQ schema markup',              pts: 15, max: 15 },
-                    { signal: 'Article / HowTo schema',         pts:  8, max: 10 },
-                    { signal: 'Question-style headings',        pts:  9, max: 10 },
-                    { signal: 'Citable block structure',        pts:  8, max: 10 },
-                    { signal: 'Author byline present',          pts: 10, max: 10 },
-                    { signal: 'Original data or statistics',    pts:  7, max: 10 },
-                    { signal: 'Word count in 600–2500 range',   pts:  5, max:  5 },
-                    { signal: 'Authority outbound links',       pts:  3, max:  5 },
-                    { signal: 'Freshness (published < 12 mo)',  pts:  0, max:  5 },
-                    { signal: 'Meta description present',       pts:  2, max:  5 },
-                  ].map(s => (
-                    <div key={s.signal} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: `1px solid var(--lp-score-row)` }}>
-                      <span style={{ flex: 1, fontSize: 11, color: T.textMuted }}>{s.signal}</span>
-                      <div style={{ width: 72, height: 3, background: T.border, borderRadius: 2, overflow: 'hidden', flexShrink: 0 }}>
-                        <div style={{ width: `${(s.pts / s.max) * 100}%`, height: '100%', background: s.pts === s.max ? G : s.pts >= s.max * 0.6 ? '#fbbf24' : '#f87171', borderRadius: 2 }} />
-                      </div>
-                      <span style={{ fontSize: 11, fontFamily: 'monospace', color: s.pts === s.max ? T.green : T.textFaint, width: 28, textAlign: 'right' as const, flexShrink: 0 }}>{s.pts}/{s.max}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* ══ AEO ZONE MATRIX ═══════════════════════════════════════════════════ */}
-        <section style={{ background: 'var(--lp-alt-bg)', borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}` }}>
-          <div style={W}>
-            <div style={{ textAlign: 'center', marginBottom: 52 }}>
-              <Tag>[04] AEO ZONE MATRIX</Tag>
-              <h2 style={{ fontSize: 'clamp(26px,3.5vw,44px)', fontWeight: 800, letterSpacing: '-1px', margin: '0 auto 16px', maxWidth: 560, color: T.textStrong }}>
-                Every topic cluster mapped to one of four strategic zones.
-              </h2>
-              <p style={{ fontSize: 15, color: T.textMuted, margin: '0 auto', maxWidth: 500, lineHeight: 1.85 }}>
-                Coverage vs. AI answerability — the matrix tells you exactly where to build, protect, and cut.
-              </p>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, maxWidth: 860, margin: '0 auto' }}>
-              {[
-                { zone: 'A', name: 'CITED',          hiCov: true,  aiCites: true,  color: '#00d97e', rgb: '0,217,126',   action: 'Maintain and optimise for citation frequency' },
-                { zone: 'B', name: 'PROTECT CLICKS', hiCov: true,  aiCites: false, color: '#fbbf24', rgb: '251,191,36',  action: 'Add unique data and stats AI cannot replicate' },
-                { zone: 'C', name: 'SKIP / REBUILD', hiCov: false, aiCites: false, color: '#f87171', rgb: '248,113,113', action: 'Consolidate thin content and pivot to gaps' },
-                { zone: 'D', name: 'OPPORTUNITY ★',  hiCov: false, aiCites: true,  color: '#a78bfa', rgb: '167,139,250', action: 'Build content fast — highest-leverage zone' },
-              ].map(z => (
-                <div key={z.zone} className="lp-zone-card">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-                    <div style={{ width: 32, height: 32, borderRadius: 8, background: `rgba(${z.rgb},.12)`, border: `1.5px solid rgba(${z.rgb},.32)`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <span style={{ fontSize: 14, fontWeight: 800, color: z.color }}>{z.zone}</span>
-                    </div>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: T.textSecondary, letterSpacing: '.06em' }}>{z.name}</span>
-                  </div>
-                  <div style={{ display: 'flex', gap: 7, marginBottom: 14, flexWrap: 'wrap' }}>
-                    {[
-                      { label: z.hiCov  ? 'HIGH COVERAGE' : 'LOW COVERAGE',  ok: z.hiCov },
-                      { label: z.aiCites ? 'AI CITES YOU' : 'AI SELF-ANSWERS', ok: z.aiCites },
-                    ].map(tag => (
-                      <span key={tag.label} style={{ fontSize: 10, padding: '2px 8px', borderRadius: 4, fontFamily: 'monospace', background: tag.ok ? 'var(--lp-green-tint)' : T.surfaceHover, color: tag.ok ? T.green : T.textMuted, border: `1px solid ${tag.ok ? 'var(--lp-green-border)' : T.border}` }}>
-                        {tag.label}
-                      </span>
-                    ))}
-                  </div>
-                  <div style={{ fontSize: 11, color: z.color, fontFamily: 'monospace', display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-                      <path d="M2 5h6M5 2l3 3-3 3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
-                    </svg>
-                    {z.action}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* ══ CAPABILITIES ══════════════════════════════════════════════════════ */}
-        <section style={W}>
-          <Tag>[05] CAPABILITIES</Tag>
-          <h2 style={{ fontSize: 'clamp(26px,3.5vw,44px)', fontWeight: 800, letterSpacing: '-1px', margin: '0 0 12px', color: T.textStrong }}>
-            A complete intelligence stack for AI-era SEO.
-          </h2>
-          <p style={{ fontSize: 15, color: T.textMuted, margin: '0 0 48px', maxWidth: 520, lineHeight: 1.85 }}>
-            Eight specialised modules run automatically across every crawl.
-          </p>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(270px,1fr))', gap: 14 }}>
+function ScoringSection() {
+  const { ref, inView } = useInView<HTMLDivElement>(0.3);
+  return (
+    <section style={{ ...WRAP, position: 'relative' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(330px,1fr))', gap: 64, alignItems: 'center' }}>
+        <Reveal dir="left">
+          <SectionTag>[03] // CITABILITY ENGINE</SectionTag>
+          <H2 maxWidth={460}>11 signals decide if AI <span className="lx-grad-text">cites you or skips you.</span></H2>
+          <Sub maxWidth={440}>Every crawled page gets scored on the exact signals answer engines use to pick sources.
+          Anything under 70 receives an AI-generated fix plan — with copy-paste schema included.</Sub>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 30 }}>
             {[
-              { Icon: IconCrawl,     title: 'Deep Crawler',    desc: '500+ pages per run. BFS traversal with robots.txt compliance, sitemap parsing, and full metadata extraction — no manual tagging.', stat: null },
-              { Icon: IconAuthority, title: 'Authority Scorer', desc: 'Coverage × Depth model scores every topic cluster. Pinpoints zones A–D so you know exactly where to invest content effort next.', stat: { label: 'AVG AUTHORITY GAIN', val: '+34 pts', pct: 70 } },
-              { Icon: IconGap,       title: 'Gap Detector',     desc: 'Five gap dimensions — subtopic, funnel, FAQ, entity, and thin cluster — plus a strategic LLM layer for AI citation and click-worthy gaps.', stat: { label: 'CONTENT RELEVANCE', val: '91.2%', pct: 91 } },
-              { Icon: IconShield,    title: 'AEO Audit',        desc: '11-signal citability score per page. E-E-A-T audit, zero-click risk, schema detection, JSON-LD generation, and per-page AI fix plans.', stat: null },
-              { Icon: IconKeyword,   title: 'Keyword Engine',   desc: 'DataForSEO integration gives real search volume, keyword difficulty (0–100), and CPC for every gap item and roadmap brief.', stat: { label: 'KEYWORD ACCURACY', val: '85.4%', pct: 85 } },
-              { Icon: IconPlan,      title: 'Content Roadmap',  desc: '12-week publishing calendar with AEO writer briefs — schema, answer-first openings, FAQ blocks, and author signal requirements per piece.', stat: null },
-              { Icon: IconLink,      title: 'Link Architect',   desc: 'Cosine similarity across 1536D pgvector embeddings surfaces every high-relevance internal linking opportunity with anchor text and reasoning.', stat: null },
-              { Icon: IconEntity,    title: 'Entity Optimiser', desc: 'Semantic coverage analysis identifies missing entities, generates sameAs links for Google Knowledge Graph, and produces homepage Organisation schema.', stat: null },
-            ].map(c => (
-              <div key={c.title} className="lp-card">
-                <div style={{ marginBottom: 14 }}><c.Icon /></div>
-                <h3 style={{ fontSize: 15, fontWeight: 700, margin: '0 0 9px', color: T.textStrong }}>{c.title}</h3>
-                <p style={{ fontSize: 13, color: T.textMuted, lineHeight: 1.78, margin: c.stat ? '0 0 18px' : '0' }}>{c.desc}</p>
-                {c.stat && (
-                  <div style={{ borderTop: `1px solid ${T.border}`, paddingTop: 14 }}>
-                    <div style={{ fontSize: 10, color: T.textFaint, letterSpacing: '1.5px', fontFamily: 'monospace', marginBottom: 8 }}>{c.stat.label}</div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <div style={{ flex: 1, height: 3, background: T.border, borderRadius: 2, overflow: 'hidden' }}>
-                        <div style={{ width: `${c.stat.pct}%`, height: '100%', background: T.green, borderRadius: 2 }} />
-                      </div>
-                      <span style={{ fontSize: 13, fontWeight: 700, color: T.green, flexShrink: 0 }}>{c.stat.val}</span>
-                    </div>
-                  </div>
-                )}
-              </div>
+              { band: 'Highly Citable', range: '≥ 80', color: '#4ade80' },
+              { band: 'Partially Citable', range: '55–79', color: '#fbbf24' },
+              { band: 'Needs Work', range: '30–54', color: '#fb923c' },
+              { band: 'Not AI-Ready', range: '< 30', color: '#f87171' },
+            ].map((b, i) => (
+              <Reveal key={b.band} delay={i * 110}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+                  <span style={{ width: 9, height: 9, borderRadius: '50%', background: b.color, boxShadow: `0 0 8px ${b.color}66`, flexShrink: 0 }} />
+                  <span style={{ fontSize: 13.5, color: 'var(--shell-text-secondary)', flex: 1, fontWeight: 600 }}>{b.band}</span>
+                  <span className="lx-mono" style={{ fontSize: 11, color: 'var(--shell-text-faint)' }}>{b.range}</span>
+                </div>
+              </Reveal>
             ))}
           </div>
-        </section>
+        </Reveal>
 
-        {/* ══ ROADMAP ═══════════════════════════════════════════════════════════ */}
-        <section style={{ background: 'var(--lp-alt-bg)', borderTop: `1px solid ${T.border}` }}>
-          <div style={W}>
-            <Tag>[06] ROADMAP</Tag>
-            <h2 style={{ fontSize: 'clamp(26px,3.5vw,44px)', fontWeight: 800, letterSpacing: '-1px', margin: '0 0 12px', color: T.textStrong }}>
-              What ships next.
-            </h2>
-            <p style={{ fontSize: 15, color: T.textMuted, margin: '0 0 48px', maxWidth: 460, lineHeight: 1.85 }}>
-              The platform is in active development across three release windows.
-            </p>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(240px,1fr))', gap: 12 }}>
-              {[
-                { q: 'Q3 2026', t: 'Competitor Intel',   d: 'Auto-crawl top 3 competitors. Surface every keyword gap and content depth difference side-by-side.' },
-                { q: 'Q3 2026', t: 'Search Console',     d: 'Connect GSC to overlay real impression and CTR data on every gap and content plan recommendation.' },
-                { q: 'Q4 2026', t: 'AI Content Writer',  d: 'Full AEO-optimised article drafts from briefs — answer-first structure, FAQ blocks, and schema in one click.' },
-                { q: 'Q4 2026', t: 'SERP Tracking',      d: 'Weekly position tracking for every target keyword. Instant alerts on ranking drops above threshold.' },
-                { q: 'Q4 2026', t: 'Content Refresh',    d: 'Auto-detect stale pages and generate updated content briefs to recover lost rankings automatically.' },
-                { q: 'Q1 2027', t: 'Agency Mode',        d: 'Multi-client workspace with white-label branding, consolidated pipeline status, and per-client billing.' },
-                { q: 'Q1 2027', t: 'Multi-language',     d: 'Keyword research, gap detection, and planning in 15+ languages and regional locales.' },
-                { q: 'Q1 2027', t: 'CMS Integrations',   d: 'One-click publish to WordPress, Webflow, Ghost, and Contentful directly from the content roadmap.' },
-              ].map(r => (
-                <div key={r.t} className="lp-road-card">
-                  <div style={{ fontSize: 10, color: T.green, fontFamily: 'monospace', letterSpacing: '1px', marginBottom: 10 }}>{r.q}</div>
-                  <h3 style={{ fontSize: 14, fontWeight: 700, margin: '0 0 8px', color: T.textSecondary }}>{r.t}</h3>
-                  <p style={{ fontSize: 12, color: T.textMuted, lineHeight: 1.72, margin: 0 }}>{r.d}</p>
+        <Reveal dir="right" delay={150}>
+          <div ref={ref} className={`lx-card${inView ? ' lx-in' : ''}`} style={{ padding: 0, cursor: 'default' }} onMouseMove={trackSpot}>
+            <div style={{ padding: '16px 22px', borderBottom: '1px solid var(--lx-card-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <span className="lx-mono" style={{ fontSize: 11.5, color: 'var(--shell-text-faint)' }}>yoursite.com/blog/best-practices</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                <span style={{ fontSize: 24, fontWeight: 800, color: 'var(--shell-green)' }}>{inView ? <CountUp to={82} duration={1400} /> : 0}</span>
+                <span className="lx-mono" style={{ fontSize: 9.5, padding: '4px 9px', background: 'rgba(74,222,128,.1)', border: '1px solid rgba(74,222,128,.3)', borderRadius: 6, color: '#4ade80', fontWeight: 700, letterSpacing: .8 }}>HIGHLY CITABLE</span>
+              </div>
+            </div>
+            <div style={{ padding: '10px 22px 18px' }}>
+              {SIGNALS.map((s, i) => (
+                <div key={s.signal} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: i < SIGNALS.length - 1 ? '1px solid var(--lx-card-border)' : 'none' }}>
+                  <span style={{ flex: 1, fontSize: 12, color: 'var(--shell-text-muted)' }}>{s.signal}</span>
+                  <div className="lx-bar" style={{ width: 86, flexShrink: 0 }}>
+                    <div
+                      className="lx-bar-fill"
+                      style={{
+                        ['--bar-w' as string]: `${(s.pts / s.max) * 100}%`,
+                        ['--bar-delay' as string]: `${i * 90}ms`,
+                        background: s.pts === s.max ? 'var(--shell-green)' : s.pts >= s.max * .6 ? '#fbbf24' : '#f87171',
+                      } as CSSProperties}
+                    />
+                  </div>
+                  <span className="lx-mono" style={{ fontSize: 11, color: s.pts === s.max ? 'var(--shell-green)' : 'var(--shell-text-faint)', width: 36, textAlign: 'right', flexShrink: 0 }}>
+                    {s.pts}/{s.max}
+                  </span>
                 </div>
               ))}
             </div>
           </div>
-        </section>
+        </Reveal>
+      </div>
+    </section>
+  );
+}
 
-        {/* ══ FINAL CTA ═════════════════════════════════════════════════════════ */}
-        <section style={{ padding: '110px 40px 120px', textAlign: 'center', position: 'relative', overflow: 'hidden' }}>
-          <div style={{ position: 'absolute', width: 700, height: 700, borderRadius: '50%', background: 'radial-gradient(circle, var(--lp-green-glow) 0%, transparent 65%)', top: '50%', left: '50%', transform: 'translate(-50%,-50%)', pointerEvents: 'none' }} />
-          <div style={{ position: 'absolute', top: 0, left: '15%', right: '15%', height: 1, background: 'linear-gradient(90deg, transparent, var(--lp-green-line), transparent)' }} />
-
-          <div style={{ maxWidth: 580, margin: '0 auto', position: 'relative' }}>
-            <Tag>[07] GET STARTED</Tag>
-            <h2 style={{ fontSize: 'clamp(32px,4.5vw,56px)', fontWeight: 900, letterSpacing: '-2px', margin: '0 0 18px', lineHeight: 1.05, color: T.textStrong }}>
-              Start getting cited<br />in AI search today.
-            </h2>
-            <p style={{ color: T.textMuted, fontSize: 16, margin: '0 0 40px', lineHeight: 1.85 }}>
-              Drop your URL. Citability scores, zone matrix, gap analysis, and a 12-week keyword-backed content roadmap — in minutes.
-            </p>
-            <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap', marginBottom: 18 }}>
-              <button onClick={goAuth} className="lp-cta"   style={{ padding: '16px 40px', fontSize: 16, borderRadius: 12 }}>Run Free Audit →</button>
-              <button onClick={goAuth} className="lp-ghost" style={{ padding: '16px 28px', fontSize: 16, borderRadius: 12 }}>Sign In</button>
-            </div>
-            <p style={{ fontSize: 12, color: T.textFaint, margin: 0 }}>No credit card required · First analysis free</p>
+/* ────────────────────────────────────────────────────────────────────────
+   [04] Zone matrix
+   ──────────────────────────────────────────────────────────────────────── */
+function ZoneMatrixSection() {
+  const zones = [
+    { zone: 'A', name: 'CITED', color: '#00d97e', rgb: '0,217,126', tags: ['HIGH COVERAGE', 'AI CITES YOU'], action: 'Defend and optimise citation frequency' },
+    { zone: 'B', name: 'PROTECT CLICKS', color: '#fbbf24', rgb: '251,191,36', tags: ['HIGH COVERAGE', 'AI SELF-ANSWERS'], action: 'Add unique data AI cannot replicate' },
+    { zone: 'C', name: 'SKIP / REBUILD', color: '#f87171', rgb: '248,113,113', tags: ['LOW COVERAGE', 'AI SELF-ANSWERS'], action: 'Consolidate thin content, pivot to gaps' },
+    { zone: 'D', name: 'OPPORTUNITY ★', color: '#a78bfa', rgb: '167,139,250', tags: ['LOW COVERAGE', 'AI CITES SOURCES'], action: 'Build fast — highest-leverage zone' },
+  ];
+  return (
+    <section style={{ background: 'var(--lx-bg-alt)', borderTop: '1px solid var(--lx-card-border)', borderBottom: '1px solid var(--lx-card-border)', position: 'relative', overflow: 'hidden' }}>
+      <div className="lx-orb lx-orb-c" style={{ width: 500, height: 500, bottom: -260, left: -160, opacity: .7 }} />
+      <div style={WRAP}>
+        <Reveal>
+          <div style={{ textAlign: 'center', marginBottom: 56 }}>
+            <SectionTag>[04] // ZONE MATRIX</SectionTag>
+            <H2 center maxWidth={580}>Every topic mapped to one of four strategic zones.</H2>
+            <Sub center maxWidth={500}>Coverage versus AI answerability — the matrix tells you exactly where to build, protect, and cut.</Sub>
           </div>
-        </section>
+        </Reveal>
 
-        {/* ══ FOOTER ════════════════════════════════════════════════════════════ */}
-        <footer style={{ borderTop: `1px solid ${T.border}`, padding: '44px 40px 32px' }}>
-          <div style={{ maxWidth: 1160, margin: '0 auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 40, marginBottom: 40 }}>
-              <div style={{ maxWidth: 260 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                  <div style={{ width: 24, height: 24, borderRadius: 6, background: 'var(--lp-green-tint-md)', border: '1px solid var(--lp-green-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <svg width="12" height="12" viewBox="0 0 14 14" fill="none">
-                      <path d="M7 1L13 4v6l-6 3L1 10V4L7 1z" stroke={G} strokeWidth="1.3" fill="rgba(0,217,126,.15)"/>
-                    </svg>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(290px,1fr))', gap: 14, maxWidth: 880, margin: '0 auto' }}>
+          {zones.map((z, i) => (
+            <Reveal key={z.zone} delay={i * 130} dir={i % 2 === 0 ? 'left' : 'right'}>
+              <div className="lx-card" onMouseMove={trackSpot} style={{ height: '100%', boxSizing: 'border-box' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+                  <div style={{
+                    width: 40, height: 40, borderRadius: 12,
+                    background: `rgba(${z.rgb},.12)`, border: `1.5px solid rgba(${z.rgb},.4)`,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    boxShadow: `0 0 18px rgba(${z.rgb},.18)`,
+                  }}>
+                    <span style={{ fontSize: 17, fontWeight: 800, color: z.color }}>{z.zone}</span>
                   </div>
-                  <span style={{ fontWeight: 800, fontSize: 13 }}>AI_SEO_OS</span>
+                  <span className="lx-mono" style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--shell-text-secondary)', letterSpacing: 1 }}>{z.name}</span>
                 </div>
-                <p style={{ fontSize: 12, color: T.textMuted, margin: 0, lineHeight: 1.75 }}>
-                  AI-driven SEO intelligence for the answer engine era. Built for founders, agencies, and content teams serious about AI search.
-                </p>
+                <div style={{ display: 'flex', gap: 7, marginBottom: 16, flexWrap: 'wrap' }}>
+                  {z.tags.map(t => (
+                    <span key={t} className="lx-mono" style={{ fontSize: 9.5, padding: '3px 9px', borderRadius: 5, background: 'var(--lx-chip-bg)', color: 'var(--shell-text-muted)', border: '1px solid var(--lx-card-border)', letterSpacing: .6 }}>
+                      {t}
+                    </span>
+                  ))}
+                </div>
+                <div className="lx-mono" style={{ fontSize: 11.5, color: z.color, display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <svg width="11" height="11" viewBox="0 0 10 10" fill="none">
+                    <path d="M2 5h6M5 2l3 3-3 3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  {z.action}
+                </div>
               </div>
+            </Reveal>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
 
-              <div style={{ display: 'flex', gap: 56, flexWrap: 'wrap' }}>
-                <div>
-                  <div style={{ fontSize: 10, fontWeight: 700, color: T.textMuted, letterSpacing: '.1em', marginBottom: 16 }}>PRODUCT</div>
-                  {[
-                    { label: 'Features',        path: '/features' },
-                    { label: 'AEO / GEO',       path: '/aeo-geo' },
-                    { label: 'Zone Matrix',      path: '/aeo-geo' },
-                    { label: 'Content Roadmap',  path: '/features' },
-                  ].map(l => (
-                    <div key={l.label} onClick={() => navigate(l.path)} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, cursor: 'pointer' }}>{l.label}</div>
-                  ))}
-                </div>
-                <div>
-                  <div style={{ fontSize: 10, fontWeight: 700, color: T.textMuted, letterSpacing: '.1em', marginBottom: 16 }}>ACCOUNT</div>
-                  {[
-                    { label: 'Sign In',          path: '/auth' },
-                    { label: 'Start Free Audit', path: '/auth' },
-                  ].map(l => (
-                    <div key={l.label} onClick={() => navigate(l.path)} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, cursor: 'pointer' }}>{l.label}</div>
-                  ))}
-                </div>
+/* ────────────────────────────────────────────────────────────────────────
+   [05] Capabilities — bento grid
+   ──────────────────────────────────────────────────────────────────────── */
+function CapabilitiesSection() {
+  const caps = [
+    { icon: '◉', title: 'Deep Crawler', desc: 'BFS traversal across 500+ pages with robots.txt compliance, sitemap parsing, and full metadata extraction — zero manual tagging.' },
+    { icon: '▲', title: 'Authority Scorer', desc: 'Coverage × Depth model scores every topic cluster and pins it to zones A–D, so you always know where the next hour of effort pays most.', stat: { label: 'AVG AUTHORITY GAIN', val: '+34 pts', pct: 70 } },
+    { icon: '◎', title: 'Gap Detector', desc: 'Signal-validated gaps across subtopic, funnel, FAQ, entity, and cluster depth — plus AI-citation and click-worthy gaps from a strategic LLM layer.', stat: { label: 'GAP RELEVANCE', val: '91.2%', pct: 91 } },
+    { icon: '⬢', title: 'AEO Audit', desc: '11-signal citability score per page with E-E-A-T audit, zero-click risk, schema detection, and JSON-LD generated for you.' },
+    { icon: '◈', title: 'Keyword Engine', desc: 'Real search volume, difficulty, and CPC from DataForSEO Labs attached to every gap and every roadmap brief.', stat: { label: 'KEYWORD COVERAGE', val: '85.4%', pct: 85 } },
+    { icon: '▦', title: 'Content Roadmap', desc: '12-week publishing calendar with full AEO writer briefs — answer-first openings, FAQ blocks, schema, and author-signal requirements per piece.' },
+    { icon: '∞', title: 'Link Architect', desc: 'Cosine similarity over 1536-D embeddings surfaces every high-relevance internal link with anchor text and reasoning.' },
+    { icon: '✦', title: 'Article Generator', desc: 'Multi-stage pipeline turns approved gaps into business-asset articles grounded in your real product facts, voice, and personas.' },
+  ];
+  return (
+    <section style={WRAP}>
+      <Reveal>
+        <SectionTag>[05] // CAPABILITIES</SectionTag>
+        <H2>A complete intelligence stack<br />for AI-era SEO.</H2>
+        <Sub>Eight specialised modules run automatically on every crawl. No add-ons, no per-seat upsells.</Sub>
+      </Reveal>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(265px,1fr))', gap: 15, marginTop: 52 }}>
+        {caps.map((c, i) => (
+          <Reveal key={c.title} delay={(i % 4) * 110}>
+            <div className="lx-card" onMouseMove={trackSpot} style={{ height: '100%', boxSizing: 'border-box' }}>
+              <div style={{
+                width: 42, height: 42, borderRadius: 12, marginBottom: 16,
+                background: 'var(--lx-green-tint)', border: '1px solid var(--lx-green-border)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontSize: 18, color: 'var(--shell-green)',
+              }}>
+                {c.icon}
               </div>
+              <h3 style={{ fontSize: 15.5, fontWeight: 700, margin: '0 0 9px', color: 'var(--shell-text-strong)' }}>{c.title}</h3>
+              <p style={{ fontSize: 13, color: 'var(--shell-text-muted)', lineHeight: 1.78, margin: c.stat ? '0 0 18px' : 0 }}>{c.desc}</p>
+              {c.stat && (
+                <div style={{ borderTop: '1px solid var(--lx-card-border)', paddingTop: 14 }}>
+                  <div className="lx-mono" style={{ fontSize: 9.5, color: 'var(--shell-text-faint)', letterSpacing: 1.6, marginBottom: 9 }}>{c.stat.label}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+                    <div className="lx-bar" style={{ flex: 1 }}>
+                      <div className="lx-bar-fill" style={{ ['--bar-w' as string]: `${c.stat.pct}%`, background: 'var(--shell-green)', width: `${c.stat.pct}%` } as CSSProperties} />
+                    </div>
+                    <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--shell-green)', flexShrink: 0 }}>{c.stat.val}</span>
+                  </div>
+                </div>
+              )}
             </div>
+          </Reveal>
+        ))}
+      </div>
+    </section>
+  );
+}
 
-            <div style={{ borderTop: `1px solid ${T.border}`, paddingTop: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-              <p style={{ fontSize: 11, color: T.textFaint, margin: 0 }}>© 2026 AI SEO OS. All rights reserved.</p>
-              <p style={{ fontSize: 11, color: T.textFaint, margin: 0 }}>Built for the AI search era.</p>
+/* ────────────────────────────────────────────────────────────────────────
+   [06] Roadmap — timeline
+   ──────────────────────────────────────────────────────────────────────── */
+function RoadmapSection() {
+  const items = [
+    { q: 'Q3 2026', t: 'Competitor Intelligence', d: 'Auto-crawl top competitors and surface every keyword gap and content-depth difference side by side.' },
+    { q: 'Q3 2026', t: 'Search Console Overlay', d: 'Connect GSC to overlay real impressions and CTR on every gap and recommendation.' },
+    { q: 'Q4 2026', t: 'SERP & Citation Tracking', d: 'Weekly position + AI citation tracking for every target keyword, with drop alerts.' },
+    { q: 'Q4 2026', t: 'Content Refresh Engine', d: 'Auto-detect stale pages and regenerate briefs to recover lost rankings before they cost you.' },
+    { q: 'Q1 2027', t: 'Agency Mode', d: 'Multi-client workspaces with white-label branding and consolidated pipeline status.' },
+    { q: 'Q1 2027', t: 'CMS Integrations', d: 'One-click publish to WordPress, Webflow, Ghost, and Contentful straight from the roadmap.' },
+  ];
+  return (
+    <section id="roadmap" style={{ background: 'var(--lx-bg-alt)', borderTop: '1px solid var(--lx-card-border)', position: 'relative', overflow: 'hidden' }}>
+      <div className="lx-orb lx-orb-a" style={{ width: 420, height: 420, top: -180, right: -120, opacity: .55 }} />
+      <div style={WRAP}>
+        <Reveal>
+          <SectionTag>[06] // ROADMAP</SectionTag>
+          <H2>What ships next.</H2>
+          <Sub>The platform is in active development across three release windows.</Sub>
+        </Reveal>
+
+        <div style={{ marginTop: 56, position: 'relative', paddingLeft: 28 }}>
+          <div className="lx-pipe-line-v" style={{ position: 'absolute', left: 0, top: 8, bottom: 8 }} />
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: 16 }}>
+            {items.map((r, i) => (
+              <Reveal key={r.t} delay={i * 100}>
+                <div className="lx-card" onMouseMove={trackSpot} style={{ position: 'relative', height: '100%', boxSizing: 'border-box', padding: 24 }}>
+                  <div className="lx-mono" style={{ fontSize: 10, color: 'var(--shell-green)', letterSpacing: 1.4, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 7 }}>
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', border: '1.5px solid var(--shell-green)' }} />
+                    {r.q}
+                  </div>
+                  <h3 style={{ fontSize: 14.5, fontWeight: 700, margin: '0 0 8px', color: 'var(--shell-text-secondary)' }}>{r.t}</h3>
+                  <p style={{ fontSize: 12.5, color: 'var(--shell-text-muted)', lineHeight: 1.74, margin: 0 }}>{r.d}</p>
+                </div>
+              </Reveal>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ────────────────────────────────────────────────────────────────────────
+   [07] Final CTA + footer
+   ──────────────────────────────────────────────────────────────────────── */
+function FinalCTA({ onAuth }: { onAuth: () => void }) {
+  return (
+    <section style={{ padding: '120px 28px', position: 'relative', overflow: 'hidden' }}>
+      <div className="lx-orb lx-orb-a" style={{ width: 600, height: 600, top: '50%', left: '50%', transform: 'translate(-50%,-50%)', opacity: .8 }} />
+      <div className="lx-gridbg" />
+      <Reveal dir="scale">
+        <div className="lx-border-spin" style={{ maxWidth: 860, margin: '0 auto' }}>
+          <div className="lx-border-spin-inner" style={{ padding: '76px 40px', textAlign: 'center' }}>
+            <div className="lx-gridbg" style={{ opacity: .7 }} />
+            <div style={{ position: 'relative' }}>
+              <SectionTag>[07] // INITIALIZE</SectionTag>
+              <h2 style={{ fontSize: 'clamp(32px,4.6vw,58px)', fontWeight: 700, letterSpacing: '-2.2px', margin: '0 0 18px', lineHeight: 1.05, color: 'var(--shell-text-strong)' }}>
+                Start getting cited<br /><span className="lx-grad-text">in AI search today.</span>
+              </h2>
+              <p style={{ color: 'var(--shell-text-muted)', fontSize: 16, margin: '0 auto 42px', lineHeight: 1.85, maxWidth: 520 }}>
+                Drop your URL. Citability scores, zone matrix, validated gaps, and a 12-week
+                keyword-backed roadmap — in minutes, not weeks.
+              </p>
+              <div style={{ display: 'flex', gap: 13, justifyContent: 'center', flexWrap: 'wrap', marginBottom: 20 }}>
+                <button className="lx-btn-primary" onClick={onAuth} style={{ padding: '17px 42px', fontSize: 16 }}>Run Free Audit&nbsp;&nbsp;→</button>
+                <button className="lx-btn-ghost" onClick={onAuth} style={{ padding: '17px 30px', fontSize: 16 }}>Sign In</button>
+              </div>
+              <p className="lx-mono" style={{ fontSize: 11, color: 'var(--shell-text-faint)', margin: 0, letterSpacing: 1 }}>
+                NO CREDIT CARD · FIRST ANALYSIS FREE
+              </p>
             </div>
           </div>
-        </footer>
+        </div>
+      </Reveal>
+    </section>
+  );
+}
 
+function Footer() {
+  const navigate = useNavigate();
+  return (
+    <footer style={{ borderTop: '1px solid var(--lx-card-border)', padding: '52px 28px 34px', background: 'var(--lx-bg-alt)' }}>
+      <div style={{ maxWidth: 1180, margin: '0 auto' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 44, marginBottom: 44 }}>
+          <div style={{ maxWidth: 280 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 14, cursor: 'pointer' }} onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
+              <Logo size={26} />
+              <span style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--shell-text-strong)' }}>AISEO<span style={{ color: 'var(--shell-green)' }}>_OS</span></span>
+            </div>
+            <p style={{ fontSize: 12.5, color: 'var(--shell-text-muted)', margin: 0, lineHeight: 1.8 }}>
+              AI-driven SEO intelligence for the answer-engine era. Built for founders, agencies, and content teams serious about AI search.
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: 64, flexWrap: 'wrap' }}>
+            <div>
+              <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>PRODUCT</div>
+              {[
+                { label: 'Features', path: '/features' },
+                { label: 'AEO / GEO', path: '/aeo-geo' },
+                { label: 'Zone Matrix', path: '/aeo-geo' },
+                { label: 'Content Roadmap', path: '/features' },
+              ].map(l => (
+                <div key={l.label} className="lx-foot-link" onClick={() => navigate(l.path)}>{l.label}</div>
+              ))}
+            </div>
+            <div>
+              <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>ACCOUNT</div>
+              {[
+                { label: 'Sign In', path: '/auth' },
+                { label: 'Start Free Audit', path: '/auth' },
+              ].map(l => (
+                <div key={l.label} className="lx-foot-link" onClick={() => navigate(l.path)}>{l.label}</div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div style={{ borderTop: '1px solid var(--lx-card-border)', paddingTop: 22, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <p style={{ fontSize: 11.5, color: 'var(--shell-text-faint)', margin: 0 }}>© 2026 AISEO_OS. All rights reserved.</p>
+          <p className="lx-mono" style={{ fontSize: 10.5, color: 'var(--shell-text-faint)', margin: 0, letterSpacing: 1.2 }}>BUILT FOR THE AI SEARCH ERA</p>
+        </div>
+      </div>
+    </footer>
+  );
+}
+
+/* ────────────────────────────────────────────────────────────────────────
+   Page
+   ──────────────────────────────────────────────────────────────────────── */
+export default function LandingPage() {
+  const navigate = useNavigate();
+  const goAuth = () => navigate('/auth');
+
+  return (
+    <>
+      <style>{CSS}</style>
+      <div className="lx-root">
+        <ScrollChrome onAuth={goAuth} onFeatures={() => navigate('/features')} onAeo={() => navigate('/aeo-geo')} />
+        <Hero onAuth={goAuth} />
+        <Marquee />
+        <Stats />
+        <ShiftSection />
+        <PipelineSection />
+        <ScoringSection />
+        <ZoneMatrixSection />
+        <CapabilitiesSection />
+        <RoadmapSection />
+        <FinalCTA onAuth={goAuth} />
+        <Footer />
       </div>
     </>
   );

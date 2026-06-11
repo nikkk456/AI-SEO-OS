@@ -146,13 +146,13 @@ SECTION 5 — FUNNEL DISTRIBUTION
 - Justify split based on which segments are at which buying stage
 - Reference specific segments in your reasoning
 
-SECTION 6 — 8 BLOG RECOMMENDATIONS (ranked by importance)
-Think like an editor deciding the month's publishing calendar. Rank all 8 by what the company most needs to publish RIGHT NOW.
+SECTION 6 — 5 BLOG RECOMMENDATIONS (ranked by importance)
+Think like an editor deciding the month's publishing calendar. Rank all 5 by what the company most needs to publish RIGHT NOW.
 
 RANKING LOGIC (apply in this order):
 1. Time-critical: Is there breaking news or an imminent event this company must respond to? If yes, these go first — they have an expiry date.
 2. High-intent gaps: What content does the target audience urgently need that competitors are missing? These build lasting authority.
-3. Funnel balance: Ensure the 8 cover different stages — don't publish 8 TOFU pieces if MOFU/BOFU audiences are unserved.
+3. Funnel balance: Ensure the 5 cover different stages — don't publish 5 TOFU pieces if MOFU/BOFU audiences are unserved.
 
 The mix of types (news_driven, event_driven, content_gap, authority) should emerge naturally from what your research found — NOT from a forced formula. If there are 3 breaking news stories worth covering and 5 critical SEO gaps, that's the right answer. If there are 0 news items worth covering, don't force them in.
 
@@ -298,8 +298,8 @@ JSON SCHEMA — return ONLY this, no markdown, no commentary:
 
 ABSOLUTE HARD RULES:
 - audience_personas: MINIMUM 3 segments, MAXIMUM 5. Never collapse into 1.
-- priority_actions: EXACTLY 8 items, ranked #1 = most important to publish NOW
-- funnel_distribution tofu + mofu + bofu = exactly 8
+- priority_actions: EXACTLY 5 items, ranked #1 = most important to publish NOW
+- funnel_distribution tofu + mofu + bofu = exactly 5
 - Every persona insight must explain the WHY behind the behavior
 - Blog titles must name a specific user action or outcome — no generic titles
 - The type mix (news_driven / event_driven / content_gap / authority) must reflect what your research actually found — do NOT force a fixed split
@@ -550,11 +550,11 @@ class SeoStrategyEngine:
                 )
                 raise ValueError("LLM response missing priority_actions list")
 
-            result["priority_actions"] = result["priority_actions"][:8]
+            result["priority_actions"] = result["priority_actions"][:5]
 
             # Post-strategy keyword enrichment:
             # The LLM generates target_keywords dynamically from research — these
-            # rarely match the 5 pre-fetched seeds, so 7/8 blogs end up with no
+            # rarely match the 5 pre-fetched seeds, so most blogs end up with no
             # volume data. One cheap batch call fills them all in.
             result["priority_actions"] = self._enrich_action_keywords(
                 result["priority_actions"]

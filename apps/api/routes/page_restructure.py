@@ -147,6 +147,10 @@ def _serialize(r: PageRestructure, page: Page | None = None) -> dict:
         "competitor_gaps":       meta.get("competitor_gaps") or [],
         "competitor_context":    meta.get("competitor_context"),
         "validation":            meta.get("validation") or {},
+        # The deterministic re-audit score of the assembled page (same rubric as
+        # the user-facing citability score) + the generated meta description.
+        "estimated_citability_score": r.estimated_citability_score,
+        "meta_description":      meta.get("meta_description"),
         # Full page, each section tagged preserved/modified/new/reordered
         "restructured_sections": r.restructured_sections or [],
         "schema_jsonld":         r.schema_jsonld,

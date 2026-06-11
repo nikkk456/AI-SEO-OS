@@ -26,8 +26,14 @@ def collect_audit_facts(page) -> dict:
         "has_original_data":       bool(page.has_original_data),
         "avg_section_word_count":  page.avg_section_word_count or 0,
         "schema_types_found":      schema_types,
+        "outbound_authority_links": page.outbound_authority_links or 0,
+        "meta_description_length": len(page.meta_description or ""),
+        "published_date":          page.published_date,
+        "last_modified_date":      page.last_modified_date,
         "citability_score":        page.citability_score or 0,
         "citability_band":         page.citability_band,
+        "citability_breakdown":    page.citability_breakdown or {},
+        "citability_profile":      page.citability_profile,
     }
 
     facts: list[str] = []
@@ -57,6 +63,22 @@ def collect_audit_facts(page) -> dict:
     facts.append(
         "Original data / statistics detected." if raw["has_original_data"]
         else "No original data or statistics detected."
+    )
+    facts.append(
+        f"{raw['outbound_authority_links']} outbound authority link(s) (Wikipedia/.gov/.edu)."
+        if raw["outbound_authority_links"]
+        else "No outbound links to authoritative sources (Wikipedia/.gov/.edu)."
+    )
+    meta_len = raw["meta_description_length"]
+    facts.append(
+        f"Meta description present ({meta_len} chars)." if meta_len
+        else "No meta description."
+    )
+    facts.append(
+        f"Freshness date detectable (published: {raw['published_date'] or '—'}, "
+        f"modified: {raw['last_modified_date'] or '—'})."
+        if (raw["published_date"] or raw["last_modified_date"])
+        else "No machine-readable published/modified date."
     )
     facts.append(f"Current citability score: {raw['citability_score']}/100 ({raw['citability_band'] or 'unscored'}).")
 

@@ -45,7 +45,7 @@ DEFAULT_MAX_PAGES = 12
 ALLOWED_PRIORITY = {"critical", "high", "medium"}
 ALLOWED_AREAS = {
     "answer_first", "schema", "headings", "author", "freshness",
-    "authority_links", "meta_desc", "original_data", "structure",
+    "authority_links", "meta_desc", "original_data", "structure", "comparison",
 }
 
 SYSTEM_PROMPT = """You are an expert AI-search optimization editor. You will be given multiple low-citability web pages, each with its current citability breakdown (which 0-point areas need work).
@@ -59,7 +59,7 @@ Rules:
 3. For each fix, include a short EXAMPLE (sample sentence, heading text, or markup snippet) the editor can copy-paste and adapt.
 4. fix_priority: "critical" if current score < 30, "high" if 30-54, "medium" otherwise.
 5. estimated_lift: realistic integer points across all your suggested fixes (sum of impact).
-6. area must be ONE of: answer_first, schema, headings, author, freshness, authority_links, meta_desc, original_data, structure.
+6. area must be ONE of: answer_first, schema, headings, author, freshness, authority_links, meta_desc, original_data, structure, comparison.
 
 Output ONLY JSON in this shape:
 {

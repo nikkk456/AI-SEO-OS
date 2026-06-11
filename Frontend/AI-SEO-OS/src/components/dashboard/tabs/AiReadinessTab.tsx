@@ -86,6 +86,7 @@ export function AiReadinessTab({ aiReadiness, onRefresh, gscCtrCitability = [] }
       <PageCitabilitySection
         pages={aiReadiness.pages}
         bandCounts={aiReadiness.citability_summary.band_counts}
+        excludedSummary={aiReadiness.excluded_summary}
         expandPageId={expandPageId}
         expandTick={expandTick}
       />

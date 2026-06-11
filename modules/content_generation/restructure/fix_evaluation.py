@@ -18,6 +18,7 @@ from infrastructure.llm.openai_client import OpenAIClient
 
 from . import audit_facts as audit_facts_mod
 from . import competitor as competitor_mod
+from . import scoreboard as scoreboard_mod
 from .validators import FIX_KEYS, validate_changes
 
 logger = get_logger(__name__)
@@ -32,24 +33,37 @@ CORE PHILOSOPHY:
 - Assume the content was written AFTER keyword research. Default action is PRESERVE.
 - A fix must EARN its place. Never assume a fix is needed. A blog article is not a homepage.
 - Use the competitor citation gap as evidence of what makes this query's answers citable.
+- THE SCOREBOARD IS THE CONTRACT: the page is graded by a deterministic audit, and the
+  SCOREBOARD block tells you exactly how many points each fix is worth on this page.
+  The AUDIT FACTS are measured by that same audit — they are ground truth. NEVER skip a
+  fix claiming the page "already has" something the audit facts say is absent: the audit
+  is the judge, and a re-audit after your changes will keep those points at zero. If you
+  believe the page effectively has it, the fix is still required in its MINIMAL form so
+  the audit detects it. A skip of a scored fix must explicitly accept forfeiting its points.
 
-THE 9 FIXES — assign each a status (apply | optional | skip) with a one-sentence reason:
+THE 13 FIXES — assign each a status (apply | optional | skip) with a one-sentence reason:
   answer_first       — add a direct answer-first opening for the target query
   faq                — add/surface an FAQ block (from questions the content already answers)
   question_headings  — convert vague headings to question form (without changing meaning)
   citable_blocks     — break dense prose into discrete, quotable blocks
-  entity_enrichment  — add coverage of key entities the cited sources have
+  entity_enrichment  — add coverage of key entities the cited sources have (unscored)
   author_signal      — add an author/expertise signal
   schema             — add/improve JSON-LD schema
   comparison_section — add a comparison table or structured list
-  summary_block      — add a TL;DR / key-takeaways block
+  summary_block      — add a TL;DR / key-takeaways block (unscored)
+  authority_links    — weave 2+ outbound citations to authoritative sources (Wikipedia/.gov/.edu) into the prose
+  original_data      — surface concrete, REAL numbers/stats the business or competitor evidence supports (never invent)
+  meta_desc          — write a 130-155 char meta description leading with the direct answer
+  freshness          — expose a machine-readable modified date (delivered via JSON-LD)
 
 HARM RULES (skip + say why):
 - Never add company/brand descriptions to informational articles.
 - Never add FAQs to a blog listing page.
 - Never convert every heading into a question.
-- Never add answer-first when the page already answers the query well.
 - Never rewrite large sections of already well-optimised content.
+- Never approve original_data unless REAL numbers exist in the page, business context,
+  or competitor evidence — fabricated stats are worse than missing ones.
+- Never approve author_signal if no real author/team identity is available.
 
 For every fix you mark "apply", give:
   - target_section_idx: the outline section index the fix acts on, or null if it is a
@@ -60,7 +74,7 @@ For every fix you mark "apply", give:
 Return ONLY valid JSON:
 {
   "decisions": [
-    {"fix": "<one of the 9 keys>", "status": "apply | optional | skip",
+    {"fix": "<one of the 13 keys>", "status": "apply | optional | skip",
      "reason": "one sentence", "target_section_idx": 0, "mandate": "explicit instruction or null"}
   ],
   "competitor_gaps_to_address": ["specific gap from the competitor analysis this page should close"]
@@ -69,15 +83,21 @@ Return ONLY valid JSON:
 
 def evaluate_fixes(ctx) -> dict:
     """Run Stage 2 → locked fix-decision object. ``ctx`` is a RestructureContext."""
-    prompt = _build_prompt(ctx)
+    audit_raw = (ctx.audit or {}).get("raw") or {}
+    board = scoreboard_mod.build_scoreboard(
+        audit_raw.get("citability_profile") or "informational",
+        audit_raw.get("citability_breakdown"),
+    )
+
+    prompt = _build_prompt(ctx, board)
 
     llm = OpenAIClient()
     raw = llm.chat_json(prompt, system=_SYSTEM, model=settings.model_premium)
 
-    return _validate_decisions(raw, outline_len=len(ctx.outline))
+    return _validate_decisions(raw, outline_len=len(ctx.outline), board=board)
 
 
-def _build_prompt(ctx) -> str:
+def _build_prompt(ctx, board: dict) -> str:
     analysis = ctx.page_analysis or {}
     outline_block = "\n".join(
         f"  [{s['idx']}] (h{s['level']}) {s['heading'] or '(intro)'} — {s.get('summary') or ''}"
@@ -86,8 +106,9 @@ def _build_prompt(ctx) -> str:
 
     competitor_block = competitor_mod.format_for_prompt(ctx.competitor)
     audit_block = audit_facts_mod.format_for_prompt(ctx.audit)
+    scoreboard_block = scoreboard_mod.format_for_prompt(board, ctx.fix_plan)
 
-    return f"""Decide the AEO fixes for this page. Preserve by default; every fix must earn its place.
+    return f"""Decide the AEO fixes for this page. Preserve by default; every fix must earn its place — but the scoreboard points are the contract you are graded on.
 
 PAGE ANALYSIS:
   Type: {analysis.get('page_type')}
@@ -102,22 +123,27 @@ BUSINESS CONTEXT:
   Target audience: {ctx.target_audience or 'unknown'}
   Core offers: {ctx.core_offers or 'unknown'}
   EEAT band: {ctx.eeat_band}
+  Current meta description: {ctx.meta_description or '(none)'}
 
 PAGE OUTLINE (every section; use the idx to target fixes):
 {outline_block}
 
-AUDIT FACTS (ground truth — already measured on this page):
+AUDIT FACTS (ground truth — already measured on this page by the scoring audit):
 {audit_block}
+
+SCOREBOARD (deterministic citability points each fix is worth on THIS page):
+{scoreboard_block}
 
 COMPETITOR CITATION GAP (what currently-cited sources contain for this query):
 {competitor_block}
 
-Evaluate ALL 9 fixes. Return ONLY the JSON object."""
+Evaluate ALL 13 fixes. Return ONLY the JSON object."""
 
 
-def _validate_decisions(raw: dict, outline_len: int) -> dict:
+def _validate_decisions(raw: dict, outline_len: int, board: dict | None = None) -> dict:
     """Normalize the locked decision object + derive frontend-compatible views."""
     raw = raw or {}
+    board = board or {"rows": {}, "total_at_stake": 0}
     decisions: list[dict] = []
     for d in (raw.get("decisions") or []):
         if not isinstance(d, dict):
@@ -152,12 +178,30 @@ def _validate_decisions(raw: dict, outline_len: int) -> dict:
         seen.add(d["fix"])
         deduped.append(d)
 
+    # Every SCORED fix must be reconciled — synthesize a skip for any the model
+    # didn't evaluate, so the one-judge rule below can see (and escalate) it.
+    for fix, row in (board.get("rows") or {}).items():
+        if fix not in seen and row["points_at_stake"] > 0:
+            deduped.append({
+                "fix": fix,
+                "status": "skip",
+                "reason": "Not evaluated by the model despite carrying rubric points.",
+                "target_section_idx": None,
+                "mandate": None,
+            })
+
+    # One-judge rule: stamp points on every decision; escalate skips that the
+    # deterministic audit (the scorer) would falsify.
+    deduped = scoreboard_mod.reconcile_decisions(deduped, board)
+
     apply_optional = [
-        {"fix": d["fix"], "status": d["status"], "reason": d["reason"]}
+        {"fix": d["fix"], "status": d["status"], "reason": d["reason"],
+         "points_at_stake": d.get("points_at_stake", 0), "escalated": d.get("escalated", False)}
         for d in deduped if d["status"] in {"apply", "optional"}
     ]
     skipped = [
-        {"fix": d["fix"], "reason": d["reason"]}
+        {"fix": d["fix"], "reason": d["reason"],
+         "points_at_stake": d.get("points_at_stake", 0)}
         for d in deduped if d["status"] == "skip"
     ]
 

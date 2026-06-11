@@ -78,7 +78,25 @@ class ResearchAssembler:
         ci = cb.get("competitor_intelligence") or {}
         ig = cb.get("information_gain_report") or {}
 
+        # Strategy identity (planned title, angle, audience, named rivals) — set
+        # for strategy-driven pieces, empty for gap-originated ones.
+        directive = cb.get("strategy_directive") or {}
+        named_rivals = [str(r) for r in (directive.get("named_competitors") or []) if str(r).strip()]
+        is_comparison = cb.get("content_type") == "3" or bool(named_rivals)
+
         sourced_statistics = self._live_statistics(keyword)
+
+        # Named head-to-head piece: build a source-backed fact sheet per rival so
+        # the comparison is factual, not vibes.
+        comparison_competitors: list[dict] = []
+        if named_rivals:
+            try:
+                from modules.content_generation.comparison_researcher import ComparisonResearcher
+                comparison_competitors = ComparisonResearcher(client=self._client).research(
+                    named_rivals, keyword
+                )
+            except Exception as exc:
+                logger.warning("comparison_research_skipped", keyword=keyword, error=str(exc))
 
         # Brand voice + the deep target-audience persona (Business Intel + SEO Strategy)
         # — so the writer speaks in the brand's tone TO a real reader, not generically.
@@ -113,11 +131,24 @@ class ResearchAssembler:
         # brief, so no gap-pipeline re-run is needed).
         # Drop questions that name a competitor / other brand (e.g. "What features does
         # SportEasy provide…") — a conversion article must never promote a rival.
+        # EXCEPTION: in a named head-to-head comparison the planned rivals are the
+        # subject — questions naming THEM are kept (everything else stays filtered).
         other_brands = product_facts.get("competitor_names") or []
         raw_paa = si.get("paa_questions") or []
-        filtered_paa = _filter_management_questions(raw_paa, keyword, other_brands)
+        filtered_paa = _filter_management_questions(raw_paa, keyword, other_brands,
+                                                    allowed_brands=named_rivals)
         raw_faq = [f.get("question") for f in (cb.get("faq_candidates") or []) if f.get("question")]
-        filtered_faq = _filter_management_questions(raw_faq, keyword, other_brands)
+        filtered_faq = _filter_management_questions(raw_faq, keyword, other_brands,
+                                                    allowed_brands=named_rivals)
+        # Dedupe across the two question streams (the writer prompt concatenates
+        # them; duplicates produced repeated FAQ entries in the final article).
+        filtered_paa = _dedupe_questions(filtered_paa)
+        filtered_faq = _dedupe_questions(filtered_faq, against=filtered_paa)
+
+        # Internal-link candidates — the site's own crawled pages, so the writer
+        # can place real contextual internal links (a trust + crawl-equity signal
+        # the articles previously never had).
+        internal_links = self._internal_link_candidates()
 
         research = {
             "keyword": keyword,
@@ -147,6 +178,11 @@ class ResearchAssembler:
             "offer_is_free": product_facts.get("offer_is_free", False),
             "conversion_goals": product_facts.get("conversion_goals") or [],
             "competitor_names": product_facts.get("competitor_names") or [],
+            "strategy_directive": directive,
+            "named_competitors": named_rivals,
+            "is_comparison": is_comparison,
+            "comparison_competitors": comparison_competitors,
+            "internal_link_candidates": internal_links,
         }
         logger.info(
             "research_context_assembled",
@@ -283,6 +319,26 @@ class ResearchAssembler:
             "conversion_goals": conversion_goals,
             "competitor_names": competitor_names,
         }
+
+    # ------------------------------------------------------------------
+    def _internal_link_candidates(self, cap: int = 12) -> list[dict]:
+        """Crawled pages (url + title) the writer may internally link to."""
+        from core.database.models import Page
+
+        rows = (
+            self.db.query(Page.url, Page.title)
+            .filter(Page.website_id == self.website_id, Page.url.isnot(None))
+            .limit(60)
+            .all()
+        )
+        out = []
+        for r in rows:
+            title = (r.title or "").strip()
+            if r.url and title:
+                out.append({"url": r.url, "title": title})
+            if len(out) >= cap:
+                break
+        return out
 
     # ------------------------------------------------------------------
     def _live_statistics(self, keyword: str) -> list[dict]:
@@ -480,8 +536,25 @@ _OTHER_BRANDS = ("sporteasy", "teamsnap", "spond", "heja", "stack team", "playo"
                  "khelo", "cricheroes", "cricclubs", "crichq", "pitchvision", "cricbuzz")
 
 
+def _dedupe_questions(questions: list[str], against: list[str] | None = None) -> list[str]:
+    """Drop duplicate questions (normalised: lowercase, alphanumerics only) —
+    duplicates in the prompt produced literally repeated FAQ entries."""
+    def norm(q: str) -> str:
+        return re.sub(r"[^a-z0-9]+", " ", q.lower()).strip()
+
+    seen = {norm(q) for q in (against or [])}
+    out = []
+    for q in questions:
+        k = norm(q)
+        if k and k not in seen:
+            seen.add(k)
+            out.append(q)
+    return out
+
+
 def _filter_management_questions(questions: list[str], keyword: str,
-                                 competitor_names: list[str] | None = None) -> list[str]:
+                                 competitor_names: list[str] | None = None,
+                                 allowed_brands: list[str] | None = None) -> list[str]:
     """Keep only questions substantively about the management TOPIC, for OUR brand.
 
     A question qualifies if it contains a strong management-action word
@@ -490,12 +563,17 @@ def _filter_management_questions(questions: list[str], keyword: str,
     ("What is the history of the India national cricket team?"), celebrity trivia
     ("Who is the Chapri player?"), and questions naming a COMPETITOR/other brand
     ("What features does SportEasy provide…") — a conversion article never promotes a
-    rival.
+    rival. `allowed_brands` (the named rivals of a head-to-head comparison piece)
+    are exempt from the brand drop — they ARE the subject of that article.
     """
     keyword_words = set(keyword.lower().split()) - _STOPWORDS
     # Distinctive = the part of the keyword that makes it THIS topic, not generic.
     distinctive = keyword_words - _WEAK_ONLY
-    brands = tuple(b.lower() for b in (competitor_names or [])) + _OTHER_BRANDS
+    allowed = {a.lower() for a in (allowed_brands or [])}
+    brands = tuple(
+        b for b in (tuple(c.lower() for c in (competitor_names or [])) + _OTHER_BRANDS)
+        if b not in allowed and not any(a in b or b in a for a in allowed)
+    )
 
     out = []
     for q in questions:
@@ -512,6 +590,12 @@ def _filter_management_questions(questions: list[str], keyword: str,
 
         # Drop questions naming a competitor / other brand — never promote a rival.
         if any(b in ql for b in brands):
+            continue
+
+        # A question naming one of the piece's own named rivals is on-topic by
+        # definition (decision-stage comparison questions).
+        if any(a in ql for a in allowed):
+            out.append(q)
             continue
 
         words = [w.strip("?.,!'\"") for w in ql.split()]

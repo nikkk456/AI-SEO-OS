@@ -11,6 +11,7 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import type { ReactNode } from 'react';
+import { Check, AlertTriangle } from 'lucide-react';
 import type {
   PageRestructure, RestructureSection, RecommendedChange, SkippedChange,
   RestructureValidation,
@@ -35,6 +36,10 @@ const FIX_NAMES: Record<string, string> = {
   schema:             'Schema Markup',
   comparison_section: 'Comparison Section',
   summary_block:      'Summary Block',
+  authority_links:    'Authority Links',
+  original_data:      'Original Data / Stats',
+  meta_desc:          'Meta Description',
+  freshness:          'Freshness Date',
 };
 
 const CHANGE_META: Record<string, { label: string; color: string }> = {
@@ -175,6 +180,13 @@ export function PageRestructureModal({ pageId, pageTitle, onClose }: Props) {
               <Card>
                 <CardTitle>Estimated Impact</CardTitle>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: impact.summary ? 12 : 0 }}>
+                  {typeof impact.score_before === 'number' && typeof impact.score_after === 'number' && (
+                    <ImpactPill
+                      label="Citability Score"
+                      value={`${impact.score_before} → ${impact.score_after}`}
+                      good={impact.score_after > impact.score_before}
+                    />
+                  )}
                   <ImpactPill label="AI Extractability" value={impact.ai_extractability} good={impact.ai_extractability === 'improved'} />
                   <ImpactPill label="SEO Risk" value={impact.seo_risk} good={impact.seo_risk === 'none'} bad={impact.seo_risk === 'high' || impact.seo_risk === 'medium'} />
                   <ImpactPill label="Citation Potential" value={impact.citation_potential} good={impact.citation_potential === 'higher'} />
@@ -195,13 +207,13 @@ export function PageRestructureModal({ pageId, pageTitle, onClose }: Props) {
                   <CardTitle>Verification & Competitive Grounding</CardTitle>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: data.competitor_gaps.length ? 12 : 0 }}>
                     {(data.validation as RestructureValidation).fix_verified.map((f) => (
-                      <span key={`v-${f}`} style={{ padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6, background: 'rgba(74,222,128,0.12)', color: '#4ade80', border: '1px solid rgba(74,222,128,0.3)' }}>
-                        ✓ {(FIX_NAMES[f] || f)} verified
+                      <span key={`v-${f}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6, background: 'rgba(74,222,128,0.12)', color: '#4ade80', border: '1px solid rgba(74,222,128,0.3)' }}>
+                        <Check size={11} /> {(FIX_NAMES[f] || f)} verified
                       </span>
                     ))}
                     {(data.validation as RestructureValidation).fix_failed.map((f) => (
-                      <span key={`f-${f}`} style={{ padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6, background: 'rgba(248,113,113,0.1)', color: '#f87171', border: '1px solid rgba(248,113,113,0.3)' }}>
-                        ⚠ {(FIX_NAMES[f] || f)} unconfirmed
+                      <span key={`f-${f}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6, background: 'rgba(248,113,113,0.1)', color: '#f87171', border: '1px solid rgba(248,113,113,0.3)' }}>
+                        <AlertTriangle size={11} /> {(FIX_NAMES[f] || f)} unconfirmed
                       </span>
                     ))}
                   </div>
@@ -232,7 +244,7 @@ export function PageRestructureModal({ pageId, pageTitle, onClose }: Props) {
                 )}
               </Card>
               <Card>
-                <CardTitle>Skipped — Would Not Help ({data.changes_to_skip.length})</CardTitle>
+                <CardTitle>Skipped Fixes ({data.changes_to_skip.length})</CardTitle>
                 {data.changes_to_skip.length === 0 ? (
                   <EmptyNote text="No fixes skipped." />
                 ) : (
@@ -254,6 +266,17 @@ export function PageRestructureModal({ pageId, pageTitle, onClose }: Props) {
                   {copied ? 'Copied!' : 'Copy Content'}
                 </button>
               </div>
+              {data.meta_description && (
+                <div style={{
+                  marginBottom: 16, padding: '10px 14px', borderRadius: 8,
+                  background: 'var(--surface)', border: '1px dashed var(--surface-border)',
+                }}>
+                  <div style={{ fontSize: 9, fontWeight: 700, color: 'var(--text-faint)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4 }}>
+                    New Meta Description ({data.meta_description.length} chars)
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-default)', lineHeight: 1.5 }}>{data.meta_description}</div>
+                </div>
+              )}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                 {data.restructured_sections.map((s, i) => <ContentSection key={i} section={s} />)}
               </div>
@@ -343,6 +366,19 @@ function ImpactPill({ label, value, good, bad }: { label: string; value: string;
   );
 }
 
+function PointsBadge({ points, forfeit }: { points?: number; forfeit?: boolean }) {
+  if (!points) return null;
+  const color = forfeit ? '#fb923c' : 'var(--shell-green)';
+  return (
+    <span style={{
+      fontSize: 9, fontWeight: 700, padding: '2px 7px', borderRadius: 4, flexShrink: 0,
+      color, border: `1px solid ${color}`, letterSpacing: '0.04em',
+    }}>
+      {forfeit ? `forfeits ${points} pts` : `+${points} pts`}
+    </span>
+  );
+}
+
 function RecommendedRow({ change }: { change: RecommendedChange }) {
   const isApply = change.status === 'apply';
   return (
@@ -357,8 +393,17 @@ function RecommendedRow({ change }: { change: RecommendedChange }) {
         {change.status}
       </span>
       <div style={{ minWidth: 0 }}>
-        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-strong)', marginBottom: 2 }}>
-          {FIX_NAMES[change.fix] || change.fix}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-strong)' }}>
+            {FIX_NAMES[change.fix] || change.fix}
+          </span>
+          <PointsBadge points={change.points_at_stake} />
+          {change.escalated && (
+            <span title="The deterministic audit scores this signal 0 — applied in minimal form so the points are recoverable."
+              style={{ fontSize: 9, fontWeight: 700, padding: '2px 7px', borderRadius: 4, color: '#60a5fa', border: '1px solid #60a5fa', letterSpacing: '0.04em' }}>
+              audit-enforced
+            </span>
+          )}
         </div>
         <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>{change.reason}</div>
       </div>
@@ -371,8 +416,11 @@ function SkippedRow({ change }: { change: SkippedChange }) {
     <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
       <span style={{ color: 'var(--text-faint)', fontSize: 13, flexShrink: 0, marginTop: 1 }}>—</span>
       <div style={{ minWidth: 0 }}>
-        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 2 }}>
-          {FIX_NAMES[change.fix] || change.fix}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-muted)' }}>
+            {FIX_NAMES[change.fix] || change.fix}
+          </span>
+          <PointsBadge points={change.points_at_stake} forfeit />
         </div>
         <div style={{ fontSize: 12, color: 'var(--text-faint)', lineHeight: 1.5 }}>{change.reason}</div>
       </div>

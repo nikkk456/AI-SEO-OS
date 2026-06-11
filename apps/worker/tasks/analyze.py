@@ -565,6 +565,7 @@ def _run_entity_optimization(engine, website_id: str) -> None:
                 title=p.title,
                 extracted_text=p.extracted_text,
                 has_author_byline=bool(p.has_author_byline),
+                raw_html=p.raw_html,
             )
             for p in all_pages
         ]
