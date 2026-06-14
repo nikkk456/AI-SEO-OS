@@ -18,9 +18,6 @@ import type {
 } from '../../../lib/api';
 
 import { BusinessIdentity }    from './intelligence/BusinessIdentity';
-import { AudienceProfile }     from './intelligence/AudienceProfile';
-import { CompetitorsSection }  from './intelligence/CompetitorsSection';
-import { ValueArchitecture }   from './intelligence/ValueArchitecture';
 import { AISearchLandscape }   from './intelligence/AISearchLandscape';
 import { EntityGaps }          from './intelligence/EntityGaps';
 import { BrandEntityPlan }     from './intelligence/BrandEntityPlan';

@@ -1,5 +1,5 @@
 /**
- * LandingPage — fully animated marketing home for AISEO.
+ * LandingPage — fully animated marketing home for OPSYRA.
  *
  * Design language: "AI command center". Aurora gradient field + engineering
  * grid, glassmorphism panels, scroll-triggered reveals, count-up metrics,
@@ -13,6 +13,8 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ThemeToggle } from '../components/shell';
+import { BrandLogo } from '../components/BrandLogo';
+import { BrandWordmark } from '../components/BrandWordmark';
 import { Reveal, CountUp, useInView, REVEAL_CSS } from '../lib/anim';
 
 /* ────────────────────────────────────────────────────────────────────────
@@ -373,25 +375,13 @@ function Sub({ children, center, maxWidth = 560 }: { children: ReactNode; center
 }
 
 function Logo({ size = 30 }: { size?: number }) {
-  return (
-    <div style={{
-      width: size, height: size, borderRadius: size * .3, flexShrink: 0,
-      background: 'var(--lx-green-tint)', border: '1px solid var(--lx-green-border)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      boxShadow: '0 0 18px var(--lx-glow-a)',
-    }}>
-      <svg width={size * .52} height={size * .52} viewBox="0 0 14 14" fill="none" style={{ color: 'var(--shell-green)' }}>
-        <path d="M7 1L13 4v6l-6 3L1 10V4L7 1z" stroke="currentColor" strokeWidth="1.2" fill="currentColor" fillOpacity=".14" />
-        <path d="M7 1v12M1 4l6 3 6-3" stroke="currentColor" strokeWidth=".8" strokeOpacity=".55" />
-      </svg>
-    </div>
-  );
+  return <BrandLogo size={size} />;
 }
 
 /* ────────────────────────────────────────────────────────────────────────
    Scroll progress + Nav
    ──────────────────────────────────────────────────────────────────────── */
-function ScrollChrome({ onAuth, onFeatures, onAeo }: { onAuth: () => void; onFeatures: () => void; onAeo: () => void }) {
+function ScrollChrome({ onAuth, onAeo, onPricing, onContact }: { onAuth: () => void; onAeo: () => void; onPricing: () => void; onContact: () => void }) {
   const [progress, setProgress] = useState(0);
   const [scrolled, setScrolled] = useState(false);
 
@@ -415,19 +405,18 @@ function ScrollChrome({ onAuth, onFeatures, onAeo }: { onAuth: () => void; onFea
       <nav className={`lx-nav${scrolled ? ' scrolled' : ''}`}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
           <Logo size={30} />
-          <span style={{ fontWeight: 700, fontSize: 14.5, letterSpacing: .4, color: 'var(--shell-text-strong)' }}>
-            AISEO<span style={{ color: 'var(--shell-green)' }}>_OS</span>
-          </span>
+          <BrandWordmark size={16} />
         </div>
         <div className="lx-nav-links" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          <button className="lx-nav-btn" onClick={onFeatures}>Features</button>
           <button className="lx-nav-btn" onClick={onAeo}>AEO / GEO</button>
           <button className="lx-nav-btn" onClick={toRoadmap}>Roadmap</button>
+          <button className="lx-nav-btn" onClick={onPricing}>Pricing</button>
+          <button className="lx-nav-btn" onClick={onContact}>Contact</button>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
           <ThemeToggle />
           <button className="lx-btn-ghost" onClick={onAuth} style={{ padding: '8px 16px', fontSize: 13 }}>Sign In</button>
-          <button className="lx-btn-primary" onClick={onAuth} style={{ padding: '9px 18px', fontSize: 13 }}>Start Free Audit</button>
+          <button className="lx-btn-primary" onClick={onAuth} style={{ padding: '9px 18px', fontSize: 13 }}>Get Started</button>
         </div>
       </nav>
     </>
@@ -438,12 +427,13 @@ function ScrollChrome({ onAuth, onFeatures, onAeo }: { onAuth: () => void; onFea
    Hero — staggered headline + live agent console + floating proof cards
    ──────────────────────────────────────────────────────────────────────── */
 const SCAN_LINES = [
-  { tone: 'cmd', text: 'aiseo scan https://yoursite.com' },
+  { tone: 'cmd', text: 'opsyra scan https://yoursite.com' },
   { tone: 'ok', text: 'Crawled 312 pages — sitemap parsed, robots.txt respected' },
   { tone: 'ok', text: 'Scored 11 AI-citability signals on every page' },
   { tone: 'warn', text: '41 pages are invisible to ChatGPT & Perplexity' },
   { tone: 'ok', text: 'Topic authority mapped across 4 strategic zones' },
-  { tone: 'run', text: 'Generating per-page fix plans + 12-week roadmap…' },
+  { tone: 'run', text: 'Probing live answer engines — cited in 3 / 18 queries' },
+  { tone: 'ok', text: 'Per-page fix plans + 12-week roadmap generated' },
   { tone: 'done', text: 'Strategy ready → open dashboard' },
 ] as const;
 
@@ -472,7 +462,7 @@ function AgentConsole() {
         <div style={{ display: 'flex', gap: 7 }}>
           {['#ff5f57', '#febc2e', '#28c840'].map(c => <span key={c} style={{ width: 11, height: 11, borderRadius: '50%', background: c, opacity: .85 }} />)}
         </div>
-        <span className="lx-mono" style={{ fontSize: 10.5, color: 'var(--lx-term-dim)', letterSpacing: 2 }}>AISEO_AGENT // LIVE</span>
+        <span className="lx-mono" style={{ fontSize: 10.5, color: 'var(--lx-term-dim)', letterSpacing: 2 }}>OPSYRA_AGENT // LIVE</span>
         <span className="lx-mono lx-pulse" style={{ fontSize: 10, color: 'var(--shell-green)', display: 'flex', alignItems: 'center', gap: 5 }}>
           <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--shell-green)' }} />REC
         </span>
@@ -562,14 +552,14 @@ function OrbitField() {
 }
 
 function Hero({ onAuth }: { onAuth: () => void }) {
-  const line1 = 'The SEO engine'.split(' ');
-  const line2 = 'built for AI answers.'.split(' ');
+  const line1 = 'Your brand,'.split(' ');
+  const line2 = 'in AI answers.'.split(' ');
   let w = 0;
   const word = (text: string, grad = false) => {
     w += 1;
     return (
-      <span key={`${text}-${w}`} className={`lx-hero-word${grad ? ' lx-grad-text' : ''}`} style={{ animationDelay: `${120 + w * 90}ms`, marginRight: '0.26em' }}>
-        {text}
+      <span key={`${text}-${w}`} className="lx-hero-word" style={{ animationDelay: `${120 + w * 90}ms`, marginRight: '0.26em' }}>
+        {grad ? <span className="lx-grad-text">{text}</span> : text}
       </span>
     );
   };
@@ -596,14 +586,15 @@ function Hero({ onAuth }: { onAuth: () => void }) {
           </h1>
 
           <p style={{ fontSize: 16.5, color: 'var(--shell-text-muted)', lineHeight: 1.9, maxWidth: 470, margin: '0 0 38px', animation: 'lx-rise 1s cubic-bezier(.16,1,.3,1) both .75s' }}>
-            Google ranks pages. AI engines pick answers. AISEO crawls your site, scores every page on
-            11 citability signals, finds the gaps your competitors own — and ships a strategy that gets you
-            cited in <strong style={{ color: 'var(--shell-text-secondary)' }}>ChatGPT, Perplexity, and Google AI Overviews</strong>.
+            Google ranks pages. AI engines pick answers. OPSYRA crawls your site, scores every page on
+            11 citability signals, maps the gaps your competitors own, then measures whether
+            <strong style={{ color: 'var(--shell-text-secondary)' }}> ChatGPT, Perplexity, and Google AI Overviews</strong> actually
+            cite you — and ships the strategy to make them.
           </p>
 
           <div style={{ display: 'flex', gap: 13, flexWrap: 'wrap', marginBottom: 36, animation: 'lx-rise 1s cubic-bezier(.16,1,.3,1) both .9s' }}>
             <button className="lx-btn-primary" onClick={onAuth} style={{ padding: '15px 32px', fontSize: 15 }}>
-              Run Free Audit&nbsp;&nbsp;→
+              Get Started&nbsp;&nbsp;→
             </button>
             <button className="lx-btn-ghost" onClick={() => document.getElementById('pipeline')?.scrollIntoView({ behavior: 'smooth' })} style={{ padding: '15px 26px', fontSize: 15 }}>
               See how it works
@@ -642,6 +633,7 @@ function Marquee() {
     'ANSWER-FIRST STRUCTURE', 'FAQ SCHEMA', 'E-E-A-T SIGNALS', 'ZONE MATRIX', 'CITATION GAPS',
     'PGVECTOR EMBEDDINGS', 'TOPICAL AUTHORITY', 'ZERO-CLICK RISK', 'KEYWORD INTELLIGENCE',
     '12-WEEK ROADMAP', 'INTERNAL LINK GRAPH', 'ENTITY COVERAGE',
+    'AI VISIBILITY TRACKING', 'SHARE OF VOICE', 'CITATION LEADERBOARD',
   ];
   const row = [...items, ...items];
   return (
@@ -690,7 +682,7 @@ function ShiftSection() {
   const cards = [
     { label: 'Google AI Overviews', dot: '#4285F4', pct: '40%', stat: 'of searches now trigger an AI Overview', desc: 'One synthesized answer replaces ten blue links. Pages that aren\'t structured for citation simply don\'t appear — no matter how well they rank.' },
     { label: 'ChatGPT + Search', dot: '#10A37F', pct: '100M+', stat: 'daily users asking buying questions', desc: 'ChatGPT cites sources directly. Without answer-first structure, FAQ schema, and author signals, your pages are invisible to the model.' },
-    { label: 'Perplexity', dot: '#20B2AA', pct: '15M+', stat: 'monthly users expecting cited answers', desc: 'Perplexity rewards factual density, clear authorship, and structured data — exactly the signals AISEO audits and fixes on every page.' },
+    { label: 'Perplexity', dot: '#20B2AA', pct: '15M+', stat: 'monthly users expecting cited answers', desc: 'Perplexity rewards factual density, clear authorship, and structured data — exactly the signals OPSYRA audits and fixes on every page.' },
   ];
   return (
     <section style={{ ...WRAP, position: 'relative' }}>
@@ -726,8 +718,9 @@ function ShiftSection() {
         }}>
           <Logo size={40} />
           <p style={{ margin: 0, fontSize: 14.5, color: 'var(--shell-text-secondary)', lineHeight: 1.75 }}>
-            <span style={{ color: 'var(--shell-green)', fontWeight: 700 }}>AISEO shows you exactly why AI skips your content</span> — then
-            generates a per-page fix plan covering schema, structure, authorship, and format for every page that scores under 70.
+            <span style={{ color: 'var(--shell-green)', fontWeight: 700 }}>OPSYRA shows you exactly why AI skips your content</span> — it
+            scores every page on citability, measures whether engines actually cite you, then generates a per-page fix plan
+            covering schema, structure, authorship, and format for everything that scores under 70.
           </p>
         </div>
       </Reveal>
@@ -748,7 +741,7 @@ function PipelineSection() {
     {
       n: '02', title: 'Analyse', color: '#00d97e', rgb: '0,217,126',
       desc: 'Every page is scored on 11 AI-citability signals, E-E-A-T audited, and embedded into a 1536-dimension vector space.',
-      items: ['Citability score 0–100 per page', 'E-E-A-T audit + zero-click risk rating', 'Business intelligence profile via GPT-4o'],
+      items: ['Citability score 0–100 per page', 'E-E-A-T audit + zero-click risk rating', 'Business intelligence profile via a premium-tier LLM'],
     },
     {
       n: '03', title: 'Strategize', color: '#a78bfa', rgb: '167,139,250',
@@ -963,13 +956,14 @@ function CapabilitiesSection() {
     { icon: '▦', title: 'Content Roadmap', desc: '12-week publishing calendar with full AEO writer briefs — answer-first openings, FAQ blocks, schema, and author-signal requirements per piece.' },
     { icon: '∞', title: 'Link Architect', desc: 'Cosine similarity over 1536-D embeddings surfaces every high-relevance internal link with anchor text and reasoning.' },
     { icon: '✦', title: 'Article Generator', desc: 'Multi-stage pipeline turns approved gaps into business-asset articles grounded in your real product facts, voice, and personas.' },
+    { icon: '◍', title: 'AI Visibility Tracker', desc: 'Probes ChatGPT Search, Perplexity, and Tavily with real buyer queries and measures whether they cite you — share of voice, brand recognition, and the domains they cite instead.', stat: { label: 'MEASURED, NOT ESTIMATED', val: 'weekly', pct: 100 } },
   ];
   return (
     <section style={WRAP}>
       <Reveal>
         <SectionTag>[05] // CAPABILITIES</SectionTag>
         <H2>A complete intelligence stack<br />for AI-era SEO.</H2>
-        <Sub>Eight specialised modules run automatically on every crawl. No add-ons, no per-seat upsells.</Sub>
+        <Sub>Nine specialised modules run automatically — across every crawl and a weekly AI-visibility sweep. No add-ons, no per-seat upsells.</Sub>
       </Reveal>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(265px,1fr))', gap: 15, marginTop: 52 }}>
@@ -1053,6 +1047,7 @@ function RoadmapSection() {
    [07] Final CTA + footer
    ──────────────────────────────────────────────────────────────────────── */
 function FinalCTA({ onAuth }: { onAuth: () => void }) {
+  const navigate = useNavigate();
   return (
     <section style={{ padding: '120px 28px', position: 'relative', overflow: 'hidden' }}>
       <div className="lx-orb lx-orb-a" style={{ width: 600, height: 600, top: '50%', left: '50%', transform: 'translate(-50%,-50%)', opacity: .8 }} />
@@ -1067,15 +1062,16 @@ function FinalCTA({ onAuth }: { onAuth: () => void }) {
                 Start getting cited<br /><span className="lx-grad-text">in AI search today.</span>
               </h2>
               <p style={{ color: 'var(--shell-text-muted)', fontSize: 16, margin: '0 auto 42px', lineHeight: 1.85, maxWidth: 520 }}>
-                Drop your URL. Citability scores, zone matrix, validated gaps, and a 12-week
-                keyword-backed roadmap — in minutes, not weeks.
+                Drop your URL. Citability scores, zone matrix, validated gaps, measured AI-engine citations,
+                and a 12-week keyword-backed roadmap — in minutes, not weeks.
               </p>
               <div style={{ display: 'flex', gap: 13, justifyContent: 'center', flexWrap: 'wrap', marginBottom: 20 }}>
-                <button className="lx-btn-primary" onClick={onAuth} style={{ padding: '17px 42px', fontSize: 16 }}>Run Free Audit&nbsp;&nbsp;→</button>
+                <button className="lx-btn-primary" onClick={onAuth} style={{ padding: '17px 42px', fontSize: 16 }}>Get Started&nbsp;&nbsp;→</button>
                 <button className="lx-btn-ghost" onClick={onAuth} style={{ padding: '17px 30px', fontSize: 16 }}>Sign In</button>
+                <button className="lx-btn-ghost" onClick={() => navigate('/pricing')} style={{ padding: '17px 30px', fontSize: 16 }}>View Pricing</button>
               </div>
               <p className="lx-mono" style={{ fontSize: 11, color: 'var(--shell-text-faint)', margin: 0, letterSpacing: 1 }}>
-                NO CREDIT CARD · FIRST ANALYSIS FREE
+                FULL ACCESS FROM DAY ONE · CANCEL ANYTIME
               </p>
             </div>
           </div>
@@ -1094,10 +1090,11 @@ function Footer() {
           <div style={{ maxWidth: 280 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 14, cursor: 'pointer' }} onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
               <Logo size={26} />
-              <span style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--shell-text-strong)' }}>AISEO<span style={{ color: 'var(--shell-green)' }}>_OS</span></span>
+              <BrandWordmark size={14} />
             </div>
             <p style={{ fontSize: 12.5, color: 'var(--shell-text-muted)', margin: 0, lineHeight: 1.8 }}>
-              AI-driven SEO intelligence for the answer-engine era. Built for founders, agencies, and content teams serious about AI search.
+              OPSYRA — the Optimization Platform for Search Yield, Ranking &amp; Answers. AI-driven SEO intelligence
+              for the answer-engine era, built for founders, agencies, and content teams serious about AI search.
             </p>
           </div>
 
@@ -1105,10 +1102,9 @@ function Footer() {
             <div>
               <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>PRODUCT</div>
               {[
-                { label: 'Features', path: '/features' },
                 { label: 'AEO / GEO', path: '/aeo-geo' },
                 { label: 'Zone Matrix', path: '/aeo-geo' },
-                { label: 'Content Roadmap', path: '/features' },
+                { label: 'Pricing', path: '/pricing' },
               ].map(l => (
                 <div key={l.label} className="lx-foot-link" onClick={() => navigate(l.path)}>{l.label}</div>
               ))}
@@ -1117,16 +1113,22 @@ function Footer() {
               <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>ACCOUNT</div>
               {[
                 { label: 'Sign In', path: '/auth' },
-                { label: 'Start Free Audit', path: '/auth' },
+                { label: 'Get Started', path: '/auth' },
               ].map(l => (
                 <div key={l.label} className="lx-foot-link" onClick={() => navigate(l.path)}>{l.label}</div>
               ))}
+            </div>
+            <div>
+              <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>COMPANY</div>
+              <div className="lx-foot-link" onClick={() => navigate('/pricing')}>Pricing</div>
+              <div className="lx-foot-link" onClick={() => navigate('/contact')}>Contact</div>
+              <a className="lx-foot-link" href="mailto:support@opsyra.in" style={{ display: 'block', textDecoration: 'none' }}>support@opsyra.in</a>
             </div>
           </div>
         </div>
 
         <div style={{ borderTop: '1px solid var(--lx-card-border)', paddingTop: 22, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <p style={{ fontSize: 11.5, color: 'var(--shell-text-faint)', margin: 0 }}>© 2026 AISEO_OS. All rights reserved.</p>
+          <p style={{ fontSize: 11.5, color: 'var(--shell-text-faint)', margin: 0 }}>© 2026 OPSYRA. All rights reserved.</p>
           <p className="lx-mono" style={{ fontSize: 10.5, color: 'var(--shell-text-faint)', margin: 0, letterSpacing: 1.2 }}>BUILT FOR THE AI SEARCH ERA</p>
         </div>
       </div>
@@ -1145,7 +1147,7 @@ export default function LandingPage() {
     <>
       <style>{CSS}</style>
       <div className="lx-root">
-        <ScrollChrome onAuth={goAuth} onFeatures={() => navigate('/features')} onAeo={() => navigate('/aeo-geo')} />
+        <ScrollChrome onAuth={goAuth} onAeo={() => navigate('/aeo-geo')} onPricing={() => navigate('/pricing')} onContact={() => navigate('/contact')} />
         <Hero onAuth={goAuth} />
         <Marquee />
         <Stats />

@@ -1,0 +1,228 @@
+/**
+ * RegisterFlow — the two-step "create account" experience.
+ *
+ * Step 1 "Choose plan": billing toggle + selectable plan cards that clearly
+ *   show each tier's price and what's included (no silent default — the user
+ *   picks, with Pro pre-highlighted only as the suggested option).
+ * Step 2 "Your details": an order summary of the chosen plan + the account
+ *   fields, then checkout.
+ *
+ * Self-contained: owns all register form state and the step. The parent only
+ * supplies the submit handler (which registers + opens Razorpay checkout),
+ * loading/error state, and a "switch to sign in" callback. Reuses the global
+ * `ax-*` auth styles and adds its own `rx-*` classes for the plan cards.
+ */
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { PLAN_TIERS, type PlanTierInfo } from '../../lib/plans';
+import type { PlanTier, BillingPeriod, RegisterRequest } from '../../lib/api';
+
+interface RegisterFlowProps {
+  initialPlan: PlanTier;
+  initialBilling: BillingPeriod;
+  loading: boolean;
+  loadingLabel: string;
+  error: string | null;
+  onSubmit: (payload: RegisterRequest) => void;
+  onSwitchToLogin: () => void;
+}
+
+const RX_CSS = `
+  .rx-step-head { margin-bottom: 18px; }
+  .rx-step-title { font-size: 19px; font-weight: 700; color: var(--shell-text-strong); margin: 0 0 5px; letter-spacing: -.3px; }
+  .rx-step-sub { font-size: 13px; color: var(--shell-text-muted); margin: 0; line-height: 1.55; }
+
+  /* billing toggle */
+  .rx-toggle { display:inline-flex; padding:4px; gap:2px; border-radius:11px; background:var(--ax-tab-bg); border:1px solid var(--ax-card-border); margin-bottom:16px; }
+  .rx-toggle-btn { padding:7px 16px; border-radius:8px; font-size:12.5px; font-weight:700; border:none; cursor:pointer; font-family:inherit; background:transparent; color:var(--shell-text-muted); transition: background .2s, color .2s; }
+  .rx-toggle-btn.on { background: var(--shell-green); color:#03130b; }
+  :root[data-theme="light"] .rx-toggle-btn.on { color:#fff; }
+
+  /* plan card */
+  .rx-plans { display:flex; flex-direction:column; gap:10px; margin-bottom: 24px; }
+  .rx-plan {
+    display:flex; gap:13px; align-items:flex-start; width:100%; text-align:left;
+    padding:14px 15px; border-radius:14px; cursor:pointer; font-family:inherit;
+    background: var(--ax-input-bg); border:1px solid var(--ax-input-border);
+    transition: border-color .18s, background .18s, box-shadow .2s;
+  }
+  .rx-plan:hover { border-color: var(--ax-green-border); }
+  .rx-plan.sel { border-color: var(--shell-green); background: var(--ax-green-tint); box-shadow: 0 0 0 3px var(--ax-focus-ring); }
+  .rx-radio { width:18px; height:18px; border-radius:50%; border:2px solid var(--ax-input-border); flex-shrink:0; margin-top:2px; display:flex; align-items:center; justify-content:center; transition: border-color .18s; }
+  .rx-plan.sel .rx-radio { border-color: var(--shell-green); }
+  .rx-radio-dot { width:8px; height:8px; border-radius:50%; background: var(--shell-green); transform: scale(0); transition: transform .18s cubic-bezier(.16,1,.3,1); }
+  .rx-plan.sel .rx-radio-dot { transform: scale(1); }
+  .rx-plan-name { font-size:14.5px; font-weight:700; color: var(--shell-text-strong); }
+  .rx-plan-price { font-size:15px; font-weight:800; color: var(--shell-text-strong); white-space:nowrap; }
+  .rx-plan-per { font-size:11px; font-weight:600; color: var(--shell-text-muted); }
+  .rx-plan-incl { font-size:11.5px; color: var(--shell-text-muted); line-height:1.5; margin-top:3px; }
+  .rx-plan-note { font-size:10.5px; color: var(--shell-text-faint); margin-top:2px; }
+  .rx-badge { font-size:8.5px; font-weight:700; letter-spacing:.8px; padding:2px 6px; border-radius:999px; background: var(--ax-green-tint); color: var(--shell-green); border:1px solid var(--ax-green-border); text-transform:uppercase; }
+
+  /* order summary on step 2 */
+  .rx-summary { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:13px 15px; border-radius:13px; background: var(--ax-green-tint); border:1px solid var(--ax-green-border); margin-bottom:22px; }
+  .rx-change { background:none; border:none; cursor:pointer; font-family:inherit; font-size:12px; font-weight:700; color: var(--shell-green); padding:0; transition: opacity .18s; }
+  .rx-change:hover { opacity:.75; }
+`;
+
+/** ₹ price formatted in the Indian numbering system. */
+function inr(n: number): string {
+  return `₹${n.toLocaleString('en-IN')}`;
+}
+
+function planMonthly(tier: PlanTierInfo, billing: BillingPeriod): number {
+  return billing === 'monthly' ? tier.monthly : tier.annual;
+}
+
+export function RegisterFlow({
+  initialPlan, initialBilling, loading, loadingLabel, error, onSubmit, onSwitchToLogin,
+}: RegisterFlowProps) {
+  const [step, setStep] = useState<'plan' | 'details'>('plan');
+  const [plan, setPlan] = useState<PlanTier>(initialPlan);
+  const [billing, setBilling] = useState<BillingPeriod>(initialBilling);
+
+  const [company, setCompany] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [url, setUrl] = useState('');
+
+  const selected = PLAN_TIERS.find(t => t.id === plan) ?? PLAN_TIERS[0];
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    onSubmit({
+      company_name: company, email, password, website_url: url,
+      plan_tier: plan, billing_period: billing,
+    });
+  };
+
+  return (
+    <div>
+      <style>{RX_CSS}</style>
+
+      {step === 'plan' ? (
+        /* ── Step 1 — choose a plan ─────────────────────────────────── */
+        <div key="plan" style={{ animation: 'ax-rise .45s cubic-bezier(.16,1,.3,1) both' }}>
+          <div className="rx-step-head">
+            <h2 className="rx-step-title">Choose your plan</h2>
+            <p className="rx-step-sub">Full access from day one. Switch or cancel anytime.</p>
+          </div>
+
+          <div className="rx-toggle" role="tablist" aria-label="Billing period">
+            {(['monthly', 'annual'] as BillingPeriod[]).map(b => (
+              <button
+                key={b}
+                type="button"
+                className={`rx-toggle-btn${billing === b ? ' on' : ''}`}
+                onClick={() => setBilling(b)}
+              >
+                {b === 'annual' ? 'Annual · save 20%' : 'Monthly'}
+              </button>
+            ))}
+          </div>
+
+          <div className="rx-plans">
+            {PLAN_TIERS.map(tier => {
+              const sel = tier.id === plan;
+              const perMonth = planMonthly(tier, billing);
+              return (
+                <button
+                  key={tier.id}
+                  type="button"
+                  className={`rx-plan${sel ? ' sel' : ''}`}
+                  onClick={() => setPlan(tier.id)}
+                  aria-pressed={sel}
+                >
+                  <span className="rx-radio"><span className="rx-radio-dot" /></span>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span className="rx-plan-name">{tier.name}</span>
+                        {tier.featured && <span className="rx-badge">Popular</span>}
+                      </span>
+                      <span style={{ textAlign: 'right' }}>
+                        <span className="rx-plan-price">{inr(perMonth)}</span>
+                        <span className="rx-plan-per">/mo</span>
+                      </span>
+                    </span>
+                    <span className="rx-plan-incl" style={{ display: 'block' }}>
+                      {tier.bullets.slice(0, 3).join(' · ')}
+                    </span>
+                    <span className="rx-plan-note" style={{ display: 'block' }}>
+                      {billing === 'annual'
+                        ? `${inr(tier.annualTotal)} billed yearly`
+                        : 'billed monthly'}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button type="button" className="ax-submit" onClick={() => setStep('details')}>
+            Continue&nbsp;&nbsp;→
+          </button>
+
+          <p style={{ marginTop: 22, marginBottom: 0, textAlign: 'center', fontSize: 13, color: 'var(--shell-text-muted)' }}>
+            Already have an account?{' '}
+            <button type="button" className="ax-switch" onClick={onSwitchToLogin}>Sign In →</button>
+          </p>
+        </div>
+      ) : (
+        /* ── Step 2 — account details ───────────────────────────────── */
+        <div key="details" style={{ animation: 'ax-rise .45s cubic-bezier(.16,1,.3,1) both' }}>
+          <div className="rx-step-head">
+            <h2 className="rx-step-title">Create your account</h2>
+            <p className="rx-step-sub">One last step before you deploy your agent.</p>
+          </div>
+
+          {/* Order summary — what they're signing up for */}
+          <div className="rx-summary">
+            <div>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--shell-text-strong)' }}>
+                {selected.name} plan
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--shell-text-muted)', marginTop: 2 }}>
+                {inr(planMonthly(selected, billing))}/mo ·{' '}
+                {billing === 'annual' ? `${inr(selected.annualTotal)} billed yearly` : 'billed monthly'}
+              </div>
+            </div>
+            <button type="button" className="rx-change" onClick={() => setStep('plan')}>Change</button>
+          </div>
+
+          {error && (
+            <div className="ax-error">
+              <span className="ax-mono" style={{ fontWeight: 700, flexShrink: 0 }}>ERR</span>
+              <span>{error}</span>
+            </div>
+          )}
+
+          <form onSubmit={submit}>
+            <div className="ax-field">
+              <label className="ax-label ax-mono">COMPANY</label>
+              <input required type="text" className="ax-input" placeholder="Acme Inc." value={company} onChange={e => setCompany(e.target.value)} />
+            </div>
+            <div className="ax-field">
+              <label className="ax-label ax-mono">WORK EMAIL</label>
+              <input required type="email" className="ax-input" placeholder="you@acme.com" value={email} onChange={e => setEmail(e.target.value)} />
+            </div>
+            <div className="ax-field">
+              <label className="ax-label ax-mono">PASSWORD</label>
+              <input required type="password" minLength={8} className="ax-input" placeholder="Min 8 characters" value={password} onChange={e => setPassword(e.target.value)} />
+            </div>
+            <div className="ax-field" style={{ marginBottom: 24 }}>
+              <label className="ax-label ax-mono">WEBSITE URL</label>
+              <input required type="text" className="ax-input" placeholder="https://yoursite.com" value={url} onChange={e => setUrl(e.target.value)} />
+            </div>
+            <button type="submit" disabled={loading} className="ax-submit">
+              {loading ? <><span className="ax-spinner" />{loadingLabel}</> : 'Continue to Payment  →'}
+            </button>
+            <p className="ax-mono" style={{ margin: '14px 0 0', textAlign: 'center', fontSize: 9.5, color: 'var(--shell-text-faint)', letterSpacing: 1.6 }}>
+              PAY TO ACTIVATE · SITE CRAWLED AFTER PAYMENT
+            </p>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

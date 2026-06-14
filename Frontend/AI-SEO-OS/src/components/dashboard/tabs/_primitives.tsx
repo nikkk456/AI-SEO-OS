@@ -10,7 +10,8 @@
  *   - useFadeIn(delay)     — staggered entry animation hook
  *   - scoreToGrade(score)  — score → letter grade meta
  */
-import { CSSProperties, ReactNode, useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 
 // ---------------------------------------------------------------------------
 // Card — primary surface wrapper. Themed via CSS vars so it flips with mode.

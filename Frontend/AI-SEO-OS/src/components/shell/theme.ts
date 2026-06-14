@@ -147,6 +147,16 @@ export const SHELL_CSS = `
 
   --accent-fuchsia-bg:      rgba(217, 70, 239, 0.10);
   --accent-fuchsia-text:    #f0abfc;
+
+  /* Brand wordmark — on dark surfaces the deep-green letters would vanish, so
+     the main glyphs go near-white while the "Y" stays a vivid brand green. */
+  --brand-wordmark-main:    #f4faf6;
+  --brand-wordmark-accent:  #2fd968;
+
+  /* PremiumBlur overlay — always needs high contrast regardless of theme. */
+  --premium-overlay-bg:     radial-gradient(120% 120% at 50% 40%, rgba(5,8,12,0.62) 0%, rgba(5,8,12,0.88) 100%);
+  --premium-subtitle-color: rgba(255,255,255,0.70);
+  --premium-badge-bg:       rgba(255,255,255,0.07);
 }
 
 :root[data-theme="light"] {
@@ -227,12 +237,47 @@ export const SHELL_CSS = `
 
   --accent-fuchsia-bg:      #fdf4ff;
   --accent-fuchsia-text:    #a21caf;
+
+  /* Brand wordmark — deep green letters with a vivid green "Y", as in the
+     logo artwork (reads on the light theme's white surfaces). */
+  --brand-wordmark-main:    #103a28;
+  --brand-wordmark-accent:  #22c55e;
+
+  /* PremiumBlur overlay — light frosted glass so it lifts above light content. */
+  --premium-overlay-bg:     radial-gradient(120% 120% at 50% 40%, rgba(248,250,252,0.82) 0%, rgba(248,250,252,0.96) 100%);
+  --premium-subtitle-color: #475569;
+  --premium-badge-bg:       rgba(0,0,0,0.05);
 }
 
 html, body {
   background-color: var(--shell-bg);
   color: var(--shell-text-primary);
   margin: 0;
+}
+
+/* ============================================================
+   Brand logo (public/Logo.png) — theme-adaptive.
+   The artwork is a dark-green mark, ideal on light surfaces. On dark
+   surfaces we invert lightness while preserving the green hue
+   (invert + hue-rotate is the canonical dark-mode image trick) so the
+   mark stays visible and on-brand instead of vanishing into the bg.
+   ============================================================ */
+.brand-logo {
+  /* Light theme: show the artwork as-authored. */
+  transition: filter 0.2s ease;
+}
+:root[data-theme="dark"] .brand-logo {
+  filter: invert(1) hue-rotate(180deg) brightness(1.12) saturate(1.15);
+}
+
+/* Brand wordmark — geometric Poppins logotype, matching the logo artwork. */
+.brand-wordmark {
+  font-family: 'Poppins', system-ui, -apple-system, sans-serif;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  display: inline-block;
 }
 
 /* ============================================================

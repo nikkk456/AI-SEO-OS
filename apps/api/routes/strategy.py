@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from apps.api.routes.auth import require_feature
 from core.database import get_db
 from core.database.models import (
     Website,
@@ -24,6 +25,7 @@ from core.database.models import (
     StrategicContentGaps,
     FunnelRiskReport,
     CompetitorGapAnalysis,
+    User,
 )
 from core.logging import get_logger
 
@@ -39,6 +41,7 @@ router = APIRouter()
 @router.get("/{website_id}/authority")
 async def get_authority_scores(
     website_id: uuid.UUID,
+    current_user: User = Depends(require_feature("authority")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return topical authority scores for all parent topics."""
@@ -105,6 +108,7 @@ async def get_authority_scores(
 @router.get("/{website_id}/content-gaps")
 async def get_content_gaps(
     website_id: uuid.UUID,
+    current_user: User = Depends(require_feature("gaps_view")),
     priority: str | None = Query(None, description="Filter: high | medium | low"),
     funnel_stage: str | None = Query(None, description="Filter: TOFU | MOFU | BOFU"),
     intent: str | None = Query(None, description="Filter: informational | commercial | transactional"),
@@ -164,6 +168,7 @@ async def get_content_gaps(
 @router.get("/{website_id}/strategic-content-gaps")
 async def get_strategic_content_gaps(
     website_id: uuid.UUID,
+    current_user: User = Depends(require_feature("gaps_view")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -213,6 +218,7 @@ async def get_strategic_content_gaps(
 @router.get("/{website_id}/competitor-gaps")
 async def get_competitor_gaps(
     website_id: uuid.UUID,
+    current_user: User = Depends(require_feature("competitor")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -289,6 +295,7 @@ def _gap_row(t: Topic) -> dict:
 @router.get("/{website_id}/validated-gaps")
 async def get_validated_gaps(
     website_id: uuid.UUID,
+    current_user: User = Depends(require_feature("gaps_view")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -352,6 +359,7 @@ async def get_validated_gaps(
 @router.get("/{website_id}/content-roadmap")
 async def get_content_roadmap(
     website_id: uuid.UUID,
+    current_user: User = Depends(require_feature("strategy")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -439,6 +447,7 @@ async def get_content_roadmap(
 @router.get("/{website_id}/funnel-risk")
 async def get_funnel_risk(
     website_id: uuid.UUID,
+    current_user: User = Depends(require_feature("strategy")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -513,6 +522,7 @@ async def get_funnel_risk(
 @router.get("/{website_id}/link-suggestions")
 async def get_link_suggestions(
     website_id: uuid.UUID,
+    current_user: User = Depends(require_feature("strategy")),
     min_relevance: float = Query(0.5, description="Minimum cosine relevance score (0–1)"),
     status: str | None = Query(None, description="Filter: pending | applied | dismissed"),
     limit: int = Query(50, le=200),
@@ -591,6 +601,7 @@ async def get_link_suggestions(
 @router.get("/{website_id}/seo-strategy")
 async def get_seo_strategy(
     website_id: uuid.UUID,
+    current_user: User = Depends(require_feature("strategy")),
     status: str | None = Query(None, description="Filter: pending | in_progress | done | dismissed"),
     priority: str | None = Query(None, description="Filter: critical | high | medium | low"),
     recommendation_type: str | None = Query(None),
@@ -682,6 +693,7 @@ async def get_seo_strategy(
 @router.get("/{website_id}/content-plan")
 async def get_content_plan(
     website_id: uuid.UUID,
+    current_user: User = Depends(require_feature("calendar")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return the content plan grouped by week number."""
@@ -746,14 +758,17 @@ async def get_content_plan(
 @router.post("/{website_id}/run-phase3")
 async def run_phase3(
     website_id: uuid.UUID,
+    current_user: User = Depends(require_feature("generation")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
-    Manually trigger the full Phase 3 pipeline:
+    ADMIN-ONLY manual trigger for the Phase 3 pipeline:
     authority → gaps → links → strategy → content plan.
 
-    Safe to call multiple times — all tasks are idempotent.
-    Requires Phase 2 analysis to be complete first.
+    The client onboarding flow never needs this — Phase 3 auto-chains off the
+    analysis task. Guarded so a chain that is already queued/running is never
+    double-queued (duplicate parallel chains used to race each other's
+    delete+insert writes and corrupt results).
     """
     result = await db.execute(select(Website.id).where(Website.id == website_id))
     if result.scalar_one_or_none() is None:
@@ -771,8 +786,22 @@ async def run_phase3(
             detail="Phase 2 analysis not complete. Run analysis first.",
         )
 
-    from apps.worker.tasks.authority import compute_authority_scores
-    compute_authority_scores.apply_async(args=[str(website_id)], queue="authority")
+    # Guard: don't start a second chain while one is queued or running.
+    from apps.api.pipeline_status import ACTIVE_STATUSES, compute_pipeline_state
+    state = await compute_pipeline_state(db, website_id)
+    active = [
+        s["stage"] for s in state["stages"]
+        if s["stage"] != "analysis" and s["status"] in ACTIVE_STATUSES
+    ]
+    if active:
+        return {
+            "status": "already_running",
+            "website_id": str(website_id),
+            "message": f"Phase 3 already in progress (stage: {active[0]}). Not re-queued.",
+        }
+
+    from apps.worker.pipeline_state import trigger_stage
+    trigger_stage(None, str(website_id), "authority")
 
     logger.info("Phase 3 pipeline triggered manually", website_id=str(website_id))
 

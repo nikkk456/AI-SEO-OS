@@ -22,6 +22,7 @@ from core.database.models import User, Website
 from core.database.models.page import Page
 from core.database.models.page_restructure import PageRestructure
 from core.logging import get_logger
+from modules.billing.entitlements import has_feature
 
 logger = get_logger(__name__)
 
@@ -59,6 +60,12 @@ async def trigger_restructure(
     Trigger AI restructure for a page.
     Creates or resets the page_restructures record, dispatches the Celery task.
     """
+    if not has_feature(current_user, "generation"):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "upgrade_required", "feature": "generation",
+                    "message": "Page restructure requires a subscription plan."},
+        )
     page, website = await _verify_page_ownership(page_id, current_user, db)
 
     # Upsert a restructure record in 'generating' state

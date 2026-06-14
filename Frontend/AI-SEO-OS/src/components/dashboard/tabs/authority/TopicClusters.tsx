@@ -11,11 +11,21 @@
  *
  * Sorted by action_priority (1 = most urgent) ascending.
  */
+import { useState } from 'react';
 import type { AuthorityData, AuthorityScore } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
 
+/** How many subtopic chips to show before collapsing the rest behind a toggle. */
+const SUBTOPIC_COLLAPSE_AT = 3;
+
 interface Props {
   authority: AuthorityData;
+  /**
+   * When set, only the top-N clusters (by action priority) are rendered.
+   * The rest are hidden from the client view — but never discarded; the
+   * admin dashboard renders the full list via its own component.
+   */
+  maxClusters?: number;
 }
 
 const ZONE_META: Record<'A' | 'B' | 'C' | 'D', { color: string; bg: string; border: string; label: string }> = {
@@ -31,7 +41,7 @@ const POTENTIAL_META: Record<string, { fg: string; bg: string }> = {
   low:    { fg: 'var(--accent-danger-text)',  bg: 'var(--accent-danger-pill-bg)' },
 };
 
-export function TopicClusters({ authority }: Props) {
+export function TopicClusters({ authority, maxClusters }: Props) {
   const ref = useFadeIn(240);
   const zonesAvailable = !!authority.zone_matrix?.computed;
 
@@ -46,14 +56,26 @@ export function TopicClusters({ authority }: Props) {
 
   if (sorted.length === 0) return null;
 
+  // Show only the top-N highest-priority clusters when capped; the rest stay
+  // hidden (not removed) so the user focuses on what to fix first.
+  const visible = maxClusters != null ? sorted.slice(0, maxClusters) : sorted;
+  const hiddenCount = sorted.length - visible.length;
+  const capped = hiddenCount > 0;
+
   return (
     <div ref={ref}>
       <div style={{ marginBottom: 14 }}>
         <SectionHeader
           eyebrow="Cluster Detail"
-          title={`${sorted.length} topic ${sorted.length === 1 ? 'cluster' : 'clusters'}`}
+          title={
+            capped
+              ? `Top ${visible.length} priority ${visible.length === 1 ? 'cluster' : 'clusters'}`
+              : `${visible.length} topic ${visible.length === 1 ? 'cluster' : 'clusters'}`
+          }
           subtitle={
-            zonesAvailable
+            capped
+              ? `Your ${visible.length} highest-priority clusters to fix first — ${hiddenCount} more tracked behind the scenes.`
+              : zonesAvailable
               ? 'Ordered by action priority — the most urgent fixes appear first.'
               : 'Ordered by overall authority — weakest topics appear first.'
           }
@@ -61,16 +83,20 @@ export function TopicClusters({ authority }: Props) {
       </div>
 
       <div style={{
-        height: 680,
-        overflowY: 'auto',
+        // Capped (client) view shows a short, fully-visible list; the full
+        // list keeps the fixed-height scroll container.
+        ...(capped ? {} : {
+          height: 680,
+          overflowY: 'auto',
+          paddingRight: 4,
+          scrollbarWidth: 'thin',
+          scrollbarColor: 'var(--surface-border) transparent',
+        }),
         display: 'flex',
         flexDirection: 'column',
         gap: 12,
-        paddingRight: 4,
-        scrollbarWidth: 'thin',
-        scrollbarColor: 'var(--surface-border) transparent',
       } as React.CSSProperties}>
-        {sorted.map(score => <TopicClusterCard key={score.topic_name} score={score} />)}
+        {visible.map(score => <TopicClusterCard key={score.topic_name} score={score} />)}
       </div>
     </div>
   );
@@ -317,6 +343,13 @@ function FunnelLabel({ label, pct, color }: { label: string; pct: number; color:
 function SubtopicChips({ label, labelColor, chipBg, chipBorder, chipFg, items }: {
   label: string; labelColor: string; chipBg: string; chipBorder: string; chipFg: string; items: string[];
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const overflow = items.length - SUBTOPIC_COLLAPSE_AT;
+  const collapsible = overflow > 0;
+  // Keep the card compact by default: long chip lists collapse to the first
+  // few items and reveal the rest only when the user opts in.
+  const visible = expanded || !collapsible ? items : items.slice(0, SUBTOPIC_COLLAPSE_AT);
+
   return (
     <div>
       <div style={{
@@ -326,8 +359,8 @@ function SubtopicChips({ label, labelColor, chipBg, chipBorder, chipFg, items }:
       }}>
         {label}
       </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-        {items.map(s => (
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+        {visible.map(s => (
           <span
             key={s}
             style={{
@@ -341,6 +374,23 @@ function SubtopicChips({ label, labelColor, chipBg, chipBorder, chipFg, items }:
             {s}
           </span>
         ))}
+        {collapsible && (
+          <button
+            type="button"
+            onClick={() => setExpanded(e => !e)}
+            style={{
+              padding: '3px 9px', fontSize: 11, fontWeight: 600,
+              backgroundColor: 'transparent',
+              border: `1px dashed ${chipBorder}`,
+              color: labelColor,
+              borderRadius: 99,
+              cursor: 'pointer',
+              lineHeight: 1.4,
+            }}
+          >
+            {expanded ? 'Show less' : `+${overflow} more`}
+          </button>
+        )}
       </div>
     </div>
   );

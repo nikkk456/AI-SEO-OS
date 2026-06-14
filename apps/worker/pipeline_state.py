@@ -1,0 +1,293 @@
+"""
+Pipeline stage state helpers for the post-crawl auto-chain.
+
+Single source of truth for "what stage is this website's pipeline at":
+    analysis → authority → gaps → links → strategy → planning
+
+Two mechanisms work together:
+  1. pipeline_runs rows  — durable per-(website, stage) status the API reads
+     (pipeline-status endpoint, /resume dedupe guards).
+  2. Redis stage locks   — runtime guarantee that even if a stage gets queued
+     twice (e.g. a stale /resume call racing the auto-chain), only ONE task
+     body executes; the duplicate exits without running or chaining further.
+
+Every chain task follows the same shape:
+
+    token = acquire_stage_lock(website_id, "authority")
+    if token is None:
+        return {"status": "skipped_duplicate"}
+    mark_stage(engine, website_id, "authority", "in_progress")
+    try:
+        ...work...
+        mark_stage(engine, website_id, "authority", "completed")
+        trigger_stage(engine, website_id, "gaps")
+    except Exception as exc:
+        mark_stage(engine, website_id, "authority", "failed", error=str(exc))
+        raise
+    finally:
+        release_stage_lock(website_id, "authority", token)
+"""
+
+import uuid as _uuid
+from datetime import datetime, timezone
+
+import redis as _redis_lib
+from sqlalchemy import create_engine
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+
+from core.config import settings
+from core.database.models import PipelineRun
+from core.logging import get_logger
+
+logger = get_logger(__name__)
+
+# Per-stage lock TTLs (seconds) — abandoned-lock expiry if a worker dies hard.
+_LOCK_TTLS: dict[str, int] = {
+    "analysis": 3600,   # chunking + LLM calls can run long on big sites
+    "authority": 1800,
+    "gaps": 1800,
+    "links": 1800,
+    "strategy": 1800,
+    "planning": 1800,
+}
+_DEFAULT_TTL = 1800
+
+# stage -> (dotted task name, queue). Dispatched via send_task so this module
+# never imports the task modules (avoids circular imports).
+STAGE_TASKS: dict[str, tuple[str, str]] = {
+    "analysis":  ("apps.worker.tasks.analyze.start_analysis", "analysis"),
+    "authority": ("apps.worker.tasks.authority.compute_authority_scores", "authority"),
+    "gaps":      ("apps.worker.tasks.gaps.detect_content_gaps", "gaps"),
+    "links":     ("apps.worker.tasks.links.analyze_internal_links", "links"),
+    "strategy":  ("apps.worker.tasks.strategy.generate_seo_strategy", "strategy"),
+    "planning":  ("apps.worker.tasks.planning.generate_content_plan", "strategy"),
+}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def mark_stage(
+    engine,
+    website_id: str,
+    stage: str,
+    status: str,
+    error: str | None = None,
+) -> None:
+    """Upsert the (website, stage) row. Never raises — state tracking must not
+    take down the pipeline itself."""
+    try:
+        now = _now()
+        values: dict = {
+            "id": _uuid.uuid4(),
+            "website_id": _uuid.UUID(website_id),
+            "stage": stage,
+            "status": status,
+            "error_message": (error or "")[:2000] if error else None,
+            "updated_at": now,
+        }
+        if status == "in_progress":
+            values["started_at"] = now
+            values["finished_at"] = None
+        elif status in ("completed", "failed", "skipped"):
+            values["finished_at"] = now
+        elif status == "queued":
+            values["started_at"] = None
+            values["finished_at"] = None
+
+        update_cols = {k: v for k, v in values.items() if k not in ("id", "website_id", "stage")}
+
+        own_engine = engine is None
+        if own_engine:
+            engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
+        try:
+            with Session(engine) as session:
+                stmt = pg_insert(PipelineRun).values(**values).on_conflict_do_update(
+                    constraint="uq_pipeline_run_website_stage",
+                    set_=update_cols,
+                )
+                session.execute(stmt)
+                session.commit()
+        finally:
+            if own_engine:
+                engine.dispose()
+    except Exception as exc:  # pragma: no cover — best-effort tracking
+        logger.warning(
+            "mark_stage failed (non-fatal)",
+            website_id=website_id, stage=stage, status=status, error=str(exc),
+        )
+
+
+def acquire_stage_lock(website_id: str, stage: str) -> str | None:
+    """Try to take the per-(website, stage) execution lock. Returns a token to
+    pass to release_stage_lock, or None if another run holds it."""
+    try:
+        r = _redis_lib.from_url(settings.redis_url)
+        token = _uuid.uuid4().hex
+        ttl = _LOCK_TTLS.get(stage, _DEFAULT_TTL)
+        if r.set(f"lock:pipeline:{stage}:{website_id}", token, nx=True, ex=ttl):
+            return token
+        return None
+    except Exception as exc:  # Redis down → fail open (run the task)
+        logger.warning("stage lock acquire failed — proceeding unlocked", error=str(exc))
+        return "unlocked"
+
+
+def release_stage_lock(website_id: str, stage: str, token: str | None) -> None:
+    """Release the lock only if we still own it (token match)."""
+    if not token or token == "unlocked":
+        return
+    try:
+        r = _redis_lib.from_url(settings.redis_url)
+        key = f"lock:pipeline:{stage}:{website_id}"
+        # Compare-and-delete; tiny race window is acceptable (TTL backstops).
+        current = r.get(key)
+        if current is not None and current.decode() == token:
+            r.delete(key)
+    except Exception:
+        pass  # TTL will expire it
+
+
+def trigger_stage(engine, website_id: str, stage: str) -> None:
+    """Mark the stage queued and dispatch its Celery task."""
+    from apps.worker.celery_app import celery_app
+
+    task_name, queue = STAGE_TASKS[stage]
+    mark_stage(engine, website_id, stage, "queued")
+    celery_app.send_task(task_name, args=[website_id], queue=queue)
+    logger.info("Pipeline stage queued", website_id=website_id, stage=stage)
+
+
+# ---------------------------------------------------------------------------
+# Tier-gated chaining (freemium)
+# ---------------------------------------------------------------------------
+
+# Ordered pipeline + the minimum tier each stage requires. The chain stops (and
+# remaining stages are marked "skipped") at the first stage the account's tier
+# can't reach — so a free account ends after `analysis`, and an Audit-Unlock
+# account ends after `gaps`. Keep in sync with FEATURE_MIN_TIER in
+# modules/billing/entitlements.py.
+PIPELINE_ORDER: tuple[str, ...] = (
+    "analysis", "authority", "gaps", "links", "strategy", "planning",
+)
+STAGE_MIN_TIER: dict[str, str] = {
+    "analysis": "free",
+    "authority": "audit",
+    "gaps": "audit",
+    "links": "starter",
+    "strategy": "starter",
+    "planning": "starter",
+}
+
+
+def _website_effective_tier(website_id: str) -> str:
+    """Resolve a website owner's effective tier (sync). Defaults to `free` on any
+    lookup failure — fail closed, never over-grant paid work."""
+    from modules.billing.entitlements import resolve_tier
+
+    try:
+        engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
+        try:
+            with Session(engine) as session:
+                row = session.execute(
+                    select_user_for_website(website_id)
+                ).first()
+                if not row:
+                    return "free"
+                plan_tier, sub_status = row
+                return resolve_tier(plan_tier, sub_status)
+        finally:
+            engine.dispose()
+    except Exception as exc:  # pragma: no cover — fail closed
+        logger.warning("tier lookup failed — defaulting to free",
+                       website_id=website_id, error=str(exc))
+        return "free"
+
+
+def select_user_for_website(website_id: str):
+    """SELECT (plan_tier, subscription_status) for the website's owner."""
+    from sqlalchemy import select as _select
+    from core.database.models import User, Website
+
+    return (
+        _select(User.plan_tier, User.subscription_status)
+        .join(Website, Website.user_id == User.id)
+        .where(Website.id == _uuid.UUID(website_id))
+        .limit(1)
+    )
+
+
+def chain_stage(engine, website_id: str, next_stage: str) -> None:
+    """Trigger `next_stage` only if the account's tier reaches it; otherwise mark
+    it and every later stage `skipped` so the pipeline ends cleanly (the loader
+    won't hang waiting on stages that will never run)."""
+    from modules.billing.entitlements import tier_rank
+
+    tier = _website_effective_tier(website_id)
+    required = STAGE_MIN_TIER.get(next_stage, "free")
+    if tier_rank(tier) >= tier_rank(required):
+        trigger_stage(engine, website_id, next_stage)
+        return
+
+    idx = PIPELINE_ORDER.index(next_stage) if next_stage in PIPELINE_ORDER else 0
+    for st in PIPELINE_ORDER[idx:]:
+        mark_stage(engine, website_id, st, "skipped")
+    logger.info(
+        "Pipeline gated by tier", website_id=website_id,
+        stopped_before=next_stage, tier=tier,
+    )
+
+
+# Razorpay states that count as a live (paying) subscription. Mirrors
+# billing.py:_ACTIVE_STATES — kept inline to avoid the worker importing the API.
+_LIVE_SUB_STATES = ("authenticated", "active", "charged")
+
+
+def enqueue_audit_visibility_if_due(website_id: str) -> bool:
+    """Fire ONE AI Visibility run for an Audit-Unlock account, at most once per
+    billing period (subscriptions.ai_visibility_last_run_at is the guard).
+
+    The answer-engine sweep is the only expensive external call in the product,
+    so it is delivered exactly once per paid period — never for free accounts.
+    No-op for non-`audit` tiers (starter+ get visibility via the weekly beat).
+    Returns True if a run was enqueued.
+    """
+    from datetime import datetime, timezone
+    from sqlalchemy import select as _select
+
+    from modules.billing.entitlements import effective_tier
+    from core.database.models import User, Website, Subscription
+
+    try:
+        engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
+        try:
+            with Session(engine) as s:
+                user = s.execute(
+                    _select(User).join(Website, Website.user_id == User.id)
+                    .where(Website.id == _uuid.UUID(website_id)).limit(1)
+                ).scalar_one_or_none()
+                if user is None or effective_tier(user) != "audit":
+                    return False
+                sub = s.execute(
+                    _select(Subscription)
+                    .where(Subscription.user_id == user.id,
+                           Subscription.status.in_(_LIVE_SUB_STATES))
+                    .order_by(Subscription.created_at.desc()).limit(1)
+                ).scalar_one_or_none()
+                if sub is None or sub.ai_visibility_last_run_at is not None:
+                    return False  # already used this period
+                sub.ai_visibility_last_run_at = datetime.now(timezone.utc)
+                s.commit()
+        finally:
+            engine.dispose()
+    except Exception as exc:  # pragma: no cover — best-effort; never block the pipeline
+        logger.warning("enqueue_audit_visibility_if_due failed",
+                       website_id=website_id, error=str(exc))
+        return False
+
+    from apps.worker.tasks.ai_visibility import run_ai_visibility
+    run_ai_visibility.delay(website_id)
+    logger.info("Audit-tier AI Visibility run enqueued (once per period)", website_id=website_id)
+    return True

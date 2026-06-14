@@ -76,12 +76,14 @@ class CrawlOrchestrator:
     6. Track errors in crawl_errors table
     """
 
-    def __init__(self, crawl_job_id: str, website_id: str, root_url: str):
+    def __init__(self, crawl_job_id: str, website_id: str, root_url: str,
+                 max_pages: int | None = None):
         self.crawl_job_id = crawl_job_id
         self.website_id = website_id
         self.root_url = root_url
         self.domain = urlparse(root_url).netloc
-        self.max_pages = settings.max_pages_per_site
+        # Free-tier crawls pass a smaller cap; paid crawls use the site default.
+        self.max_pages = max_pages or settings.max_pages_per_site
         self.crawl_delay = settings.crawl_delay_seconds
 
         # Sync engine for Celery tasks
@@ -189,7 +191,16 @@ class CrawlOrchestrator:
         logger.info("Sitemap discovery complete", url_count=len(sitemap_urls))
 
         # Step 3: Initialize priority queue
+        # Two distinct sets, deliberately:
+        #   visited — "don't ENQUEUE/fetch this URL again" (both www + non-www
+        #             variants are marked so the same page is never queued twice).
+        #   crawled — "we've actually SAVED a page at this final URL". Only this
+        #             set decides whether a post-redirect page is a duplicate.
+        # Conflating the two skipped the homepage of redirecting sites (a root
+        # like cricfight.in that 301s to www.cricfight.in was pre-marked visited
+        # at seed time, so its own redirect looked 'already crawled').
         visited: set[str] = set()
+        crawled: set[str] = set()
         # Priority queue: (priority, counter, url, depth, from_sitemap)
         pq: list[tuple[int, int, str, int, bool]] = []
         counter = 0  # Tiebreaker for equal priorities
@@ -226,6 +237,11 @@ class CrawlOrchestrator:
                 logger.debug("Skipping external domain", url=url, expected=self.domain)
                 continue
 
+            # Already saved this page (e.g. reached earlier via another URL's
+            # redirect) — don't crawl/store it a second time.
+            if url in crawled:
+                continue
+
             # Check robots.txt
             if not robots.can_fetch(url):
                 logger.debug("Blocked by robots.txt", url=url)
@@ -257,7 +273,11 @@ class CrawlOrchestrator:
             if not self._is_same_domain(final_normalized or final_url):
                 logger.debug("Skipping external redirect", requested=url, final=final_url)
                 continue
-            if final_normalized != url and final_normalized in visited:
+            # Duplicate only if we've actually SAVED a page at this final URL —
+            # not merely pre-marked it visited at seed time. This is what lets a
+            # root that redirects www<->non-www still be crawled (its links get
+            # harvested below) instead of being dropped as a phantom duplicate.
+            if final_normalized and final_normalized != url and final_normalized in crawled:
                 logger.debug("Skipping redirect duplicate", requested=url, final=final_url)
                 continue
             # Mark both www/non-www of the final URL so we don't revisit via alternate prefix
@@ -306,6 +326,9 @@ class CrawlOrchestrator:
             # Persist page
             self._save_page(page_data, depth)
             crawled_count += 1
+            # Record both variants of the saved final URL so a later URL that
+            # redirects here is correctly recognised as a duplicate (Job B).
+            self._mark_visited(final_normalized, crawled)
 
             if crawled_count % 10 == 0:
                 logger.info("Crawl progress", crawled=crawled_count, queue_size=len(pq), errors=error_count)

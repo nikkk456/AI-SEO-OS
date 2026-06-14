@@ -184,7 +184,7 @@ export default function AdminOverviewPage() {
     <div style={adminShell.page}>
       {/* Nav */}
       <nav style={adminShell.nav}>
-        <div style={adminShell.navBrand}>AI SEO OS · Admin</div>
+        <div style={adminShell.navBrand}>OPSYRA · Admin</div>
         <div style={adminShell.navRight}>
           <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.3)' }}>
             {sites.length} website{sites.length !== 1 ? 's' : ''}

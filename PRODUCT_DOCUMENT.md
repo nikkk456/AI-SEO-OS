@@ -257,9 +257,28 @@ Uses pgvector cosine similarity to identify high-relevance link opportunities.
 
 ---
 
-### 9. Client Dashboard
+### 9. AI Visibility Tracker
 
-A 7-tab React dashboard served to authenticated clients.
+The measured counterpart to the AEO Audit. The audit scores whether pages are
+*ready* to be cited (on-page readiness — an input); this tracker measures
+whether AI engines *actually cite the site* (the outcome). Nothing here is
+estimated — every number comes from a live engine response.
+
+| Component | Detail |
+|---|---|
+| Query Panel | A stable per-website panel (≤18 queries) built once from the business profile + validated Topic Registry topics: 2 brand probes ("What is {brand}?") + LLM-generated buyer queries (category / informational / comparison), brand deliberately excluded so unprompted discovery is what's tested |
+| Answer Engines | Perplexity Sonar (optional key) · OpenAI web-search model ("ChatGPT Search") · Tavily (the AI retrieval layer). Adapters are pluggable; the run uses whichever keys are configured |
+| Per-Answer Evidence | Answer text + ordered citation list per (query × engine); our-domain citation + position, brand mentions, every cited domain |
+| Aggregates | Cited-in-X-of-N headline · share of voice · brand recognition (requires an actual citation on a brand probe, not a name echo) · per-engine and per-category breakdowns |
+| Citation Leaderboard | Domains AI cites *instead*, ranked by citations, with known-competitor and platform flags — the trust holders to target |
+| Off-Page Action Plan | LLM-generated from the MEASURED results: distribution moves (communities, listicles, reviews, creators) referencing the actual cited domains |
+| Trend | Weekly Celery Beat sweep (Mon 05:00 UTC) re-runs the same panel so share-of-voice is comparable run-to-run; on-demand re-checks from the dashboard |
+
+---
+
+### 10. Client Dashboard
+
+An 8-tab React dashboard served to authenticated clients.
 
 | Tab | Key Content |
 |---|---|
@@ -270,10 +289,11 @@ A 7-tab React dashboard served to authenticated clients.
 | **SEO Strategy** | Strategy hero · Monthly content mix · Business context · Audience personas · News/calendar signals · Funnel distribution · Blog recommendations |
 | **Content Roadmap** | Plan hero (easy-wins callout) · Week-by-week brief grid with keyword data + AEO writer briefs |
 | **AEO Audit** | Citability hero stats · Band distribution · Zero-click risk map · E-E-A-T signals + plan · Schema audit + JSON-LD · Per-page expandable scores |
+| **AI Visibility** | Measured citation hero (cited X/N + share of voice + brand recognition + trend) · off-page action plan · citation leaderboard · per-query, per-engine answer evidence |
 
 ---
 
-### 10. Admin Panel
+### 11. Admin Panel
 
 A separate admin-only dashboard for internal management.
 
@@ -284,7 +304,7 @@ A separate admin-only dashboard for internal management.
 
 ---
 
-### 11. Authentication and Access
+### 12. Authentication and Access
 
 - JWT-based authentication
 - User registration auto-creates a website record and triggers the crawl pipeline
@@ -293,7 +313,7 @@ A separate admin-only dashboard for internal management.
 
 ---
 
-### 12. Integrations
+### 13. Integrations
 
 | Integration | Purpose |
 |---|---|
@@ -301,7 +321,8 @@ A separate admin-only dashboard for internal management.
 | **OpenAI GPT-4o-mini** | Topic extraction, authority scoring, gap detection, content planning, strategic gaps |
 | **Google Gemini** | Alternative LLM (hot-swappable via config) |
 | **DataForSEO** | Keyword search volume, difficulty score, CPC, related keyword data |
-| **Tavily** | Live web search used by the SEO strategy research agent |
+| **Tavily** | Live web search used by the SEO strategy research agent + AI-retrieval-layer probe in the visibility tracker |
+| **Perplexity Sonar** | Optional answer engine for the AI Visibility tracker (PERPLEXITY_API_KEY) |
 | **pgvector (PostgreSQL)** | 1536D semantic search for entity coverage, link suggestions, and semantic similarity |
 | **Celery + Redis** | Async task queue for crawl, extraction, classification, analysis, and strategy tasks |
 

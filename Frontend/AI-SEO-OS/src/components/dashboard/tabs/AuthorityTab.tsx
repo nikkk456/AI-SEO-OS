@@ -9,9 +9,12 @@
  *
  * Every sub-component lives in ./authority/ and gracefully renders an empty
  * state when its backing data isn't computed yet.
+ *
+ * Client view caps TopicClusters at the top 5 highest-priority clusters; the
+ * rest stay hidden here but remain fully visible in the admin dashboard.
  */
 import type { AuthorityData, FunnelRiskData } from '../../../lib/api';
-import { Phase3Empty } from '../Phase3Empty';
+import { PipelinePendingPanel } from '../PipelinePendingPanel';
 
 import { AuthorityHero }      from './authority/AuthorityHero';
 import { ZoneMatrixSection }  from './authority/ZoneMatrixSection';
@@ -22,23 +25,14 @@ interface Props {
   authority: AuthorityData | null;
   funnelRisk?: FunnelRiskData | null;
   phase3HasData: boolean;
-  phase3Loading: boolean;
-  onRunPhase3: () => void;
   onRefresh: () => void;
 }
 
 export function AuthorityTab({
-  authority, funnelRisk, phase3HasData, phase3Loading, onRunPhase3, onRefresh,
+  authority, funnelRisk, phase3HasData, onRefresh,
 }: Props) {
   if (!phase3HasData || !authority) {
-    return (
-      <Phase3Empty
-        onRun={onRunPhase3}
-        loading={phase3Loading}
-        canRefresh={phase3HasData}
-        onRefresh={onRefresh}
-      />
-    );
+    return <PipelinePendingPanel onRefresh={onRefresh} />;
   }
 
   return (
@@ -51,7 +45,7 @@ export function AuthorityTab({
         <FunnelRiskSection funnelRisk={funnelRisk} />
       )}
 
-      <TopicClusters authority={authority} />
+      <TopicClusters authority={authority} maxClusters={5} />
     </div>
   );
 }

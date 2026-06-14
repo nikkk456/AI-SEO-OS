@@ -11,7 +11,10 @@
       "Bash(docker compose *)",
       "Bash(npx tsc *)",
       "Bash(npx vite *)",
-      "PowerShell(docker compose exec postgres psql -U seo_user -d seo_os -c \"DELETE FROM websites WHERE id = '518a2660-4cce-4d54-a92e-98db481ecc2f' RETURNING id, root_url;\" 2>&1)"
+      "PowerShell(docker compose exec postgres psql -U seo_user -d seo_os -c \"DELETE FROM websites WHERE id = '518a2660-4cce-4d54-a92e-98db481ecc2f' RETURNING id, root_url;\" 2>&1)",
+      "Bash(curl -s http://localhost:8000/api/v1/websites/b3401e67-06bf-4735-8811-57856b3091c1/ai-visibility)",
+      "Bash(/c/Python313/python -c ' *)",
+      "Bash(curl -s -X POST http://localhost:8000/api/v1/websites/b3401e67-06bf-4735-8811-57856b3091c1/ai-visibility/run -H \"Content-Type: application/json\" -d '{}')"
     ]
   }
 }

@@ -8,6 +8,7 @@
  * Mirrors the visual rhythm of the Overview HeroScore so the two pages feel
  * like part of one product.
  */
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { BusinessUnderstanding } from '../../../../lib/api';
 import { useFadeIn } from '../_primitives';
 
@@ -124,15 +125,79 @@ function Fact({ label, value, mono = false }: { label: string; value: string; mo
       }}>
         {label}
       </div>
-      <div style={{
-        fontSize: 13, fontWeight: 600, color: 'var(--text-strong)',
-        lineHeight: 1.4,
-        fontFamily: mono ? 'ui-monospace, SF Mono, Monaco, Menlo, monospace' : undefined,
-        overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
-      }}>
-        {value}
-      </div>
+      <ExpandableText
+        text={value}
+        lines={2}
+        toggleColor="var(--shell-green)"
+        style={{
+          fontSize: 13, fontWeight: 600, color: 'var(--text-strong)',
+          lineHeight: 1.4,
+          fontFamily: mono ? 'ui-monospace, SF Mono, Monaco, Menlo, monospace' : undefined,
+        }}
+      />
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+/**
+ * ExpandableText — clamps to `lines` rows by default and only reveals a
+ * "Show more / Show less" toggle when the text actually overflows that clamp.
+ * Short values render as plain text with no dangling button.
+ */
+function ExpandableText({ text, lines, style, toggleColor }: {
+  text: string;
+  lines: number;
+  style?: React.CSSProperties;
+  toggleColor: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  // Measure only while collapsed: scrollHeight (full content) vs clientHeight
+  // (the clamped box). Re-runs if the text or window width changes.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || expanded) return;
+    const check = () => setOverflowing(el.scrollHeight > el.clientHeight + 1);
+    check();
+    window.addEventListener('resize', check);
+    return () => window.removeEventListener('resize', check);
+  }, [text, expanded, lines]);
+
+  const clampStyle: React.CSSProperties = expanded ? {} : {
+    overflow: 'hidden',
+    display: '-webkit-box',
+    WebkitLineClamp: lines,
+    WebkitBoxOrient: 'vertical',
+  };
+
+  return (
+    <>
+      <div ref={ref} style={{ ...style, ...clampStyle }}>
+        {text}
+      </div>
+      {(overflowing || expanded) && (
+        <button
+          type="button"
+          onClick={() => setExpanded(e => !e)}
+          style={{
+            marginTop: 4,
+            padding: 0,
+            background: 'none',
+            border: 'none',
+            cursor: 'pointer',
+            fontSize: 11,
+            fontWeight: 600,
+            color: toggleColor,
+          }}
+        >
+          {expanded ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </>
   );
 }
 
@@ -186,13 +251,12 @@ function BrandStrengthPanel({ label, color, bg, border, intensity, reason }: Bra
       </div>
 
       {reason && (
-        <div style={{
-          fontSize: 12, color: 'var(--text-default)', lineHeight: 1.55,
-          overflow: 'hidden',
-          display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical',
-        }}>
-          {reason}
-        </div>
+        <ExpandableText
+          text={reason}
+          lines={4}
+          toggleColor={color}
+          style={{ fontSize: 12, color: 'var(--text-default)', lineHeight: 1.55 }}
+        />
       )}
     </div>
   );

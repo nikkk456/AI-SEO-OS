@@ -202,7 +202,7 @@ function Chip({ label, color }: { label: string; color: string }) {
   );
 }
 
-type JumpTab = 'overview' | 'intelligence' | 'authority' | 'gaps' | 'strategy' | 'plan' | 'ai_readiness' | 'calendar';
+type JumpTab = 'overview' | 'intelligence' | 'authority' | 'gaps' | 'strategy' | 'ai_readiness' | 'calendar';
 
 interface Props {
   summary: WebsiteSummary;
@@ -221,6 +221,7 @@ interface Props {
   onConnectGsc?: () => void;
   onSelectGscProperty?: (property: string) => void;
   onJumpToTab?: (tab: JumpTab) => void;
+  isFreeUser?: boolean;
 }
 
 export function OverviewTab({
@@ -238,6 +239,7 @@ export function OverviewTab({
   onConnectGsc = () => {},
   onSelectGscProperty = () => {},
   onJumpToTab = () => {},
+  isFreeUser = false,
 }: Props) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -259,19 +261,22 @@ export function OverviewTab({
       <PrioritiesGrid
         funnelRisk={funnelRisk}
         entityOptimization={entityOptimization}
+        businessUnderstanding={intelligence?.business_understanding ?? null}
         strategicGaps={strategicGaps}
         aiReadiness={aiReadiness}
         onJumpToTab={onJumpToTab}
       />
 
-      <GscPanel
-        connected={gscConnected}
-        oauthDone={gscOauthDone}
-        properties={gscProperties}
-        insights={gscInsights}
-        onConnect={onConnectGsc}
-        onSelectProperty={onSelectGscProperty}
-      />
+      {!isFreeUser && (
+        <GscPanel
+          connected={gscConnected}
+          oauthDone={gscOauthDone}
+          properties={gscProperties}
+          insights={gscInsights}
+          onConnect={onConnectGsc}
+          onSelectProperty={onSelectGscProperty}
+        />
+      )}
 
       <DistributionsRow
         aiReadiness={aiReadiness}

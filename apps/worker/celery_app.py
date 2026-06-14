@@ -35,6 +35,12 @@ celery_app.conf.update(
             "task": "apps.worker.tasks.recrawl.enqueue_due_recrawls",
             "schedule": crontab(hour=2, minute=0),
         },
+        # Every Monday 05:00 UTC — AI-visibility tracking sweep (steady weekly
+        # cadence keeps the citation trend comparable run-to-run)
+        "ai-visibility-weekly": {
+            "task": "apps.worker.tasks.ai_visibility.run_all_ai_visibility",
+            "schedule": crontab(hour=5, minute=0, day_of_week=1),
+        },
     },
     task_routes={
         # Phase 1
@@ -54,6 +60,7 @@ celery_app.conf.update(
         "apps.worker.tasks.article_performance.*": {"queue": "strategy"},
         "apps.worker.tasks.draft_generation.*": {"queue": "strategy"},
         "apps.worker.tasks.page_restructure.*": {"queue": "strategy"},
+        "apps.worker.tasks.ai_visibility.*": {"queue": "strategy"},
     },
 )
 
@@ -75,4 +82,5 @@ celery_app.conf.include = [
     "apps.worker.tasks.article_performance",
     "apps.worker.tasks.draft_generation",
     "apps.worker.tasks.page_restructure",
+    "apps.worker.tasks.ai_visibility",
 ]

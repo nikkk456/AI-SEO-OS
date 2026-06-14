@@ -32,9 +32,18 @@ def generate_seo_strategy(self, website_id: str) -> dict:
         SeoRecommendation,
         Website,
     )
+    from apps.worker.pipeline_state import (
+        acquire_stage_lock, release_stage_lock, mark_stage, chain_stage,
+    )
+
+    lock_token = acquire_stage_lock(website_id, "strategy")
+    if lock_token is None:
+        logger.info("Strategy generation already running — skipping duplicate", website_id=website_id)
+        return {"status": "skipped_duplicate", "website_id": website_id}
 
     logger.info("Starting SEO strategy generation", website_id=website_id)
     engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
+    mark_stage(engine, website_id, "strategy", "in_progress")
 
     try:
         wid = uuid.UUID(website_id)
@@ -224,10 +233,9 @@ def generate_seo_strategy(self, website_id: str) -> dict:
                 website_id=website_id,
             )
 
-        # Auto-trigger content plan generation (12-week gap-driven plan)
-        from apps.worker.tasks.planning import generate_content_plan
-        generate_content_plan.apply_async(args=[website_id], queue="strategy")
-        logger.info("Content plan generation triggered", website_id=website_id)
+        # Mark done, then auto-trigger content plan generation (12-week plan)
+        mark_stage(engine, website_id, "strategy", "completed")
+        chain_stage(engine, website_id, "planning")
 
         return {
             "status": "completed",
@@ -241,6 +249,10 @@ def generate_seo_strategy(self, website_id: str) -> dict:
         logger.error(
             "SEO strategy generation failed", website_id=website_id, error=str(exc)
         )
+        final = self.request.retries >= self.max_retries
+        mark_stage(engine, website_id, "strategy",
+                   "failed" if final else "queued", error=str(exc))
         raise self.retry(exc=exc, countdown=60)
     finally:
+        release_stage_lock(website_id, "strategy", lock_token)
         engine.dispose()

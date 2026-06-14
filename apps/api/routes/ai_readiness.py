@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from apps.api.routes.auth import get_current_user
 from core.database import get_db
 from core.database.models import (
     Website,
@@ -19,8 +20,10 @@ from core.database.models import (
     EEATScore,
     AnalysisSnapshot,
     SnapshotType,
+    User,
 )
 from core.logging import get_logger
+from modules.billing.entitlements import has_feature
 from modules.ai_readiness.citability import weighted_site_average
 from modules.ai_readiness.schema_audit import (
     generate_schema_audit_report,
@@ -38,12 +41,21 @@ _BANDS = ["highly_citable", "partially_citable", "needs_work", "not_ai_ready"]
 @router.get("/{website_id}/ai-readiness")
 async def get_ai_readiness(
     website_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Full AI-readiness report for a website. Always 200 (empty if not computed)."""
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
+    """AI-readiness report. Always 200 (empty if not computed).
+
+    Free accounts get the TEASER subset (scores + 5 worst pages); the Audit-Unlock
+    tier gets the full payload (page-level breakdown, schema fix plans, progress).
+    """
+    website = (
+        await db.execute(select(Website).where(Website.id == website_id))
+    ).scalar_one_or_none()
+    if website is None:
         raise HTTPException(status_code=404, detail="Website not found")
+    if website.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not your website")
 
     # Per-page AI-readiness fields (only the columns we need)
     pages_r = await db.execute(
@@ -108,6 +120,63 @@ async def get_ai_readiness(
         "pages_above_80": sum(1 for s in cit_scores if s >= 80),
         "pages_below_30": sum(1 for s in cit_scores if s < 30),
     }
+
+    # --- Free-tier teaser ---
+    # Free accounts see only the headline scores + the 5 worst pages. Everything
+    # below (schema fix plans, zero-click detail, full per-page breakdown,
+    # progress) is the paid Audit-Unlock surface — so we don't even compute it.
+    if not has_feature(current_user, "audit_full"):
+        et = (
+            await db.execute(
+                select(EEATScore.score, EEATScore.band).where(
+                    EEATScore.website_id == website_id
+                )
+            )
+        ).first()
+        top_issues = sorted(
+            (
+                {
+                    "url": r.url,
+                    "title": r.title,
+                    "citability_score": r.citability_score,
+                    "citability_band": r.citability_band,
+                }
+                for r in scored
+            ),
+            key=lambda p: p["citability_score"],
+        )[:5]
+        # Heavy blocks are returned as empty stubs so the response shape matches
+        # the paid payload (the free-visible Overview tab reads these fields). The
+        # real data behind them is the paid Audit-Unlock surface.
+        return {
+            "website_id": str(website_id),
+            "computed": computed,
+            "locked": True,
+            "citability_summary": citability_summary,
+            "excluded_summary": excluded_summary,
+            "eeat": (
+                {"score": et.score, "band": et.band, "breakdown": {}, "signals": {},
+                 "improvement_plan": None, "computed_at": None}
+                if et else None
+            ),
+            "top_issues": top_issues,
+            "zero_click_summary": {
+                "computed": False,
+                "counts": {"high": 0, "medium": 0, "low": 0},
+                "high_risk_pages": [],
+            },
+            "schema_audit": {
+                "summary": {
+                    "total_pages": 0, "pages_with_valid_schema": 0,
+                    "pages_needing_faq_schema": 0, "pages_needing_article_schema": 0,
+                    "schema_coverage_percent": 0,
+                },
+                "pages_with_schema_errors": [],
+                "priority_pages_to_fix": [],
+            },
+            "progress": None,
+            "pages": [],
+        }
 
     # --- Zero-Click Risk summary (Phase 2) ---
     zc_counts = {"high": 0, "medium": 0, "low": 0}
@@ -227,6 +296,7 @@ async def get_ai_readiness(
     return {
         "website_id": str(website_id),
         "computed": computed,
+        "locked": False,
         "citability_summary": citability_summary,
         "excluded_summary": excluded_summary,
         "zero_click_summary": zero_click_summary,

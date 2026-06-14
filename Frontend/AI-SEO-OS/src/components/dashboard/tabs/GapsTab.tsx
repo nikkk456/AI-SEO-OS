@@ -12,7 +12,7 @@
  * websites whose pipeline predates the new architecture.
  */
 import type { StrategicContentGapsData, CompetitorGapData, ValidatedGapsData } from '../../../lib/api';
-import { Phase3Empty } from '../Phase3Empty';
+import { PipelinePendingPanel } from '../PipelinePendingPanel';
 
 import { GapsHero }              from './gaps/GapsHero';
 import { ValidatedGapsSection }  from './gaps/ValidatedGapsSection';
@@ -27,26 +27,16 @@ interface Props {
   strategicGaps?: StrategicContentGapsData | null;
   competitorGaps?: CompetitorGapData | null;
   phase3HasData: boolean;
-  phase3Loading: boolean;
-  onRunPhase3: () => void;
   onRefresh: () => void;
   websiteId: string | null;
 }
 
 export function GapsTab({
   validatedGaps, strategicGaps, competitorGaps,
-  phase3HasData, phase3Loading,
-  onRunPhase3, onRefresh, websiteId,
+  phase3HasData, onRefresh, websiteId,
 }: Props) {
   if (!phase3HasData) {
-    return (
-      <Phase3Empty
-        onRun={onRunPhase3}
-        loading={phase3Loading}
-        canRefresh={false}
-        onRefresh={onRefresh}
-      />
-    );
+    return <PipelinePendingPanel onRefresh={onRefresh} />;
   }
 
   const hasValidated = !!(validatedGaps?.computed && validatedGaps.top_gaps.length > 0);

@@ -17,6 +17,19 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(256), unique=True, nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
     company_name: Mapped[str] = mapped_column(String(256), nullable=False)
+
+    # Billing gate — an account is unusable (no crawl, no dashboard) until a
+    # Razorpay subscription activates. See core/database/models/subscription.py.
+    #   pending_payment — registered but mandate not yet authorised (default)
+    #   active          — subscription live; dashboard + crawl unlocked
+    #   past_due        — a renewal charge failed (subscription halted)
+    #   cancelled       — subscription cancelled/expired
+    subscription_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, server_default="pending_payment"
+    )
+    # Chosen tier: starter | pro | agency (nullable until first checkout).
+    plan_tier: Mapped[str | None] = mapped_column(String(24), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

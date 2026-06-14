@@ -17,8 +17,9 @@ from sqlalchemy import func as sa_func, text
 
 from core.config import settings
 from core.database import get_db
-from core.database.models import CrawlJob, CrawlStatus, Page, PageStatus, Website, BusinessUnderstanding, Entity, Topic, PageTopic
+from core.database.models import CrawlJob, CrawlStatus, Page, PageStatus, Website, BusinessUnderstanding, Entity, Topic, PageTopic, User
 from core.logging import get_logger
+from modules.billing.entitlements import resolve_tier
 from modules.classification.classifier import PageClassifier
 from modules.extraction.content_extractor import ContentExtractor
 
@@ -146,10 +147,22 @@ async def recrawl_website(
     db.add(crawl_job)
     await db.flush()
 
+    # Keep the free-tier page cap on re-crawls (the tier gate in analyze.py
+    # already stops free accounts after analysis — no authority/gaps/AI).
+    owner = (
+        await db.execute(select(User).where(User.id == website.user_id))
+    ).scalar_one_or_none() if website.user_id else None
+    max_pages = (
+        settings.free_tier_max_pages
+        if owner and resolve_tier(owner.plan_tier, owner.subscription_status) == "free"
+        else None
+    )
+
     from apps.worker.tasks.crawl import start_crawl_job
 
-    start_crawl_job.delay(str(crawl_job.id), str(website.id), website.root_url)
-    logger.info("Re-crawl dispatched", website_id=str(website.id), crawl_job_id=str(crawl_job.id))
+    start_crawl_job.delay(str(crawl_job.id), str(website.id), website.root_url, max_pages)
+    logger.info("Re-crawl dispatched", website_id=str(website.id),
+                crawl_job_id=str(crawl_job.id), max_pages=max_pages)
 
     return CrawlJobResponse(
         id=crawl_job.id,
@@ -532,69 +545,21 @@ async def get_pipeline_status(
     website_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Return the completion status of each pipeline step for resume logic."""
+    """
+    Full pipeline progress for the onboarding loader.
+
+    Reports the crawl plus every auto-chain stage
+    (analysis → authority → gaps → links → strategy → planning) with
+    per-stage status: pending | queued | in_progress | completed | skipped |
+    failed | stalled. The frontend keeps the user on the loading screen until
+    `all_complete` is true, so the dashboard never renders empty.
+    """
     result = await db.execute(select(Website.id).where(Website.id == website_id))
     if result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Website not found")
 
-    # Latest crawl job
-    cj_result = await db.execute(
-        select(CrawlJob)
-        .where(CrawlJob.website_id == website_id)
-        .order_by(CrawlJob.created_at.desc())
-        .limit(1)
-    )
-    crawl_job = cj_result.scalar_one_or_none()
-
-    crawl_done = crawl_job is not None and crawl_job.status == CrawlStatus.COMPLETED
-
-    # Page counts
-    total_pages_r = await db.execute(
-        select(sa_func.count(Page.id)).where(Page.website_id == website_id)
-    )
-    total_pages = total_pages_r.scalar() or 0
-
-    classified_r = await db.execute(
-        select(sa_func.count(Page.id))
-        .where(Page.website_id == website_id, Page.page_classification.isnot(None))
-    )
-    classified = classified_r.scalar() or 0
-
-    extracted_r = await db.execute(
-        select(sa_func.count(Page.id))
-        .where(Page.website_id == website_id, Page.processing_status == PageStatus.COMPLETED.value)
-    )
-    extracted = extracted_r.scalar() or 0
-
-    bu_r = await db.execute(
-        select(sa_func.count(BusinessUnderstanding.id))
-        .where(BusinessUnderstanding.website_id == website_id)
-    )
-    analysis_done = (bu_r.scalar() or 0) > 0
-
-    intent_r = await db.execute(
-        select(sa_func.count(Page.id))
-        .where(Page.website_id == website_id, Page.intent.isnot(None))
-    )
-    intent_done = (intent_r.scalar() or 0) > 0
-
-    return {
-        "website_id": str(website_id),
-        "crawl_job_id": str(crawl_job.id) if crawl_job else None,
-        "crawl_job_status": crawl_job.status.value if crawl_job else None,
-        "steps": {
-            "crawl": crawl_done,
-            "classify": classified > 0 and classified >= total_pages,
-            "extract": extracted > 0 and extracted >= total_pages,
-            "analyze": analysis_done,
-            "intent": intent_done,
-        },
-        "counts": {
-            "total_pages": total_pages,
-            "classified": classified,
-            "extracted": extracted,
-        },
-    }
+    from apps.api.pipeline_status import compute_pipeline_state
+    return await compute_pipeline_state(db, website_id)
 
 
 @router.post("/{website_id}/resume")
@@ -602,7 +567,12 @@ async def resume_pipeline(
     website_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Resume the pipeline from the first incomplete step after crawl."""
+    """
+    Idempotent pipeline recovery: re-runs any synchronous repair steps
+    (classify/extract) and kicks the FIRST incomplete chain stage — but only
+    if that stage is not already queued or running. Safe to call repeatedly;
+    a healthy in-flight pipeline is never double-queued.
+    """
     result = await db.execute(select(Website).where(Website.id == website_id))
     website = result.scalar_one_or_none()
     if website is None:
@@ -681,26 +651,39 @@ async def resume_pipeline(
             await asyncio.sleep(0)
         steps_run.append("extract")
 
-    # --- Step: Analyze (Celery) ---
-    intent_r = await db.execute(
-        select(sa_func.count(Page.id))
-        .where(Page.website_id == website_id, Page.intent.isnot(None))
+    # --- Chain stages (Celery) ---
+    # Find the first incomplete stage. Only (re)dispatch it when it is NOT
+    # already queued or running — this is what used to double-queue analysis
+    # (the old check used Page.intent, which the analyze task only writes near
+    # the end, so a mid-flight analysis looked "not started" and got queued a
+    # second time, spawning two parallel Phase-3 chains).
+    from apps.api.pipeline_status import (
+        ACTIVE_STATUSES,
+        compute_pipeline_state,
+        first_incomplete_stage,
     )
-    intent_done = (intent_r.scalar() or 0) > 0
+    from apps.worker.pipeline_state import trigger_stage
+
+    state = await compute_pipeline_state(db, website_id)
+    stage = first_incomplete_stage(state)
 
     analysis_queued = False
-    if not intent_done:
-        from apps.worker.tasks.analyze import start_analysis
-        start_analysis.delay(str(website_id))
-        analysis_queued = True
-        steps_run.append("analyze")
+    if stage is None:
+        message = "Pipeline already complete. No steps needed."
+    elif stage["status"] in ACTIVE_STATUSES:
+        message = f"Stage '{stage['stage']}' is already {stage['status']} — nothing queued."
+    else:
+        # pending / failed / stalled → (re)dispatch; the stage's own auto-chain
+        # then carries the pipeline through to the content plan.
+        trigger_stage(None, str(website_id), stage["stage"])
+        steps_run.append(stage["stage"])
+        analysis_queued = stage["stage"] == "analysis"
+        message = f"Resumed from: {', '.join(steps_run)}"
 
     return {
         "resumed_from": steps_run[0] if steps_run else "complete",
         "steps_run": steps_run,
         "analysis_queued": analysis_queued,
-        "message": (
-            f"Resumed from: {', '.join(steps_run)}" if steps_run
-            else "Pipeline already complete. No steps needed."
-        ),
+        "current_stage": stage["stage"] if stage else None,
+        "message": message,
     }

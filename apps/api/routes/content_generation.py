@@ -24,10 +24,22 @@ from core.database.models.article_draft import ArticleDraft
 from core.database.models.content_plan import ContentPlan
 from core.database.models.content_calendar_item import ContentCalendarItem
 from core.logging import get_logger
+from modules.billing.entitlements import has_feature
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/v1/content-generation", tags=["content-generation"])
+
+
+def _require_generation(user: User) -> None:
+    """Article generation is a starter+ feature — the Audit Unlock tier is
+    diagnosis-only, no generation. Raises 403 for free/audit tiers."""
+    if not has_feature(user, "generation"):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "upgrade_required", "feature": "generation",
+                    "message": "Article generation requires a subscription plan."},
+        )
 
 
 async def _get_website(user: User, db: AsyncSession) -> Website:
@@ -49,6 +61,7 @@ async def create_draft(
     Returns immediately with draft_id and status='generating'.
     Poll GET /drafts/{plan_id} to check progress.
     """
+    _require_generation(current_user)
     website = await _get_website(current_user, db)
 
     # Verify the plan item belongs to this website
@@ -154,6 +167,7 @@ async def create_draft_from_topic(
     Returns immediately with draft_id + status='generating'.
     Poll GET /drafts/by-topic/{topic_id} for the result.
     """
+    _require_generation(current_user)
     website = await _get_website(current_user, db)
 
     topic_r = await db.execute(
@@ -302,6 +316,7 @@ async def create_draft_from_calendar(
     generation gap topics use. Returns immediately with plan_id + status='generating'.
     Poll GET /drafts/{plan_id} for the result (the plan is the polling key).
     """
+    _require_generation(current_user)
     website = await _get_website(current_user, db)
 
     item_r = await db.execute(
@@ -479,6 +494,7 @@ async def trigger_refresh(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Phase 6 — re-run the pipeline in refresh mode for this article."""
+    _require_generation(current_user)
     website = await _get_website(current_user, db)
     r = await db.execute(
         select(ArticleDraft).where(

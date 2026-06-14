@@ -77,6 +77,7 @@ export function buildActionPlan(ar: AiReadinessData, opts?: { maxPages?: number 
 
   for (const page of pagesWithPlans) {
     const fp = page.citability_fix_plan;
+    if (!fp) continue; // ranking widens the type back to nullable
     const fixCount = fp.fixes.length;
     const topFix = fp.fixes[0];
     const label = page.title || page.url;

@@ -4,8 +4,7 @@
  * /drafts/by-topic endpoints so the existing generation + polling pipeline works
  * unchanged.
  */
-import { useState, useEffect, useCallback } from 'react';
-import type { ArticleDraft } from '../../../../lib/api';
+import { useState, useEffect } from 'react';
 import { generateDraftFromTopic, getDraftByTopic } from '../../../../lib/api';
 import { ArticleDraftModal } from '../plan/ArticleDraftModal';
 import { PenLine, AlertTriangle } from 'lucide-react';

@@ -117,7 +117,7 @@ export default function AdminLoginPage() {
   return (
     <div style={S.page}>
       <div style={S.card}>
-        <div style={S.logo}>AI SEO OS · Admin</div>
+        <div style={S.logo}>OPSYRA · Admin</div>
         <h1 style={S.heading}>Admin Access</h1>
         <p style={S.sub}>Enter the admin password to access the control panel.</p>
 

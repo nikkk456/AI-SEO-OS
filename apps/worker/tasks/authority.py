@@ -38,9 +38,18 @@ def compute_authority_scores(self, website_id: str) -> dict:
         TopicalAuthorityScore,
         Website,
     )
+    from apps.worker.pipeline_state import (
+        acquire_stage_lock, release_stage_lock, mark_stage, chain_stage,
+    )
+
+    lock_token = acquire_stage_lock(website_id, "authority")
+    if lock_token is None:
+        logger.info("Authority scoring already running — skipping duplicate", website_id=website_id)
+        return {"status": "skipped_duplicate", "website_id": website_id}
 
     logger.info("Starting authority scoring", website_id=website_id)
     engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
+    mark_stage(engine, website_id, "authority", "in_progress")
 
     try:
         wid = uuid.UUID(website_id)
@@ -89,6 +98,10 @@ def compute_authority_scores(self, website_id: str) -> dict:
 
         if not score_rows:
             logger.warning("No scores produced — topics may be missing", website_id=website_id)
+            # Still counts as done — continue the chain so the rest of the
+            # pipeline (gaps → links → strategy → plan) completes.
+            mark_stage(engine, website_id, "authority", "completed")
+            chain_stage(engine, website_id, "gaps")
             return {"status": "skipped", "reason": "no topics found"}
 
         # 2.5 — Phase 3 Module 4: Zone Matrix classification (best-effort).
@@ -145,10 +158,9 @@ def compute_authority_scores(self, website_id: str) -> dict:
             website_id=website_id,
         )
 
-        # 4. Auto-trigger content gap detection
-        from apps.worker.tasks.gaps import detect_content_gaps
-        detect_content_gaps.apply_async(args=[website_id], queue="gaps")
-        logger.info("Content gap detection triggered", website_id=website_id)
+        # 4. Mark done, then auto-trigger content gap detection
+        mark_stage(engine, website_id, "authority", "completed")
+        chain_stage(engine, website_id, "gaps")
 
         return {
             "status": "completed",
@@ -158,8 +170,12 @@ def compute_authority_scores(self, website_id: str) -> dict:
 
     except Exception as exc:
         logger.error("Authority scoring failed", website_id=website_id, error=str(exc))
+        final = self.request.retries >= self.max_retries
+        mark_stage(engine, website_id, "authority",
+                   "failed" if final else "queued", error=str(exc))
         raise self.retry(exc=exc, countdown=60)
     finally:
+        release_stage_lock(website_id, "authority", lock_token)
         engine.dispose()
 
 

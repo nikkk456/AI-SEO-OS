@@ -72,11 +72,12 @@ export function SidebarStatusRow({ label, done, value }: SidebarStatusRowProps) 
 interface SidebarTabItemProps {
   label: string;
   badge?: number;
+  locked?: boolean;
   active: boolean;
   onClick: () => void;
 }
 
-export function SidebarTabItem({ label, badge, active, onClick }: SidebarTabItemProps) {
+export function SidebarTabItem({ label, badge, locked, active, onClick }: SidebarTabItemProps) {
   return (
     <button
       onClick={onClick}
@@ -92,6 +93,7 @@ export function SidebarTabItem({ label, badge, active, onClick }: SidebarTabItem
         cursor: 'pointer',
         textAlign: 'left',
         transition: 'background 0.15s',
+        opacity: locked ? 0.7 : 1,
       }}
       onMouseEnter={e => { if (!active) e.currentTarget.style.background = 'var(--shell-surface-hover)'; }}
       onMouseLeave={e => { if (!active) e.currentTarget.style.background = 'transparent'; }}
@@ -103,7 +105,16 @@ export function SidebarTabItem({ label, badge, active, onClick }: SidebarTabItem
       }}>
         {label}
       </span>
-      {badge != null && badge > 0 && (
+      {locked ? (
+        <svg
+          width="12" height="12" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+          style={{ color: T.textFaint, flexShrink: 0 }}
+        >
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+        </svg>
+      ) : badge != null && badge > 0 ? (
         <span style={{
           fontSize: 10, fontWeight: 700,
           padding: '1px 6px',
@@ -114,7 +125,7 @@ export function SidebarTabItem({ label, badge, active, onClick }: SidebarTabItem
         }}>
           {badge}
         </span>
-      )}
+      ) : null}
     </button>
   );
 }

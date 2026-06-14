@@ -12,7 +12,7 @@
  * Sub-components live in ./strategy/ for clarity.
  */
 import type { SeoStrategyData } from '../../../lib/api';
-import { Phase3Empty } from '../Phase3Empty';
+import { PipelinePendingPanel } from '../PipelinePendingPanel';
 
 import { StrategyHero }             from './strategy/StrategyHero';
 import { ContentMixSection }        from './strategy/ContentMixSection';
@@ -23,25 +23,15 @@ import { BlogRecommendationsSection }from './strategy/BlogRecommendationsSection
 interface Props {
   strategy: SeoStrategyData | null;
   phase3HasData: boolean;
-  phase3Loading: boolean;
-  onRunPhase3: () => void;
   onRefresh: () => void;
   websiteId: string | null;
 }
 
 export function StrategyTab({
-  strategy, phase3HasData, phase3Loading,
-  onRunPhase3, onRefresh, websiteId,
+  strategy, phase3HasData, onRefresh, websiteId,
 }: Props) {
   if (!phase3HasData) {
-    return (
-      <Phase3Empty
-        onRun={onRunPhase3}
-        loading={phase3Loading}
-        canRefresh={false}
-        onRefresh={onRefresh}
-      />
-    );
+    return <PipelinePendingPanel onRefresh={onRefresh} />;
   }
 
   if (!strategy || strategy.total_recommendations === 0) {

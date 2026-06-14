@@ -7,9 +7,19 @@
  * the data-theme attribute) — all auth logic is unchanged from before.
  */
 import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { ThemeToggle } from '../components/shell';
+import { BrandLogo } from '../components/BrandLogo';
+import { BrandWordmark } from '../components/BrandWordmark';
+import {
+  openRazorpayCheckout, verifyPayment, getBillingStatus,
+  type PlanTier, type BillingPeriod, type RegisterRequest,
+} from '../lib/api';
+import { RegisterFlow } from './auth/RegisterFlow';
+
+const PLAN_LABELS: Record<PlanTier, string> = { audit: 'Audit Unlock', starter: 'Starter', pro: 'Pro', agency: 'Agency' };
+const PLAN_TIERS: PlanTier[] = ['starter', 'pro', 'agency'];
 
 const CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
@@ -223,6 +233,7 @@ const TICKER = [
   'scoring 11 citability signals…',
   'mapping topical authority zones…',
   'validating content gaps…',
+  'probing answer engines for citations…',
   'compiling 12-week roadmap…',
 ];
 
@@ -242,47 +253,119 @@ function LiveTicker() {
 }
 
 function Logo({ size = 30 }: { size?: number }) {
-  return (
-    <div style={{
-      width: size, height: size, borderRadius: size * .3, flexShrink: 0,
-      background: 'var(--ax-green-tint)', border: '1px solid var(--ax-green-border)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      boxShadow: '0 0 18px var(--ax-glow-a)',
-    }}>
-      <svg width={size * .52} height={size * .52} viewBox="0 0 14 14" fill="none" style={{ color: 'var(--shell-green)' }}>
-        <path d="M7 1L13 4v6l-6 3L1 10V4L7 1z" stroke="currentColor" strokeWidth="1.2" fill="currentColor" fillOpacity=".14" />
-        <path d="M7 1v12M1 4l6 3 6-3" stroke="currentColor" strokeWidth=".8" strokeOpacity=".55" />
-      </svg>
-    </div>
-  );
+  return <BrandLogo size={size} />;
 }
 
 export default function AuthPage() {
   const navigate = useNavigate();
-  const { authView, setAuthView, authLoading, authError, setAuthError, handleRegister, handleLogin } = useAuth();
+  const [searchParams] = useSearchParams();
+  const {
+    authView, setAuthView, authLoading, authError, setAuthError,
+    handleRegister, handleRegisterFree, handleLogin, handleLogout, currentUser, refreshUser,
+  } = useAuth();
 
-  const [regCompany, setRegCompany] = useState('');
-  const [regEmail, setRegEmail] = useState('');
-  const [regPassword, setRegPassword] = useState('');
-  const [regUrl, setRegUrl] = useState('');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
 
-  const isLogin = authView === 'login';
+  // Free-audit signup (no card). Opened by ?plan=free or the in-form toggle.
+  const [freeMode, setFreeMode] = useState((searchParams.get('plan') ?? '').toLowerCase() === 'free');
+  const [freeCompany, setFreeCompany] = useState('');
+  const [freeEmail, setFreeEmail] = useState('');
+  const [freePassword, setFreePassword] = useState('');
+  const [freeUrl, setFreeUrl] = useState('');
 
-  const onRegister = async (e: FormEvent) => {
+  const onFreeSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setAuthError(null);
     try {
-      await handleRegister({ company_name: regCompany, email: regEmail, password: regPassword, website_url: regUrl });
+      await handleRegisterFree({
+        company_name: freeCompany, email: freeEmail,
+        password: freePassword, website_url: freeUrl,
+      });
       navigate('/dashboard');
     } catch { /* error shown via authError */ }
+  };
+
+  // Plan + billing period are prefilled from the Pricing page CTA
+  // (?plan=pro&billing=annual); the user confirms or changes them inside the
+  // register flow. Pro is the suggested default when nothing is passed.
+  const qpPlan = (searchParams.get('plan') ?? '').toLowerCase();
+  const qpBilling = (searchParams.get('billing') ?? '').toLowerCase();
+  const initialPlan: PlanTier = PLAN_TIERS.includes(qpPlan as PlanTier) ? (qpPlan as PlanTier) : 'pro';
+  const initialBilling: BillingPeriod = qpBilling === 'annual' ? 'annual' : 'monthly';
+
+  const [paying, setPaying] = useState(false);
+
+  const isLogin = authView === 'login';
+  // Logged in but unpaid — show the "complete payment" resume panel instead of the form.
+  const pendingPayment = currentUser?.subscription_status === 'pending_payment';
+
+  // Drive the Razorpay Checkout, then verify + unlock on success.
+  const startCheckout = async (
+    subscriptionId: string, keyId: string, email: string, company: string
+  ) => {
+    setPaying(true);
+    try {
+      await openRazorpayCheckout({
+        keyId, subscriptionId, name: company || email, email, companyName: company,
+        onSuccess: async (vr) => {
+          try {
+            await verifyPayment(vr);
+            await refreshUser();
+            navigate('/dashboard');
+          } catch (err) {
+            setAuthError(err instanceof Error ? err.message : 'Payment verification failed');
+          } finally {
+            setPaying(false);
+          }
+        },
+        onDismiss: () => {
+          setPaying(false);
+          setAuthError('Payment was not completed — you can resume it any time.');
+        },
+      });
+    } catch (err) {
+      setPaying(false);
+      setAuthError(err instanceof Error ? err.message : 'Could not open checkout');
+    }
+  };
+
+  const handleRegisterSubmit = async (payload: RegisterRequest) => {
+    setAuthError(null);
+    try {
+      const res = await handleRegister(payload);
+      if (!res.subscription_id || !res.razorpay_key_id) {
+        setAuthError('Payments are not configured yet. Please contact support.');
+        return;
+      }
+      await startCheckout(res.subscription_id, res.razorpay_key_id, payload.email, payload.company_name);
+    } catch { /* error shown via authError */ }
+  };
+
+  // Resume checkout for an already-registered, still-unpaid account.
+  const resumeCheckout = async () => {
+    setAuthError(null);
+    try {
+      const status = await getBillingStatus();
+      if (!status.subscription_id || !status.razorpay_key_id) {
+        setAuthError('No pending subscription found. Please contact support.');
+        return;
+      }
+      await startCheckout(
+        status.subscription_id, status.razorpay_key_id,
+        currentUser?.email ?? '', currentUser?.company_name ?? '',
+      );
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Could not resume payment');
+    }
   };
 
   const onLogin = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      await handleLogin(loginEmail, loginPassword);
-      navigate('/dashboard');
+      const res = await handleLogin(loginEmail, loginPassword);
+      // Unpaid accounts stay on /auth to finish checkout (route guard enforces this too).
+      if (res.user.subscription_status === 'active') navigate('/dashboard');
     } catch { /* error shown via authError */ }
   };
 
@@ -292,7 +375,7 @@ export default function AuthPage() {
     ? [
       { label: 'Pick up where you left off', desc: 'Citability scores, zone matrix, and your live content roadmap — exactly as you left them.' },
       { label: 'Always-fresh intelligence', desc: 'Automatic 14-day re-crawls keep every score and gap current without you lifting a finger.' },
-      { label: 'Gap & link intelligence', desc: 'Validated content gaps and internal link opportunities, surfaced automatically.' },
+      { label: 'Measured AI visibility', desc: 'See whether ChatGPT, Perplexity, and Tavily actually cite you — share of voice and citation leaderboard, refreshed weekly.' },
     ]
     : [
       { label: '500+ pages crawled instantly', desc: 'Full site crawl with page type, funnel stage, and intent auto-detected — zero configuration.' },
@@ -314,9 +397,7 @@ export default function AuthPage() {
         <nav className="ax-rise" style={{ position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '18px 28px', flexShrink: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={() => navigate('/')}>
             <Logo size={30} />
-            <span style={{ fontWeight: 700, fontSize: 14.5, letterSpacing: .4, color: 'var(--shell-text-strong)' }}>
-              AISEO<span style={{ color: 'var(--shell-green)' }}>_OS</span>
-            </span>
+            <BrandWordmark size={16} />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <ThemeToggle />
@@ -341,7 +422,7 @@ export default function AuthPage() {
             <p className="ax-rise" style={{ animationDelay: '.3s', fontSize: 15.5, color: 'var(--shell-text-muted)', margin: '0 0 36px', lineHeight: 1.85, maxWidth: 410 }}>
               {isLogin
                 ? 'Sign back in to your dashboard. Your analysis, scores, and roadmap are right where you left them.'
-                : 'One URL. Three autonomous phases. A complete AEO strategy with real keyword data — ready in minutes.'}
+                : 'OPSYRA — the Optimization Platform for Search Yield, Ranking & Answers. One URL, three autonomous phases, a complete AEO strategy with real keyword data — ready in minutes.'}
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 22, marginBottom: 40 }}>
@@ -367,6 +448,29 @@ export default function AuthPage() {
 
           {/* right — form card */}
           <div className="ax-card ax-rise" style={{ animationDelay: '.25s' }}>
+            {pendingPayment ? (
+              /* Logged in but unpaid — resume checkout */
+              <div style={{ textAlign: 'center', padding: '6px 0' }}>
+                <div className="ax-mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'var(--ax-green-tint)', border: '1px solid var(--ax-green-border)', borderRadius: 999, padding: '6px 14px', fontSize: 10, fontWeight: 700, color: 'var(--shell-green)', letterSpacing: 1.6, marginBottom: 20 }}>
+                  PAYMENT REQUIRED
+                </div>
+                <h2 style={{ fontSize: 22, fontWeight: 700, color: 'var(--shell-text-strong)', margin: '0 0 10px' }}>Activate your account</h2>
+                <p style={{ fontSize: 13.5, color: 'var(--shell-text-muted)', lineHeight: 1.7, margin: '0 0 22px' }}>
+                  <strong style={{ color: 'var(--shell-text-primary)' }}>{currentUser?.email}</strong> is registered but not yet active.
+                  Complete your {currentUser?.plan_tier ? PLAN_LABELS[currentUser.plan_tier as PlanTier] ?? currentUser.plan_tier : ''} subscription to unlock your dashboard.
+                </p>
+                {authError && (
+                  <div className="ax-error"><span className="ax-mono" style={{ fontWeight: 700, flexShrink: 0 }}>ERR</span><span>{authError}</span></div>
+                )}
+                <button onClick={resumeCheckout} disabled={paying} className="ax-submit">
+                  {paying ? <><span className="ax-spinner" />Opening checkout…</> : 'Complete Payment  →'}
+                </button>
+                <p style={{ marginTop: 20, marginBottom: 0, textAlign: 'center', fontSize: 13, color: 'var(--shell-text-muted)' }}>
+                  <button className="ax-switch" onClick={handleLogout}>Use a different account →</button>
+                </p>
+              </div>
+            ) : (
+            <>
             {/* sliding tabs */}
             <div className="ax-tabs">
               <div className="ax-tab-pill" style={{ transform: isLogin ? 'translateX(0)' : 'translateX(calc(100% + 4px))', left: 4 }} />
@@ -374,74 +478,102 @@ export default function AuthPage() {
               <button className={`ax-tab${!isLogin ? ' active' : ''}`} onClick={() => switchView('register')}>Create Account</button>
             </div>
 
-            {authError && (
-              <div className="ax-error">
-                <span className="ax-mono" style={{ fontWeight: 700, flexShrink: 0 }}>ERR</span>
-                <span>{authError}</span>
-              </div>
-            )}
-
-            {/* key swap re-runs the entrance animation on view change */}
-            <div key={authView} style={{ animation: 'ax-rise .5s cubic-bezier(.16,1,.3,1) both' }}>
-              {isLogin ? (
-                <form onSubmit={onLogin}>
+            {isLogin ? (
+              <>
+                {authError && (
+                  <div className="ax-error">
+                    <span className="ax-mono" style={{ fontWeight: 700, flexShrink: 0 }}>ERR</span>
+                    <span>{authError}</span>
+                  </div>
+                )}
+                <div key="login" style={{ animation: 'ax-rise .5s cubic-bezier(.16,1,.3,1) both' }}>
+                  <form onSubmit={onLogin}>
+                    <div className="ax-field">
+                      <label className="ax-label ax-mono">EMAIL</label>
+                      <input required type="email" className="ax-input" placeholder="you@acme.com" value={loginEmail} onChange={e => setLoginEmail(e.target.value)} />
+                    </div>
+                    <div className="ax-field" style={{ marginBottom: 26 }}>
+                      <label className="ax-label ax-mono">PASSWORD</label>
+                      <input required type="password" className="ax-input" placeholder="Your password" value={loginPassword} onChange={e => setLoginPassword(e.target.value)} />
+                    </div>
+                    <button type="submit" disabled={authLoading} className="ax-submit">
+                      {authLoading ? <><span className="ax-spinner" />Signing in…</> : 'Sign In  →'}
+                    </button>
+                  </form>
+                </div>
+                <p style={{ marginTop: 24, marginBottom: 0, textAlign: 'center', fontSize: 13, color: 'var(--shell-text-muted)' }}>
+                  Don't have an account?{' '}
+                  <button className="ax-switch" onClick={() => switchView('register')}>Create one →</button>
+                </p>
+              </>
+            ) : freeMode ? (
+              <div key="free" style={{ animation: 'ax-rise .5s cubic-bezier(.16,1,.3,1) both' }}>
+                <div className="ax-mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'var(--ax-green-tint)', border: '1px solid var(--ax-green-border)', borderRadius: 999, padding: '6px 14px', fontSize: 10, fontWeight: 700, color: 'var(--shell-green)', letterSpacing: 1.6, marginBottom: 18 }}>
+                  FREE AUDIT · NO CARD
+                </div>
+                <h2 style={{ fontSize: 21, fontWeight: 700, color: 'var(--shell-text-strong)', margin: '0 0 6px' }}>
+                  Get your free AI-readiness audit
+                </h2>
+                <p style={{ fontSize: 13, color: 'var(--shell-text-muted)', lineHeight: 1.6, margin: '0 0 20px' }}>
+                  We'll crawl your site and score how citable it is by AI engines. See your top issues free — unlock the full report any time.
+                </p>
+                {authError && (
+                  <div className="ax-error">
+                    <span className="ax-mono" style={{ fontWeight: 700, flexShrink: 0 }}>ERR</span>
+                    <span>{authError}</span>
+                  </div>
+                )}
+                <form onSubmit={onFreeSubmit}>
+                  <div className="ax-field">
+                    <label className="ax-label ax-mono">WEBSITE URL</label>
+                    <input required className="ax-input" placeholder="yourcompany.com" value={freeUrl} onChange={e => setFreeUrl(e.target.value)} />
+                  </div>
+                  <div className="ax-field">
+                    <label className="ax-label ax-mono">COMPANY NAME</label>
+                    <input required className="ax-input" placeholder="Acme Inc." value={freeCompany} onChange={e => setFreeCompany(e.target.value)} />
+                  </div>
                   <div className="ax-field">
                     <label className="ax-label ax-mono">EMAIL</label>
-                    <input required type="email" className="ax-input" placeholder="you@acme.com" value={loginEmail} onChange={e => setLoginEmail(e.target.value)} />
+                    <input required type="email" className="ax-input" placeholder="you@acme.com" value={freeEmail} onChange={e => setFreeEmail(e.target.value)} />
                   </div>
-                  <div className="ax-field" style={{ marginBottom: 26 }}>
+                  <div className="ax-field" style={{ marginBottom: 24 }}>
                     <label className="ax-label ax-mono">PASSWORD</label>
-                    <input required type="password" className="ax-input" placeholder="Your password" value={loginPassword} onChange={e => setLoginPassword(e.target.value)} />
+                    <input required type="password" minLength={6} className="ax-input" placeholder="Create a password" value={freePassword} onChange={e => setFreePassword(e.target.value)} />
                   </div>
                   <button type="submit" disabled={authLoading} className="ax-submit">
-                    {authLoading ? <><span className="ax-spinner" />Signing in…</> : 'Sign In  →'}
+                    {authLoading ? <><span className="ax-spinner" />Starting your audit…</> : 'Run my free audit  →'}
                   </button>
                 </form>
-              ) : (
-                <form onSubmit={onRegister}>
-                  <div className="ax-field">
-                    <label className="ax-label ax-mono">COMPANY</label>
-                    <input required type="text" className="ax-input" placeholder="Acme Inc." value={regCompany} onChange={e => setRegCompany(e.target.value)} />
-                  </div>
-                  <div className="ax-field">
-                    <label className="ax-label ax-mono">WORK EMAIL</label>
-                    <input required type="email" className="ax-input" placeholder="you@acme.com" value={regEmail} onChange={e => setRegEmail(e.target.value)} />
-                  </div>
-                  <div className="ax-field">
-                    <label className="ax-label ax-mono">PASSWORD</label>
-                    <input required type="password" minLength={8} className="ax-input" placeholder="Min 8 characters" value={regPassword} onChange={e => setRegPassword(e.target.value)} />
-                  </div>
-                  <div className="ax-field" style={{ marginBottom: 26 }}>
-                    <label className="ax-label ax-mono">WEBSITE URL</label>
-                    <input required type="text" className="ax-input" placeholder="https://yoursite.com" value={regUrl} onChange={e => setRegUrl(e.target.value)} />
-                  </div>
-                  <button type="submit" disabled={authLoading} className="ax-submit">
-                    {authLoading ? <><span className="ax-spinner" />Deploying agent…</> : 'Deploy SEO Agent  →'}
-                  </button>
-                  <p className="ax-mono" style={{ margin: '14px 0 0', textAlign: 'center', fontSize: 9.5, color: 'var(--shell-text-faint)', letterSpacing: 1.6 }}>
-                    SITE CRAWLED & ANALYSED AUTOMATICALLY
-                  </p>
-                </form>
-              )}
-            </div>
-
-            <p style={{ marginTop: 24, marginBottom: 0, textAlign: 'center', fontSize: 13, color: 'var(--shell-text-muted)' }}>
-              {isLogin ? (
-                <>Don't have an account?{' '}
-                  <button className="ax-switch" onClick={() => switchView('register')}>Create one →</button>
-                </>
-              ) : (
-                <>Already have an account?{' '}
-                  <button className="ax-switch" onClick={() => switchView('login')}>Sign In →</button>
-                </>
-              )}
-            </p>
+                <p style={{ marginTop: 20, marginBottom: 0, textAlign: 'center', fontSize: 13, color: 'var(--shell-text-muted)' }}>
+                  Want the full platform?{' '}
+                  <button className="ax-switch" onClick={() => { setFreeMode(false); setAuthError(null); }}>See paid plans →</button>
+                </p>
+              </div>
+            ) : (
+              <>
+                <RegisterFlow
+                  initialPlan={initialPlan}
+                  initialBilling={initialBilling}
+                  loading={authLoading || paying}
+                  loadingLabel={authLoading ? 'Creating account…' : 'Opening checkout…'}
+                  error={authError}
+                  onSubmit={handleRegisterSubmit}
+                  onSwitchToLogin={() => switchView('login')}
+                />
+                <p style={{ marginTop: 18, marginBottom: 0, textAlign: 'center', fontSize: 13, color: 'var(--shell-text-muted)' }}>
+                  Not ready to pay?{' '}
+                  <button className="ax-switch" onClick={() => { setFreeMode(true); setAuthError(null); }}>Try a free audit →</button>
+                </p>
+              </>
+            )}
+            </>
+            )}
           </div>
         </div>
 
         {/* footer strip */}
         <div className="ax-mono" style={{ position: 'relative', zIndex: 2, textAlign: 'center', padding: '0 28px 22px', fontSize: 10, letterSpacing: 1.4, color: 'var(--shell-text-faint)' }}>
-          NO CREDIT CARD · FIRST ANALYSIS FREE
+          SECURE CHECKOUT · POWERED BY RAZORPAY
         </div>
       </div>
     </>

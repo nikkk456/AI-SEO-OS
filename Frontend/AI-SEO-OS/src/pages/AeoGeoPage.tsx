@@ -19,11 +19,11 @@ const FAQ = [
   },
   {
     q: 'How do I optimise content for Google AI Overviews?',
-    a: 'Google AI Overviews favour pages with answer-first opening paragraphs, FAQ schema markup, clear heading structure framed as questions, strong author signals (bylines, credentials), and original data or statistics. AISEO scores every page across these 11 signals and generates a per-page fix plan for pages scoring below 70.',
+    a: 'Google AI Overviews favour pages with answer-first opening paragraphs, FAQ schema markup, clear heading structure framed as questions, strong author signals (bylines, credentials), and original data or statistics. OPSYRA scores every page across these 11 signals and generates a per-page fix plan for pages scoring below 70.',
   },
   {
     q: 'What is an AI citability score?',
-    a: 'An AI citability score is a 0–100 rating that measures how well a page meets the citation criteria used by AI answer engines. AISEO calculates this across 11 weighted signals — including schema markup, content structure, author presence, and freshness — and places every page into one of four bands: Highly Citable (≥80), Partially Citable (55–79), Needs Work (30–54), or Not AI-Ready (<30).',
+    a: 'An AI citability score is a 0–100 rating that measures how well a page meets the citation criteria used by AI answer engines. OPSYRA calculates this across 11 weighted signals — including schema markup, content structure, author presence, and freshness — and places every page into one of four bands: Highly Citable (≥80), Partially Citable (55–79), Needs Work (30–54), or Not AI-Ready (<30).',
   },
   {
     q: 'How do I get my content cited in ChatGPT responses?',
@@ -85,8 +85,8 @@ export default function AeoGeoPage() {
             Traditional SEO built your visibility in blue-link results. AEO and GEO build your visibility in the AI-generated answers that now appear above them — and answer 40% of queries before a click ever happens.
           </p>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
-            <button onClick={() => navigate('/auth')} className="pg-cta"     style={{ padding: '14px 30px', fontSize: 15, borderRadius: 10 }}>Run Free AEO Audit →</button>
-            <button onClick={() => navigate('/features')} className="pg-ghost" style={{ padding: '14px 24px', fontSize: 15, borderRadius: 10 }}>See all features</button>
+            <button onClick={() => navigate('/pricing')} className="pg-cta"     style={{ padding: '14px 30px', fontSize: 15, borderRadius: 10 }}>Run Your AEO Audit →</button>
+            <button onClick={() => navigate('/contact')} className="pg-ghost" style={{ padding: '14px 24px', fontSize: 15, borderRadius: 10 }}>Contact us</button>
           </div>
         </section>
 
@@ -172,7 +172,7 @@ export default function AeoGeoPage() {
             <SectionTag>[02] THE PLATFORMS</SectionTag>
             <h2 style={{ fontSize: 'clamp(24px,3vw,38px)', fontWeight: 800, letterSpacing: '-.8px', margin: '0 0 12px', color: T.textStrong }}>The three AI search engines that matter.</h2>
             <p style={{ fontSize: 15, color: T.textMuted, lineHeight: 1.85, maxWidth: 540, margin: '0 0 48px' }}>
-              Each engine cites content differently. AISEO audits your pages against all three signal sets.
+              Each engine cites content differently. OPSYRA audits your pages against all three signal sets.
             </p>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))', gap: 14 }}>
               {[
@@ -226,7 +226,7 @@ export default function AeoGeoPage() {
           <SectionTag>[03] THE FRAMEWORK</SectionTag>
           <h2 style={{ fontSize: 'clamp(24px,3vw,38px)', fontWeight: 800, letterSpacing: '-.8px', margin: '0 0 12px', color: T.textStrong }}>The 11 signals that determine AI citability.</h2>
           <p style={{ fontSize: 15, color: T.textMuted, lineHeight: 1.85, maxWidth: 580, margin: '0 0 48px' }}>
-            AISEO scores every page on the exact signals AI models use when deciding whether to include content in a generated answer. Pages below 70 receive a per-page fix plan.
+            OPSYRA scores every page on the exact signals AI models use when deciding whether to include content in a generated answer. Pages below 70 receive a per-page fix plan.
           </p>
 
           {/* Signal groups legend */}
@@ -299,12 +299,12 @@ export default function AeoGeoPage() {
           </div>
         </section>
 
-        {/* ══ HOW AISEO HANDLES AEO ══════════════════════════════════════════ */}
+        {/* ══ HOW OPSYRA HANDLES AEO ══════════════════════════════════════════ */}
         <section style={W}>
-          <SectionTag>[05] AISEO'S APPROACH</SectionTag>
+          <SectionTag>[05] OPSYRA'S APPROACH</SectionTag>
           <h2 style={{ fontSize: 'clamp(24px,3vw,38px)', fontWeight: 800, letterSpacing: '-.8px', margin: '0 0 12px', color: T.textStrong }}>From URL to complete AEO strategy in minutes.</h2>
           <p style={{ fontSize: 15, color: T.textMuted, lineHeight: 1.85, maxWidth: 560, margin: '0 0 48px' }}>
-            AISEO automates the entire AEO audit and strategy pipeline — from crawl to per-page fix plans to 12-week publishing calendar.
+            OPSYRA automates the entire AEO audit and strategy pipeline — from crawl to per-page fix plans to 12-week publishing calendar.
           </p>
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
             {[
@@ -353,10 +353,10 @@ export default function AeoGeoPage() {
               Drop your URL. Citability scores, Zone Matrix, gap analysis, and a 12-week keyword-backed roadmap — in minutes.
             </p>
             <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap', marginBottom: 16 }}>
-              <button onClick={() => navigate('/auth')} className="pg-cta"     style={{ padding: '15px 36px', fontSize: 15, borderRadius: 11 }}>Run Free AEO Audit →</button>
-              <button onClick={() => navigate('/features')} className="pg-ghost" style={{ padding: '15px 24px', fontSize: 15, borderRadius: 11 }}>Explore features</button>
+              <button onClick={() => navigate('/pricing')} className="pg-cta"     style={{ padding: '15px 36px', fontSize: 15, borderRadius: 11 }}>Run Your AEO Audit →</button>
+              <button onClick={() => navigate('/contact')} className="pg-ghost" style={{ padding: '15px 24px', fontSize: 15, borderRadius: 11 }}>Contact us</button>
             </div>
-            <p style={{ fontSize: 12, color: T.textFaint, margin: 0 }}>No credit card required · First analysis free</p>
+            <p style={{ fontSize: 12, color: T.textFaint, margin: 0 }}>Plans from ₹3,299/mo · 14-day money-back guarantee</p>
           </div>
         </section>
 

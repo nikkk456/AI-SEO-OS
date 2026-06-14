@@ -10,7 +10,10 @@ export function getToken(): string | null {
 }
 
 function authHeaders(): Record<string, string> {
-  const token = getToken();
+  // Prefer the user token; fall back to the admin token so the admin website
+  // page (which reuses these client endpoints) carries credentials too. The
+  // backend's require_feature recognises the admin token and bypasses gating.
+  const token = getToken() ?? localStorage.getItem('aiseo_admin_token');
   return token
     ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
     : { 'Content-Type': 'application/json' };
@@ -24,9 +27,26 @@ export interface AuthUser {
   id: string;
   email: string;
   company_name: string;
+  // Billing gate — set once payment activates the account.
+  subscription_status?: 'pending_payment' | 'active' | 'past_due' | 'cancelled';
+  plan_tier?: string | null;
 }
 
+// Paid tiers. `audit` is the ₹1999/mo Audit-Unlock (monthly only). `free` is not
+// a purchasable PlanTier — it's the default when plan_tier is null/"free".
+export type PlanTier = 'audit' | 'starter' | 'pro' | 'agency';
+export type BillingPeriod = 'monthly' | 'annual';
+
 export interface RegisterRequest {
+  company_name: string;
+  email: string;
+  password: string;
+  website_url: string;
+  plan_tier: PlanTier;
+  billing_period: BillingPeriod;
+}
+
+export interface RegisterFreeRequest {
   company_name: string;
   email: string;
   password: string;
@@ -45,11 +65,23 @@ export interface AuthResponse {
   crawl_job_id?: string;
   already_crawled?: boolean;
   message?: string;
+  // Present on register — used to open Razorpay Checkout.
+  subscription_id?: string;
+  razorpay_key_id?: string;
 }
 
 export interface MeResponse {
   user: AuthUser;
   website_id: string | null;
+}
+
+export interface BillingStatus {
+  subscription_status: AuthUser['subscription_status'];
+  plan_tier: string | null;
+  billing_period: BillingPeriod | null;
+  current_period_end: string | null;
+  subscription_id: string | null;
+  razorpay_key_id: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -65,6 +97,21 @@ export async function registerUser(data: RegisterRequest): Promise<AuthResponse>
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || `Registration failed: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+/** Free signup — no payment. Starts a depth-capped crawl and lands on the free
+ *  tier (teaser audit). The Audit Unlock is purchased later via the upgrade modal. */
+export async function registerFree(data: RegisterFreeRequest): Promise<AuthResponse> {
+  const res = await fetch(`${AUTH_BASE}/register-free`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Sign-up failed: ${res.statusText}`);
   }
   return res.json();
 }
@@ -86,6 +133,118 @@ export async function getMe(): Promise<MeResponse> {
   const res = await fetch(`${AUTH_BASE}/me`, { headers: authHeaders() });
   if (!res.ok) throw new Error('Not authenticated');
   return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Billing (Razorpay Subscriptions)
+// ---------------------------------------------------------------------------
+
+const BILLING_BASE = '/api/v1/billing';
+
+export interface VerifyPaymentRequest {
+  razorpay_payment_id: string;
+  razorpay_subscription_id: string;
+  razorpay_signature: string;
+}
+
+export async function verifyPayment(data: VerifyPaymentRequest): Promise<{
+  status: string; subscription_status: string; crawl_job_id: string | null;
+}> {
+  const res = await fetch(`${BILLING_BASE}/verify`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Payment verification failed');
+  }
+  return res.json();
+}
+
+export async function getBillingStatus(): Promise<BillingStatus> {
+  const res = await fetch(`${BILLING_BASE}/status`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Could not load billing status');
+  return res.json();
+}
+
+/** Create a new subscription for the logged-in user (in-dashboard plan change).
+ *  Returns the Razorpay subscription id + key to drive Checkout. */
+export async function createSubscription(
+  data: { plan_tier: PlanTier; billing_period: BillingPeriod },
+): Promise<{ subscription_id: string; razorpay_key_id: string }> {
+  const res = await fetch(`${BILLING_BASE}/subscribe`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Could not start checkout');
+  }
+  return res.json();
+}
+
+// ── Razorpay Checkout (hosted) ──────────────────────────────────────────────
+
+declare global {
+  interface Window { Razorpay?: new (options: Record<string, unknown>) => { open: () => void }; }
+}
+
+const RAZORPAY_SCRIPT = 'https://checkout.razorpay.com/v1/checkout.js';
+
+/** Inject the Razorpay Checkout script once; resolves when window.Razorpay is ready. */
+export function loadRazorpayCheckout(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (window.Razorpay) return resolve();
+    const existing = document.querySelector<HTMLScriptElement>(`script[src="${RAZORPAY_SCRIPT}"]`);
+    if (existing) {
+      existing.addEventListener('load', () => resolve());
+      existing.addEventListener('error', () => reject(new Error('Failed to load Razorpay')));
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = RAZORPAY_SCRIPT;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error('Failed to load Razorpay'));
+    document.body.appendChild(s);
+  });
+}
+
+export interface OpenCheckoutArgs {
+  keyId: string;
+  subscriptionId: string;
+  name: string;
+  email: string;
+  companyName?: string;
+  onSuccess: (resp: VerifyPaymentRequest) => void;
+  onDismiss?: () => void;
+}
+
+/** Open Razorpay Checkout for a subscription. Loads the script if needed. */
+export async function openRazorpayCheckout(args: OpenCheckoutArgs): Promise<void> {
+  await loadRazorpayCheckout();
+  if (!window.Razorpay) throw new Error('Razorpay unavailable');
+  const rzp = new window.Razorpay({
+    key: args.keyId,
+    subscription_id: args.subscriptionId,
+    name: 'OPSYRA',
+    description: 'Subscription activation',
+    prefill: { name: args.name, email: args.email },
+    notes: { company: args.companyName ?? '' },
+    theme: { color: '#00d97e' },
+    handler: (resp: {
+      razorpay_payment_id: string;
+      razorpay_subscription_id: string;
+      razorpay_signature: string;
+    }) => args.onSuccess({
+      razorpay_payment_id: resp.razorpay_payment_id,
+      razorpay_subscription_id: resp.razorpay_subscription_id,
+      razorpay_signature: resp.razorpay_signature,
+    }),
+    modal: { ondismiss: () => args.onDismiss?.() },
+  });
+  rzp.open();
 }
 
 // ---------------------------------------------------------------------------
@@ -211,28 +370,39 @@ export interface TopicsData {
   topics: TopicItem[];
 }
 
+export type PipelineStageName =
+  | 'analysis' | 'authority' | 'gaps' | 'links' | 'strategy' | 'planning';
+
+export type PipelineStageStatus =
+  | 'pending' | 'queued' | 'in_progress' | 'completed' | 'skipped'
+  | 'failed' | 'stalled';
+
+export interface PipelineStageState {
+  stage: PipelineStageName;
+  status: PipelineStageStatus;
+  error_message: string | null;
+}
+
 export interface PipelineStatus {
   website_id: string;
-  crawl_job_id: string | null;
-  crawl_job_status: string | null;
-  steps: {
-    crawl: boolean;
-    classify: boolean;
-    extract: boolean;
-    analyze: boolean;
-    intent: boolean;
+  crawl: {
+    job_id: string | null;
+    status: string;            // pending | in_progress | completed | failed | cancelled
+    pages_crawled: number;
+    pages_found: number;
   };
-  counts: {
-    total_pages: number;
-    classified: number;
-    extracted: number;
-  };
+  stages: PipelineStageState[];
+  current_stage: 'crawl' | PipelineStageName | null;
+  all_complete: boolean;
+  failed_stage: PipelineStageName | null;
+  first_run: boolean;
 }
 
 export interface ResumeResponse {
   resumed_from: string;
   steps_run: string[];
   analysis_queued: boolean;
+  current_stage?: string | null;
   message: string;
 }
 
@@ -676,7 +846,7 @@ export async function resumePipeline(websiteId: string): Promise<ResumeResponse>
 // ---------------------------------------------------------------------------
 
 export async function getAuthorityScores(websiteId: string): Promise<AuthorityData> {
-  const res = await fetch(`${API_BASE}/${websiteId}/authority`);
+  const res = await fetch(`${API_BASE}/${websiteId}/authority`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch authority scores`);
   return res.json();
 }
@@ -689,7 +859,7 @@ export async function getContentGaps(
   if (params?.priority) qs.set('priority', params.priority);
   if (params?.funnel_stage) qs.set('funnel_stage', params.funnel_stage);
   if (params?.gap_type) qs.set('gap_type', params.gap_type);
-  const res = await fetch(`${API_BASE}/${websiteId}/content-gaps?${qs}`);
+  const res = await fetch(`${API_BASE}/${websiteId}/content-gaps?${qs}`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch content gaps`);
   return res.json();
 }
@@ -758,13 +928,13 @@ export async function getLinkSuggestions(
   websiteId: string,
   minRelevance = 0.5
 ): Promise<LinkSuggestionsData> {
-  const res = await fetch(`${API_BASE}/${websiteId}/link-suggestions?min_relevance=${minRelevance}&limit=100`);
+  const res = await fetch(`${API_BASE}/${websiteId}/link-suggestions?min_relevance=${minRelevance}&limit=100`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch link suggestions`);
   return res.json();
 }
 
 export async function getSeoStrategy(websiteId: string): Promise<SeoStrategyData> {
-  const res = await fetch(`${API_BASE}/${websiteId}/seo-strategy`);
+  const res = await fetch(`${API_BASE}/${websiteId}/seo-strategy`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch SEO strategy`);
   return res.json();
 }
@@ -777,13 +947,13 @@ export async function getContentRoadmap(websiteId: string): Promise<ContentPlanD
 }
 
 export async function getContentPlan(websiteId: string): Promise<ContentPlanData> {
-  const res = await fetch(`${API_BASE}/${websiteId}/content-plan`);
+  const res = await fetch(`${API_BASE}/${websiteId}/content-plan`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch content plan`);
   return res.json();
 }
 
 export async function runPhase3(websiteId: string): Promise<{ status: string; message: string }> {
-  const res = await fetch(`${API_BASE}/${websiteId}/run-phase3`, { method: 'POST' });
+  const res = await fetch(`${API_BASE}/${websiteId}/run-phase3`, { method: 'POST', headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to trigger Phase 3`);
   return res.json();
 }
@@ -914,9 +1084,22 @@ export interface ExcludedSummary {
   labels: Record<string, string>;
 }
 
+/** A single worst-page entry shown in the free teaser (no fix plan attached). */
+export interface AiReadinessTopIssue {
+  url: string;
+  title: string | null;
+  citability_score: number;
+  citability_band: string;
+}
+
 export interface AiReadinessData {
   website_id: string;
   computed: boolean;
+  // True when this is the free-tier TEASER. The heavy blocks below are returned
+  // as empty stubs (so the response shape stays stable) and `top_issues` carries
+  // the 5 worst pages; the dashboard renders the teaser view and locks the rest.
+  locked?: boolean;
+  top_issues?: AiReadinessTopIssue[];
   citability_summary: CitabilitySummary;
   excluded_summary?: ExcludedSummary;
   zero_click_summary?: ZeroClickSummary;
@@ -1399,5 +1582,129 @@ export async function updateCalendarItemStatus(
     body: JSON.stringify({ status }),
   });
   if (!res.ok) throw new Error('Failed to update calendar item status');
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// AI Visibility tracker — measured AI-engine citations
+// ---------------------------------------------------------------------------
+
+export interface AiVisibilityEngineInfo {
+  engine: string;
+  label: string;
+  available: boolean;
+}
+
+export interface AiVisibilityLeaderboardEntry {
+  domain: string;
+  /** Attribution display name; for app-store citations this is the listed app
+   *  ("cricheroes · Google Play"), not the store domain. */
+  label?: string;
+  citations: number;
+  queries: number;
+  is_competitor: boolean;
+  is_platform: boolean;
+  /** How many engine answers NAMED this source in their text. */
+  mentioned_in_answers?: number;
+  sample_url: string;
+}
+
+export interface AiVisibilityEngineBreakdown {
+  label: string;
+  answers: number;
+  cited: number;
+  brand_mentions: number;
+  failed: number;
+}
+
+export interface AiVisibilityRecommendation {
+  title: string;
+  why: string;
+  how: string;
+  priority: 'high' | 'medium' | 'low';
+  effort: 'low' | 'medium' | 'high';
+}
+
+export interface AiVisibilityRun {
+  run_id: string;
+  status: string;
+  engines: string[];
+  queries_total: number;
+  queries_cited: number;
+  share_of_voice: number | null;
+  brand_recognized: boolean | null;
+  competitor_leaderboard: AiVisibilityLeaderboardEntry[];
+  engine_breakdown: Record<string, AiVisibilityEngineBreakdown>;
+  category_breakdown: Record<string, { queries: number; cited: number }>;
+  recommendations: AiVisibilityRecommendation[];
+  error: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export interface AiVisibilityCitation {
+  domain: string;
+  url: string;
+}
+
+export interface AiVisibilityEngineResult {
+  engine: string;
+  engine_label: string;
+  cited: boolean;
+  cite_position: number | null;
+  brand_mentioned: boolean;
+  answer_text: string | null;
+  citations: AiVisibilityCitation[];
+  error: string | null;
+}
+
+export interface AiVisibilityQueryRow {
+  query_id: string;
+  query: string;
+  category: 'brand' | 'category' | 'informational' | 'comparison';
+  source: string;
+  cited_by_any: boolean;
+  results: AiVisibilityEngineResult[];
+}
+
+export interface AiVisibilityTrendPoint {
+  run_id: string;
+  completed_at: string | null;
+  share_of_voice: number | null;
+  queries_cited: number;
+  queries_total: number;
+}
+
+export interface AiVisibilityData {
+  website_id: string;
+  computed: boolean;
+  running: boolean;
+  engines_available: AiVisibilityEngineInfo[];
+  latest_run: AiVisibilityRun | null;
+  queries: AiVisibilityQueryRow[];
+  trend: AiVisibilityTrendPoint[];
+}
+
+export async function getAiVisibility(websiteId: string): Promise<AiVisibilityData | null> {
+  const res = await fetch(`${API_BASE}/${websiteId}/ai-visibility`, { headers: authHeaders() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error('Failed to fetch AI visibility');
+  return res.json();
+}
+
+export async function runAiVisibility(
+  websiteId: string,
+  rebuildPanel = false,
+): Promise<{ status: string }> {
+  const res = await fetch(`${API_BASE}/${websiteId}/ai-visibility/run`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ rebuild_panel: rebuildPanel }),
+  });
+  if (!res.ok) {
+    // Surface the server's reason (e.g. the cost-control cooldown message).
+    const detail = await res.json().then(d => d?.detail).catch(() => null);
+    throw new Error(typeof detail === 'string' ? detail : 'Failed to start AI visibility run');
+  }
   return res.json();
 }

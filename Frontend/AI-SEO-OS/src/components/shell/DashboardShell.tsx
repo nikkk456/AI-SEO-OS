@@ -7,7 +7,7 @@
  *
  * Loading / error states are rendered inside the content area for consistency.
  */
-import { ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { shellTheme as T } from './theme';
 import { Sidebar, type SidebarTab } from './Sidebar';
 import { ContentTopbar, type BreadcrumbSegment } from './ContentTopbar';
@@ -16,6 +16,7 @@ import { ThemeStyles } from './ThemeStyles';
 interface DashboardShellProps<K extends string> {
   brand: string;
   brandSubtitle?: string;
+  brandExtra?: ReactNode;
   websiteInfo?: ReactNode;
   pipelineStatus?: ReactNode;
   tabs: ReadonlyArray<SidebarTab<K>>;
@@ -33,6 +34,7 @@ interface DashboardShellProps<K extends string> {
 export function DashboardShell<K extends string>({
   brand,
   brandSubtitle,
+  brandExtra,
   websiteInfo,
   pipelineStatus,
   tabs,
@@ -57,6 +59,7 @@ export function DashboardShell<K extends string>({
       <Sidebar
         brand={brand}
         brandSubtitle={brandSubtitle}
+        brandExtra={brandExtra}
         websiteInfo={websiteInfo}
         pipelineStatus={pipelineStatus}
         tabs={tabs}

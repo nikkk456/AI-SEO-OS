@@ -13,7 +13,7 @@ import type {
 } from '../../../../lib/api';
 import { Card, useFadeIn } from '../_primitives';
 
-type JumpTab = 'overview' | 'intelligence' | 'authority' | 'gaps' | 'strategy' | 'plan' | 'ai_readiness';
+type JumpTab = 'overview' | 'intelligence' | 'authority' | 'gaps' | 'strategy' | 'ai_readiness';
 
 interface Props {
   summary: WebsiteSummary;

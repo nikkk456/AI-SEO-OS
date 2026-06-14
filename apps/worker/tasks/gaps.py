@@ -33,9 +33,18 @@ def detect_content_gaps(self, website_id: str) -> dict:
     """
     from modules.gaps.structural_collector import StructuralCollector
     from core.database.models import ContentGap
+    from apps.worker.pipeline_state import (
+        acquire_stage_lock, release_stage_lock, mark_stage, chain_stage,
+    )
+
+    lock_token = acquire_stage_lock(website_id, "gaps")
+    if lock_token is None:
+        logger.info("Gap detection already running — skipping duplicate", website_id=website_id)
+        return {"status": "skipped_duplicate", "website_id": website_id}
 
     logger.info("Starting content gap detection", website_id=website_id)
     engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
+    mark_stage(engine, website_id, "gaps", "in_progress")
 
     try:
         wid = uuid.UUID(website_id)
@@ -141,10 +150,13 @@ def detect_content_gaps(self, website_id: str) -> dict:
                 error=str(exc),
             )
 
-        # Auto-trigger internal link analysis
-        from apps.worker.tasks.links import analyze_internal_links
-        analyze_internal_links.apply_async(args=[website_id], queue="links")
-        logger.info("Internal link analysis triggered", website_id=website_id)
+        # Mark done, then auto-trigger internal link analysis. For Audit-Unlock
+        # accounts the chain stops here (links is starter+); deliver their one
+        # paid AI Visibility run now that the query panel exists.
+        mark_stage(engine, website_id, "gaps", "completed")
+        chain_stage(engine, website_id, "links")
+        from apps.worker.pipeline_state import enqueue_audit_visibility_if_due
+        enqueue_audit_visibility_if_due(website_id)
 
         return {
             "status": "completed",
@@ -154,8 +166,12 @@ def detect_content_gaps(self, website_id: str) -> dict:
 
     except Exception as exc:
         logger.error("Content gap detection failed", website_id=website_id, error=str(exc))
+        final = self.request.retries >= self.max_retries
+        mark_stage(engine, website_id, "gaps",
+                   "failed" if final else "queued", error=str(exc))
         raise self.retry(exc=exc, countdown=60)
     finally:
+        release_stage_lock(website_id, "gaps", lock_token)
         engine.dispose()
 
 

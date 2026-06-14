@@ -7,19 +7,24 @@
  *
  * Pure presentational. State + handlers come in via props.
  */
-import { ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { shellTheme as T } from './theme';
 import { SidebarDivider, SidebarLabel, SidebarTabItem } from './SidebarPrimitives';
+import { BrandLogo } from '../BrandLogo';
+import { BrandWordmark } from '../BrandWordmark';
 
 export interface SidebarTab<K extends string> {
   key: K;
   label: string;
   badge?: number;
+  locked?: boolean;
 }
 
 interface SidebarProps<K extends string> {
   brand: string;
   brandSubtitle?: string;
+  /** Rendered inside the brand block, below the company name (e.g. plan badge + CTA). */
+  brandExtra?: ReactNode;
   websiteInfo?: ReactNode;
   pipelineStatus?: ReactNode;
   tabs: ReadonlyArray<SidebarTab<K>>;
@@ -31,6 +36,7 @@ interface SidebarProps<K extends string> {
 export function Sidebar<K extends string>({
   brand,
   brandSubtitle,
+  brandExtra,
   websiteInfo,
   pipelineStatus,
   tabs,
@@ -54,11 +60,18 @@ export function Sidebar<K extends string>({
     }}>
       {/* Brand */}
       <div style={{ padding: '20px 16px 16px' }}>
-        <div style={{
-          fontSize: 11, fontWeight: 800, letterSpacing: '0.12em',
-          textTransform: 'uppercase', color: T.green, marginBottom: 2,
-        }}>
-          {brand}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 2 }}>
+          <BrandLogo size={26} />
+          {brand === 'OPSYRA' ? (
+            <BrandWordmark size={15} />
+          ) : (
+            <div style={{
+              fontSize: 11, fontWeight: 800, letterSpacing: '0.12em',
+              textTransform: 'uppercase', color: T.green,
+            }}>
+              {brand}
+            </div>
+          )}
         </div>
         {brandSubtitle && (
           <div style={{
@@ -68,6 +81,7 @@ export function Sidebar<K extends string>({
             {brandSubtitle}
           </div>
         )}
+        {brandExtra}
       </div>
 
       <SidebarDivider />
@@ -100,6 +114,7 @@ export function Sidebar<K extends string>({
               key={tab.key}
               label={tab.label}
               badge={tab.badge}
+              locked={tab.locked}
               active={activeTab === tab.key}
               onClick={() => onTabChange(tab.key)}
             />

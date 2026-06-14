@@ -28,9 +28,18 @@ def analyze_internal_links(self, website_id: str) -> dict:
     """
     from modules.links.internal_link_engine import InternalLinkEngine
     from core.database.models import InternalLinkSuggestion
+    from apps.worker.pipeline_state import (
+        acquire_stage_lock, release_stage_lock, mark_stage, chain_stage,
+    )
+
+    lock_token = acquire_stage_lock(website_id, "links")
+    if lock_token is None:
+        logger.info("Link analysis already running — skipping duplicate", website_id=website_id)
+        return {"status": "skipped_duplicate", "website_id": website_id}
 
     logger.info("Starting internal link analysis", website_id=website_id)
     engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
+    mark_stage(engine, website_id, "links", "in_progress")
 
     try:
         wid = uuid.UUID(website_id)
@@ -76,10 +85,11 @@ def analyze_internal_links(self, website_id: str) -> dict:
             "Link suggestions saved", count=len(suggestions), website_id=website_id
         )
 
+        mark_stage(engine, website_id, "links", "completed")
+
         # Auto-trigger SEO strategy generation — skip if good recs already exist
         # to prevent duplicate parallel runs from overwriting each other.
-        from core.database.models import SeoRecommendation
-        from apps.worker.tasks.strategy import generate_seo_strategy
+        from core.database.models import SeoRecommendation, ContentPlan
         with Session(engine) as session:
             existing_recs = (
                 session.query(SeoRecommendation)
@@ -95,9 +105,21 @@ def analyze_internal_links(self, website_id: str) -> dict:
                 existing_count=existing_recs,
                 website_id=website_id,
             )
+            # Strategy is effectively done; make sure the chain still finishes:
+            # the content plan must exist before the pipeline counts as complete.
+            mark_stage(engine, website_id, "strategy", "skipped")
+            with Session(engine) as session:
+                plan_count = (
+                    session.query(ContentPlan)
+                    .filter(ContentPlan.website_id == wid)
+                    .count()
+                )
+            if plan_count > 0:
+                mark_stage(engine, website_id, "planning", "skipped")
+            else:
+                chain_stage(engine, website_id, "planning")
         else:
-            generate_seo_strategy.apply_async(args=[website_id], queue="strategy")
-            logger.info("SEO strategy generation triggered", website_id=website_id)
+            chain_stage(engine, website_id, "strategy")
 
         return {
             "status": "completed",
@@ -107,6 +129,10 @@ def analyze_internal_links(self, website_id: str) -> dict:
 
     except Exception as exc:
         logger.error("Internal link analysis failed", website_id=website_id, error=str(exc))
+        final = self.request.retries >= self.max_retries
+        mark_stage(engine, website_id, "links",
+                   "failed" if final else "queued", error=str(exc))
         raise self.retry(exc=exc, countdown=60)
     finally:
+        release_stage_lock(website_id, "links", lock_token)
         engine.dispose()

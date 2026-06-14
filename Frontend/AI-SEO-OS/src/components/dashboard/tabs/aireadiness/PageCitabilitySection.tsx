@@ -10,14 +10,16 @@
  * Deep-link: the parent can request a page open + scroll via expandPageId/expandTick
  * (fired from the Action Plan "Fix these first" rows).
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { HelpCircle, FileText, Zap, PenLine, Wrench } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, Check } from 'lucide-react';
 import type { CitabilityPage, ExcludedSummary } from '../../../../lib/api';
 import { SectionHeader, useFadeIn } from '../_primitives';
 import { scoreColor, scoreBg } from './ReadinessHero';
 import { queryTypeLabel } from './readinessScore';
 import { rankPagesByPriority, isUtilityPage } from './pageRelevance';
 import { PageRestructureModal } from './PageRestructureModal';
+import { useAuth } from '../../../../contexts/AuthContext';
+import { canAccess } from '../../../../lib/featureTiers';
 
 /** Max pages shown by default with Restructure buttons. */
 const TOP_LIMIT = 10;
@@ -108,6 +110,10 @@ const FIX_AREA_LABELS: Record<string, string> = {
 
 export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expandPageId, expandTick }: Props) {
   const ref = useFadeIn(160);
+  // Generation (restructure) is a subscription feature — the Audit-Unlock tier is
+  // diagnosis-only, so hide the Restructure button for non-generation tiers.
+  const { currentUser } = useAuth();
+  const canGenerate = canAccess(currentUser, 'generation');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState<Record<string, boolean>>({});
   const [restructuringPage, setRestructuringPage] = useState<{ id: string; title: string } | null>(null);
@@ -229,6 +235,12 @@ export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expa
           const missing = Object.entries(page.citability_breakdown)
             .filter(([, pts]) => pts <= 0)
             .map(([key]) => WHY_LABELS[key] ?? key);
+          const present = [
+            page.has_answer_first_format && 'Answer-first format',
+            page.has_faq_schema && 'FAQ schema',
+            page.has_article_schema && 'Article schema',
+            page.has_author_byline && 'Author byline',
+          ].filter(Boolean) as string[];
 
           return (
             <div
@@ -241,99 +253,107 @@ export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expa
                 transition: 'border-color 0.15s',
               }}
             >
-              {/* Row header */}
-              <div
-                onClick={() => setExpanded(isOpen ? null : page.page_id)}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 12,
-                  padding: '12px 16px', cursor: 'pointer', userSelect: 'none',
-                }}
-              >
-                {/* Score circle */}
-                <div style={{
-                  width: 46, height: 46, borderRadius: '50%', flexShrink: 0,
-                  backgroundColor: scoreBg(page.citability_score),
-                  border: `2px solid ${scoreColor(page.citability_score)}`,
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                }}>
-                  <span style={{
-                    fontSize: 13, fontWeight: 800,
-                    color: scoreColor(page.citability_score),
-                    fontVariantNumeric: 'tabular-nums',
-                  }}>
-                    {page.citability_score}
-                  </span>
-                </div>
-
-                {/* Title + URL */}
-                <div style={{ flex: 1, minWidth: 0 }}>
+              {/* Band accent rail + header */}
+              <div style={{ display: 'flex' }}>
+                <div style={{ width: 3, flexShrink: 0, backgroundColor: band.fg, opacity: isOpen ? 1 : 0.55 }} />
+                <div
+                  onClick={() => setExpanded(isOpen ? null : page.page_id)}
+                  onMouseEnter={e => { if (!isOpen) e.currentTarget.style.backgroundColor = 'var(--surface-mute)'; }}
+                  onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                  style={{
+                    flex: 1, minWidth: 0,
+                    display: 'flex', alignItems: 'center', gap: 14,
+                    padding: '13px 14px 13px 16px', cursor: 'pointer', userSelect: 'none',
+                    transition: 'background-color 0.15s',
+                  }}
+                >
+                  {/* Score circle */}
                   <div style={{
-                    fontSize: 13, fontWeight: 600, color: 'var(--text-strong)',
-                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    width: 44, height: 44, borderRadius: '50%', flexShrink: 0,
+                    backgroundColor: scoreBg(page.citability_score),
+                    border: `2px solid ${scoreColor(page.citability_score)}`,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
                   }}>
-                    {page.title || page.url}
+                    <span style={{
+                      fontSize: 14, fontWeight: 800,
+                      color: scoreColor(page.citability_score),
+                      fontVariantNumeric: 'tabular-nums',
+                    }}>
+                      {page.citability_score}
+                    </span>
                   </div>
-                  <div style={{
-                    fontSize: 11, color: 'var(--text-faint)',
-                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                    fontFamily: 'ui-monospace, SF Mono, Monaco, Menlo, monospace',
-                  }}>
-                    {page.url}
-                  </div>
-                </div>
 
-                {/* Band pill */}
-                <span style={{
-                  padding: '3px 9px', fontSize: 10, fontWeight: 700,
-                  backgroundColor: band.bg, border: `1px solid ${band.border}`,
-                  color: band.fg, borderRadius: 99, flexShrink: 0,
-                }}>
-                  {band.label}
-                </span>
-
-                {/* Zero-click risk */}
-                {risk && page.zero_click_risk && (
-                  <span style={{
-                    padding: '3px 9px', fontSize: 10, fontWeight: 700,
-                    backgroundColor: risk.bg, border: `1px solid ${risk.border}`,
-                    color: risk.fg, borderRadius: 99, flexShrink: 0,
-                    textTransform: 'uppercase',
-                  }}>
-                    {page.zero_click_risk} click-risk
-                  </span>
-                )}
-
-                {/* Signal icons */}
-                <div style={{ display: 'flex', gap: 5, flexShrink: 0, alignItems: 'center' }}>
-                  {page.has_faq_schema         && <SignalIcon icon={HelpCircle} title="Has FAQ schema"      color="var(--accent-info-text)" />}
-                  {page.has_article_schema      && <SignalIcon icon={FileText}   title="Has Article schema"  color="var(--accent-info-text)" />}
-                  {page.has_answer_first_format && <SignalIcon icon={Zap}        title="Answer-first format" color="var(--accent-warning-text)" />}
-                  {page.has_author_byline       && <SignalIcon icon={PenLine}    title="Has author byline"   color="var(--accent-success-text)" />}
-                  {page.citability_fix_plan     && <SignalIcon icon={Wrench}     title="Has a fix plan"      color="var(--accent-teal-text)" />}
-                </div>
-
-                <span style={{ fontSize: 12, color: 'var(--text-faint)', flexShrink: 0 }}>
-                  {isOpen ? '▲' : '▼'}
-                </span>
-
-                {/* Restructure button — only on top-10 priority view, and only for pages below 80 */}
-                {!showAll && page.citability_score < 80 && (
-                  <button
-                    onClick={e => {
-                      e.stopPropagation();
-                      setRestructuringPage({ id: page.page_id, title: page.title || page.url });
-                    }}
-                    title="AI restructure this page for citation"
-                    style={{
-                      padding: '5px 12px', fontSize: 11, fontWeight: 700, flexShrink: 0,
-                      background: 'var(--shell-green)', color: '#000',
-                      border: 'none', borderRadius: 7, cursor: 'pointer',
+                  {/* Title + URL */}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{
+                      fontSize: 13.5, fontWeight: 600, color: 'var(--text-strong)',
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                       letterSpacing: '-0.01em',
+                    }}>
+                      {page.title || page.url}
+                    </div>
+                    <div style={{
+                      fontSize: 11, color: 'var(--text-faint)', marginTop: 2,
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                      fontFamily: 'ui-monospace, SF Mono, Monaco, Menlo, monospace',
+                    }}>
+                      {page.url}
+                    </div>
+                  </div>
+
+                  {/* Status pills */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    <span style={{
+                      padding: '3px 10px', fontSize: 10.5, fontWeight: 700,
+                      backgroundColor: band.bg, border: `1px solid ${band.border}`,
+                      color: band.fg, borderRadius: 99, whiteSpace: 'nowrap',
+                    }}>
+                      {band.label}
+                    </span>
+                    {risk && page.zero_click_risk && (
+                      <span style={{
+                        padding: '3px 10px', fontSize: 10.5, fontWeight: 700,
+                        backgroundColor: risk.bg, border: `1px solid ${risk.border}`,
+                        color: risk.fg, borderRadius: 99, whiteSpace: 'nowrap',
+                        textTransform: 'uppercase', letterSpacing: '0.02em',
+                      }}>
+                        {page.zero_click_risk} risk
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Restructure button — only on top-10 priority view, only for
+                      pages below 80, and only for plans that include generation. */}
+                  {!showAll && page.citability_score < 80 && canGenerate && (
+                    <button
+                      onClick={e => {
+                        e.stopPropagation();
+                        setRestructuringPage({ id: page.page_id, title: page.title || page.url });
+                      }}
+                      title="AI restructure this page for citation"
+                      onMouseEnter={e => { e.currentTarget.style.opacity = '0.88'; }}
+                      onMouseLeave={e => { e.currentTarget.style.opacity = '1'; }}
+                      style={{
+                        padding: '6px 14px', fontSize: 11, fontWeight: 700, flexShrink: 0,
+                        background: 'var(--shell-green)', color: '#000',
+                        border: 'none', borderRadius: 8, cursor: 'pointer',
+                        letterSpacing: '-0.01em', transition: 'opacity 0.15s',
+                      }}
+                    >
+                      Restructure
+                    </button>
+                  )}
+
+                  {/* Expand chevron */}
+                  <ChevronDown
+                    size={16}
+                    style={{
+                      flexShrink: 0, color: 'var(--text-faint)',
+                      transform: isOpen ? 'rotate(180deg)' : 'none',
+                      transition: 'transform 0.2s ease',
                     }}
-                  >
-                    Restructure
-                  </button>
-                )}
+                  />
+                </div>
               </div>
 
               {/* Expanded content — plain English first */}
@@ -351,6 +371,24 @@ export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expa
                       border: '1px solid var(--surface-border)', borderRadius: 8,
                     }}>
                       {PROFILE_LABELS[page.citability_profile]}
+                    </div>
+                  )}
+
+                  {/* Already in place — positive signals (was the scattered header icons) */}
+                  {present.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {present.map((label, i) => (
+                        <span key={i} style={{
+                          display: 'inline-flex', alignItems: 'center', gap: 5,
+                          padding: '4px 10px', fontSize: 11, fontWeight: 600,
+                          backgroundColor: 'var(--accent-success-bg)',
+                          border: '1px solid var(--accent-success-border)',
+                          color: 'var(--accent-success-text)', borderRadius: 99,
+                        }}>
+                          <Check size={12} strokeWidth={3} />
+                          {label}
+                        </span>
+                      ))}
                     </div>
                   )}
 
@@ -463,11 +501,19 @@ export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expa
                     <button
                       onClick={() => setShowDetails(s => ({ ...s, [page.page_id]: !detailsOpen }))}
                       style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 5,
                         fontSize: 11, fontWeight: 600, color: 'var(--text-muted)',
                         background: 'none', border: 'none', cursor: 'pointer', padding: 0,
                       }}
                     >
-                      {detailsOpen ? '▲ Hide score details' : '▼ See score details'}
+                      <ChevronDown
+                        size={13}
+                        style={{
+                          transform: detailsOpen ? 'rotate(180deg)' : 'none',
+                          transition: 'transform 0.2s ease',
+                        }}
+                      />
+                      {detailsOpen ? 'Hide score details' : 'See score details'}
                     </button>
                     {detailsOpen && (
                       <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -560,20 +606,6 @@ export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expa
         />
       )}
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
-function SignalIcon({ icon: Icon, title, color }: {
-  icon: React.ComponentType<{ size?: number; color?: string }>;
-  title: string;
-  color: string;
-}) {
-  return (
-    <span title={title} style={{ display: 'flex', alignItems: 'center', color }}>
-      <Icon size={13} color={color} />
-    </span>
   );
 }
 

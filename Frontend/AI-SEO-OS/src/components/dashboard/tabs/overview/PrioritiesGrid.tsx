@@ -10,15 +10,18 @@
  */
 import type {
   FunnelRiskData, EntityOptimizationData, StrategicContentGapsData,
-  AiReadinessData,
+  AiReadinessData, BusinessUnderstanding,
 } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
 
-type JumpTab = 'overview' | 'intelligence' | 'authority' | 'gaps' | 'strategy' | 'plan' | 'ai_readiness';
+type JumpTab = 'overview' | 'intelligence' | 'authority' | 'gaps' | 'strategy' | 'ai_readiness';
 
 interface Props {
   funnelRisk: FunnelRiskData | null;
   entityOptimization: EntityOptimizationData | null;
+  /** Free tier has no entity-optimization (LLM) — the brand-entity tip falls
+   *  back to this rule-based business-understanding judgment. */
+  businessUnderstanding?: BusinessUnderstanding | null;
   strategicGaps: StrategicContentGapsData | null;
   aiReadiness: AiReadinessData | null;
   onJumpToTab: (tab: JumpTab) => void;
@@ -38,10 +41,11 @@ interface QuickWinItem {
 }
 
 export function PrioritiesGrid({
-  funnelRisk, entityOptimization, strategicGaps, aiReadiness, onJumpToTab,
+  funnelRisk, entityOptimization, businessUnderstanding = null,
+  strategicGaps, aiReadiness, onJumpToTab,
 }: Props) {
   const ref = useFadeIn(160);
-  const critical = collectCritical(funnelRisk, entityOptimization, aiReadiness);
+  const critical = collectCritical(funnelRisk, entityOptimization, aiReadiness, businessUnderstanding);
   const quickWins = collectQuickWins(strategicGaps);
 
   return (
@@ -100,6 +104,7 @@ function collectCritical(
   fr: FunnelRiskData | null,
   eo: EntityOptimizationData | null,
   ar: AiReadinessData | null,
+  bu: BusinessUnderstanding | null = null,
 ): PriorityItem[] {
   const out: PriorityItem[] = [];
 
@@ -123,13 +128,23 @@ function collectCritical(
     });
   }
 
-  // 3. Brand entity weakness from Entity Optimization
+  // 3. Brand entity weakness — prefer the LLM brand plan (paid). On the free
+  //    tier that plan isn't generated, so fall back to the rule-based
+  //    business-understanding judgment with a templated fix.
   const brand = eo?.brand_plan;
   if (brand?.strength === 'weak' && (brand.recommendations?.length ?? 0) > 0) {
     const topRec = brand.recommendations.find(r => r.priority === 'critical') ?? brand.recommendations[0];
     out.push({
       label: 'Brand entity strength is weak',
       detail: topRec?.action,
+      severity: 'critical',
+      jumpTab: 'intelligence',
+    });
+  } else if (bu?.brand_entity_strength === 'weak') {
+    out.push({
+      label: 'Brand entity strength is weak',
+      detail: bu.brand_entity_strength_reason
+        || 'Add Organization schema on your homepage (name, logo, contact, sameAs links, founding date) so AI engines recognise your brand.',
       severity: 'critical',
       jumpTab: 'intelligence',
     });

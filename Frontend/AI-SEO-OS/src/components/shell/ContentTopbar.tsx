@@ -2,7 +2,7 @@
  * ContentTopbar — dark topbar shown at the top of the main content area.
  * Holds breadcrumb on the left and an optional right slot for stats / actions.
  */
-import { ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { shellTheme as T } from './theme';
 
 export interface BreadcrumbSegment {

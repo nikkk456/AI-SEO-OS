@@ -1,0 +1,107 @@
+"""
+Celery tasks: AI Visibility tracking runs.
+
+Triggered:
+  - On-demand via POST /api/v1/websites/{id}/ai-visibility/run
+  - Weekly via Celery Beat (configured in celery_app.py) for every website
+    that has completed business analysis — visibility trends only mean
+    something when measured on a steady cadence.
+
+Each run asks the live answer engines (Perplexity / OpenAI web search /
+Tavily) the website's query panel and stores measured citation results.
+"""
+
+import uuid
+
+from apps.worker.celery_app import celery_app
+from core.config import settings
+from core.logging import get_logger
+
+logger = get_logger(__name__)
+
+_LOCK_TTL = 1800  # 30 min — a full panel × engines run can take several minutes
+
+
+@celery_app.task(
+    name="apps.worker.tasks.ai_visibility.run_ai_visibility",
+    bind=True,
+    max_retries=1,
+)
+def run_ai_visibility(self, website_id: str, rebuild_panel: bool = False) -> dict:
+    """Run one AI-visibility tracking pass for a single website."""
+    import redis as _redis_lib
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    r = _redis_lib.from_url(settings.redis_url)
+    lock_key = f"lock:ai_visibility:{website_id}"
+    acquired = r.set(lock_key, "1", nx=True, ex=_LOCK_TTL)
+    if not acquired:
+        logger.info("AI visibility run already in progress — skipping", website_id=website_id)
+        return {"status": "skipped", "reason": "already running", "website_id": website_id}
+
+    try:
+        from datetime import datetime, timezone
+
+        from sqlalchemy import select
+
+        from core.database.models import AIVisibilityRun
+        from modules.ai_visibility import AIVisibilityEngine
+
+        engine = create_engine(settings.database_url_sync)
+        with Session(engine) as db:
+            # Cooldown (defense in depth — the API enforces it too): engine
+            # calls are paid; never run twice inside the window however the
+            # task got queued.
+            last_started = db.execute(
+                select(AIVisibilityRun.started_at)
+                .where(AIVisibilityRun.website_id == uuid.UUID(website_id))
+                .order_by(AIVisibilityRun.started_at.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            if last_started is not None:
+                elapsed_h = (
+                    datetime.now(timezone.utc) - last_started
+                ).total_seconds() / 3600
+                if elapsed_h < settings.ai_visibility_min_hours_between_runs:
+                    logger.info(
+                        "AI visibility run skipped — cooldown",
+                        website_id=website_id,
+                        elapsed_hours=round(elapsed_h, 1),
+                    )
+                    return {"status": "skipped", "reason": "cooldown", "website_id": website_id}
+
+            result = AIVisibilityEngine().run(
+                db, uuid.UUID(website_id), rebuild_panel=rebuild_panel
+            )
+        return result
+    except Exception as exc:
+        logger.error("AI visibility task failed", website_id=website_id, error=str(exc))
+        raise self.retry(exc=exc, countdown=120)
+    finally:
+        r.delete(lock_key)
+
+
+@celery_app.task(name="apps.worker.tasks.ai_visibility.run_all_ai_visibility")
+def run_all_ai_visibility() -> dict:
+    """Weekly beat task — track visibility for every analyzed website."""
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+
+    from core.database.models import BusinessUnderstanding
+
+    engine = create_engine(settings.database_url_sync)
+    with Session(engine) as db:
+        # Business understanding exists ⇒ the pipeline ran ⇒ a query panel can
+        # be built. Websites still mid-crawl are skipped until next week.
+        website_ids = db.execute(
+            select(BusinessUnderstanding.website_id)
+        ).scalars().all()
+
+    triggered = 0
+    for wid in website_ids:
+        run_ai_visibility.delay(str(wid))
+        triggered += 1
+
+    logger.info("AI visibility weekly sweep triggered", count=triggered)
+    return {"triggered": triggered}

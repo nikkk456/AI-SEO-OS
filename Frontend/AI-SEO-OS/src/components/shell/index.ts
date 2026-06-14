@@ -22,3 +22,4 @@ export {
 } from './ContentTopbar';
 export { ThemeStyles } from './ThemeStyles';
 export { ThemeToggle } from './ThemeToggle';
+export { SidebarAccountMenu } from './SidebarAccountMenu';

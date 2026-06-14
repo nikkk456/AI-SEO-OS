@@ -10,7 +10,7 @@ import type {
 } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
 
-type JumpTab = 'overview' | 'intelligence' | 'authority' | 'gaps' | 'strategy' | 'plan' | 'ai_readiness' | 'calendar';
+type JumpTab = 'overview' | 'intelligence' | 'authority' | 'gaps' | 'strategy' | 'ai_readiness' | 'calendar';
 
 interface Props {
   authority: AuthorityData | null;

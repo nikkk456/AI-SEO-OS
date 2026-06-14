@@ -205,7 +205,7 @@ export default function AdminWebsitePage() {
 
   return (
     <DashboardShell
-      brand="AI SEO OS"
+      brand="OPSYRA"
       brandSubtitle="Admin Panel"
       websiteInfo={websiteInfo}
       pipelineStatus={pipelineStatus}

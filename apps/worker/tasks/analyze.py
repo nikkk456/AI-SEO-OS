@@ -25,6 +25,7 @@ from core.database.models import (
     Topic,
     PageTopic,
     EntityOptimizationPlan,
+    User,
 )
 from core.logging import get_logger
 
@@ -66,9 +67,21 @@ def start_analysis(self, website_id: str) -> dict:
     from modules.semantic_analysis.chunker import chunk_page
     from modules.semantic_analysis.entity_extractor import EntityExtractor
     from modules.business_understanding.analyzer import BusinessAnalyzer
+    from apps.worker.pipeline_state import (
+        acquire_stage_lock, release_stage_lock, mark_stage, chain_stage,
+    )
+
+    # Dedupe guard — if another analysis run for this website is already
+    # executing (e.g. crawl auto-trigger raced a /resume call), exit without
+    # doing anything. The running instance owns the chain.
+    lock_token = acquire_stage_lock(website_id, "analysis")
+    if lock_token is None:
+        logger.info("Analysis already running — skipping duplicate", website_id=website_id)
+        return {"status": "skipped_duplicate", "website_id": website_id}
 
     logger.info("Starting analysis pipeline", website_id=website_id)
     engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
+    mark_stage(engine, website_id, "analysis", "in_progress")
 
     try:
         # 1. Load all completed pages with content
@@ -97,7 +110,28 @@ def start_analysis(self, website_id: str) -> dict:
 
         logger.info("Pages loaded for analysis", count=len(page_data))
         if not page_data:
+            mark_stage(engine, website_id, "analysis", "failed",
+                       error="No crawled pages with content — crawl may have failed")
             return {"status": "skipped", "reason": "no pages with content"}
+
+        # --- Tier gate: FREE accounts get a LITE analysis ---------------------
+        # Free runs only rule-based scoring + the one BusinessAnalyzer call (for
+        # the business-model headline + brand-entity judgment). Everything else
+        # here is LLM-heavy and is the PAID in-depth analysis — entity extraction,
+        # entity-optimization, topic clustering, embeddings, and readiness Phase 2
+        # (zero-click, E-E-A-T plan, citability fixes). It all runs when the user
+        # upgrades (billing re-triggers a full analysis). This keeps free ≈ $0.
+        from modules.billing.entitlements import resolve_tier
+        with Session(engine) as session:
+            owner = (
+                session.query(User.plan_tier, User.subscription_status)
+                .join(Website, Website.user_id == User.id)
+                .filter(Website.id == uuid.UUID(website_id))
+                .first()
+            )
+        is_free = (resolve_tier(owner[0], owner[1]) if owner else "free") == "free"
+        logger.info("Analysis tier resolved", website_id=website_id,
+                    is_free=is_free, mode="lite" if is_free else "full")
 
         # 2. Chunk all pages
         all_chunks = []  # list of (page_id, chunk_index, chunk_dict)
@@ -124,7 +158,9 @@ def start_analysis(self, website_id: str) -> dict:
             if p.get("page_classification", "") in ENTITY_PAGE_TYPES
         ]
         candidate_pages.sort(key=page_priority)
-        pages_to_extract = candidate_pages[:MAX_PAGES_FOR_ENTITY_EXTRACTION]
+        # Free tier: no entity extraction (LLM). Empty sample → the per-page
+        # extract_from_chunks loop below makes zero LLM calls.
+        pages_to_extract = [] if is_free else candidate_pages[:MAX_PAGES_FOR_ENTITY_EXTRACTION]
 
         logger.info(
             "Entity extraction: page sample selected",
@@ -247,7 +283,8 @@ def start_analysis(self, website_id: str) -> dict:
         # Runs entity gap analysis (LLM), brand entity plan (LLM), and homepage
         # Organization JSON-LD (rule-based). Best-effort; non-fatal on failure.
         try:
-            _run_entity_optimization(engine, website_id)
+            if not is_free:  # entity optimization is LLM + needs entities — paid only
+                _run_entity_optimization(engine, website_id)
         except Exception as exc:
             logger.warning(
                 "Entity optimization step failed (non-fatal)",
@@ -320,8 +357,10 @@ def start_analysis(self, website_id: str) -> dict:
             website_domain = website_obj.domain if website_obj else website_id
 
         topic_extractor = TopicExtractor()
-        site_topics = topic_extractor.extract_site_topics(page_data, website_domain)
-        page_topic_assignments = topic_extractor.assign_topics_to_pages(page_data, site_topics)
+        # Free tier: skip topic extraction/clustering (LLM call + embedding batch).
+        # Empty topics → the canonicalisation + embedding steps below are no-ops.
+        site_topics = [] if is_free else topic_extractor.extract_site_topics(page_data, website_domain)
+        page_topic_assignments = {} if is_free else topic_extractor.assign_topics_to_pages(page_data, site_topics)
 
         with Session(engine) as session:
             # Clear existing topics for this website
@@ -453,7 +492,11 @@ def start_analysis(self, website_id: str) -> dict:
         try:
             with Session(engine) as session:
                 ai_readiness_result = AIReadinessEngine().run(
-                    session=session, website_id=uuid.UUID(website_id)
+                    session=session, website_id=uuid.UUID(website_id),
+                    # Free tier: Phase 1 only (rule-based citability + E-E-A-T +
+                    # schema). Phase 2 (zero-click, E-E-A-T plan, citability fixes)
+                    # is LLM and runs only on the paid in-depth analysis.
+                    enable_phase2=not is_free,
                 )
             logger.info(
                 "AI readiness pass complete",
@@ -467,13 +510,14 @@ def start_analysis(self, website_id: str) -> dict:
         # Page-identity embeddings (Validation Gate Rule 3 dependency). Runs after
         # AI readiness so title/first-paragraph/headings are populated. One batched
         # call; non-fatal. Without this, Rule 3 can't check existing-page coverage.
-        try:
-            from modules.registry.page_embedder import embed_pages
-            with Session(engine) as session:
-                embedded = embed_pages(session, uuid.UUID(website_id), only_missing=False)
-            logger.info("Page embeddings computed", website_id=website_id, embedded=embedded)
-        except Exception as exc:
-            logger.error("Page embedding failed (non-fatal)", website_id=website_id, error=str(exc))
+        if not is_free:  # embeddings power gap analysis (paid) — skip for free
+            try:
+                from modules.registry.page_embedder import embed_pages
+                with Session(engine) as session:
+                    embedded = embed_pages(session, uuid.UUID(website_id), only_missing=False)
+                logger.info("Page embeddings computed", website_id=website_id, embedded=embedded)
+            except Exception as exc:
+                logger.error("Page embedding failed (non-fatal)", website_id=website_id, error=str(exc))
 
         result = {
             "status": "completed",
@@ -490,10 +534,11 @@ def start_analysis(self, website_id: str) -> dict:
         }
         logger.info("Analysis pipeline complete", **result)
 
-        # Auto-trigger Phase 3 authority scoring
-        from apps.worker.tasks.authority import compute_authority_scores
-        compute_authority_scores.apply_async(args=[website_id], queue="authority")
-        logger.info("Phase 3 authority scoring triggered", website_id=website_id)
+        # Mark done, then chain to Phase 3 authority scoring — but only if the
+        # account's tier reaches it. Free accounts stop here (the teaser audit);
+        # chain_stage marks the remaining stages skipped.
+        mark_stage(engine, website_id, "analysis", "completed")
+        chain_stage(engine, website_id, "authority")
 
         return result
 
@@ -503,8 +548,14 @@ def start_analysis(self, website_id: str) -> dict:
             website_id=website_id,
             error=str(exc),
         )
+        # "failed" is terminal (frontend shows the error screen); while Celery
+        # retries remain, report "queued" so the loader keeps waiting.
+        final = self.request.retries >= self.max_retries
+        mark_stage(engine, website_id, "analysis",
+                   "failed" if final else "queued", error=str(exc))
         raise self.retry(exc=exc, countdown=120)
     finally:
+        release_stage_lock(website_id, "analysis", lock_token)
         engine.dispose()
 
 

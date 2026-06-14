@@ -25,7 +25,7 @@ services:
       sh -c "pip install --no-cache-dir watchdog >/dev/null 2>&1 &&
       watchmedo auto-restart --directory=/app --pattern='*.py' --recursive
       --ignore-patterns='*/.*;*/node_modules/*;*/__pycache__/*' --
-      celery -A apps.worker.celery_app worker --loglevel=info --queues=crawl,extraction,classification,analysis,authority,gaps,links,strategy --concurrency=4 -I apps.worker.tasks.crawl,apps.worker.tasks.recrawl,apps.worker.tasks.analyze,apps.worker.tasks.authority,apps.worker.tasks.gaps,apps.worker.tasks.links,apps.worker.tasks.strategy,apps.worker.tasks.planning,apps.worker.tasks.gsc_sync,apps.worker.tasks.draft_generation,apps.worker.tasks.article_performance"
+      celery -A apps.worker.celery_app worker --loglevel=info --queues=crawl,extraction,classification,analysis,authority,gaps,links,strategy --concurrency=4 -I apps.worker.tasks.crawl,apps.worker.tasks.recrawl,apps.worker.tasks.analyze,apps.worker.tasks.authority,apps.worker.tasks.gaps,apps.worker.tasks.links,apps.worker.tasks.strategy,apps.worker.tasks.planning,apps.worker.tasks.gsc_sync,apps.worker.tasks.draft_generation,apps.worker.tasks.article_performance,apps.worker.tasks.ai_visibility"
     environment:
       - PYTHONPATH=/app
     volumes:

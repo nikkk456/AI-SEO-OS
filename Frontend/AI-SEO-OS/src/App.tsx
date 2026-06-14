@@ -4,7 +4,6 @@ import { AdminAuthProvider, useAdminAuth } from './contexts/AdminAuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ThemeStyles } from './components/shell';
 import LandingPage  from './pages/LandingPage';
-import FeaturesPage from './pages/FeaturesPage';
 import AeoGeoPage   from './pages/AeoGeoPage';
 import AuthPage from './pages/AuthPage';
 import DashboardPage from './pages/DashboardPage';
@@ -12,6 +11,8 @@ import AdminLoginPage from './pages/admin/AdminLoginPage';
 import AdminOverviewPage from './pages/admin/AdminOverviewPage';
 import AdminWebsitePage from './pages/admin/AdminWebsitePage';
 import GscCallbackPage from './pages/GscCallbackPage';
+import PricingPage from './pages/PricingPage';
+import ContactPage from './pages/ContactPage';
 import './App.css';
 
 function AppRoutes() {
@@ -30,18 +31,23 @@ function AppRoutes() {
   }
 
   const isAuthenticated = !!(token && currentUser);
+  // Payment gate: the dashboard is only reachable once a subscription is active.
+  const isActive = currentUser?.subscription_status === 'active';
   const isAdmin = !!adminToken;
 
   return (
     <Routes>
       {/* Public */}
       <Route path="/"        element={<LandingPage />} />
-      <Route path="/features" element={<FeaturesPage />} />
       <Route path="/aeo-geo"  element={<AeoGeoPage />} />
-      <Route path="/auth"     element={isAuthenticated ? <Navigate to="/dashboard" replace /> : <AuthPage />} />
+      <Route path="/pricing"  element={<PricingPage />} />
+      <Route path="/contact"  element={<ContactPage />} />
+      {/* Only an ACTIVE (paid) account skips the auth page; pending-payment users
+          stay on /auth to complete checkout. */}
+      <Route path="/auth"     element={isAuthenticated && isActive ? <Navigate to="/dashboard" replace /> : <AuthPage />} />
 
-      {/* Client dashboard */}
-      <Route path="/dashboard" element={isAuthenticated ? <DashboardPage /> : <Navigate to="/auth" replace />} />
+      {/* Client dashboard — requires an active subscription */}
+      <Route path="/dashboard" element={isAuthenticated && isActive ? <DashboardPage /> : <Navigate to="/auth" replace />} />
 
       {/* GSC OAuth callback — must be public so Google can redirect here */}
       <Route path="/gsc/callback" element={<GscCallbackPage />} />

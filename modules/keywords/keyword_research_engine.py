@@ -252,7 +252,7 @@ def _autocomplete(query: str) -> list[str]:
             AUTOCOMPLETE_URL,
             params={"client": "firefox", "q": query, "hl": "en"},
             timeout=8,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; AISEO/1.0)"},
+            headers={"User-Agent": "Mozilla/5.0 (compatible; OPSYRA/1.0)"},
             follow_redirects=True,
         )
         if resp.status_code == 200:

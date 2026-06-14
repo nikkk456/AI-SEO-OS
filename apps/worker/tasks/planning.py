@@ -7,7 +7,6 @@ This is the final step in the Phase 3 pipeline chain.
 
 import uuid
 
-import redis as _redis_lib
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -16,8 +15,6 @@ from core.config import settings
 from core.logging import get_logger
 
 logger = get_logger(__name__)
-
-_LOCK_TTL = 600  # seconds — abandon lock if task hangs
 
 
 @celery_app.task(
@@ -30,12 +27,14 @@ def generate_content_plan(self, website_id: str) -> dict:
     Generate a sequenced weekly content publishing plan from detected gaps.
     Final step in the Phase 3 auto-chain.
     """
+    from apps.worker.pipeline_state import (
+        acquire_stage_lock, release_stage_lock, mark_stage,
+    )
+
     # Distributed lock — only one planning run per website at a time.
     # Prevents concurrent Phase 3 chains from overwriting each other's results.
-    r = _redis_lib.from_url(settings.redis_url)
-    lock_key = f"lock:planning:{website_id}"
-    acquired = r.set(lock_key, "1", nx=True, ex=_LOCK_TTL)
-    if not acquired:
+    lock_token = acquire_stage_lock(website_id, "planning")
+    if lock_token is None:
         logger.info(
             "Content plan already being generated — skipping duplicate",
             website_id=website_id,
@@ -51,6 +50,7 @@ def generate_content_plan(self, website_id: str) -> dict:
 
     logger.info("Starting content plan generation", website_id=website_id)
     engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
+    mark_stage(engine, website_id, "planning", "in_progress")
 
     try:
         wid = uuid.UUID(website_id)
@@ -135,6 +135,7 @@ def generate_content_plan(self, website_id: str) -> dict:
             website_id=website_id,
         )
 
+        mark_stage(engine, website_id, "planning", "completed")
         logger.info(
             "Phase 3 pipeline complete",
             website_id=website_id,
@@ -151,7 +152,10 @@ def generate_content_plan(self, website_id: str) -> dict:
         logger.error(
             "Content plan generation failed", website_id=website_id, error=str(exc)
         )
+        final = self.request.retries >= self.max_retries
+        mark_stage(engine, website_id, "planning",
+                   "failed" if final else "queued", error=str(exc))
         raise self.retry(exc=exc, countdown=60)
     finally:
+        release_stage_lock(website_id, "planning", lock_token)
         engine.dispose()
-        r.delete(lock_key)

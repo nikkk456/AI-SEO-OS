@@ -12,6 +12,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import bcrypt as _bcrypt_lib
@@ -22,8 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import settings
 from core.database import get_db
-from core.database.models import CrawlJob, CrawlStatus, User, Website
+from core.database.models import Subscription, User, Website
 from core.logging import get_logger
+from modules.billing import razorpay_client
 
 logger = get_logger(__name__)
 
@@ -55,6 +57,37 @@ def _make_token(user_id: str) -> str:
     return jwt.encode({"sub": user_id, "exp": exp}, settings.jwt_secret, algorithm=_ALGORITHM)
 
 
+async def _resolve_canonical_root(raw: str) -> tuple[str, str]:
+    """Return (root_url, domain) for the entered site, following the homepage
+    redirect once so e.g. `cricfight.in` is stored as its canonical host
+    `www.cricfight.in`. Storing the canonical host avoids the www<->non-www
+    crawl divergence at the source.
+
+    Best-effort: on any network failure/timeout we fall back to the entered host.
+    The crawler also handles redirects, so this is normalisation, not correctness —
+    signup must never hang on a slow site (hence the short timeout).
+    """
+    raw = (raw or "").strip()
+    if not raw.startswith(("http://", "https://")):
+        raw = "https://" + raw
+    parsed = urlparse(raw)
+    if not parsed.netloc:
+        return "", ""
+    fallback = (f"{parsed.scheme}://{parsed.netloc}", parsed.netloc)
+    try:
+        async with httpx.AsyncClient(
+            follow_redirects=True, timeout=5.0,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; SEO-OS/1.0)"},
+        ) as client:
+            resp = await client.get(fallback[0])
+            fp = urlparse(str(resp.url))
+            if fp.netloc:
+                return f"{fp.scheme}://{fp.netloc}", fp.netloc
+    except Exception:  # noqa: BLE001 — best-effort; fall back to entered host
+        pass
+    return fallback
+
+
 async def get_current_user(
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
     db: AsyncSession = Depends(get_db),
@@ -74,11 +107,72 @@ async def get_current_user(
     return user
 
 
+def require_feature(feature: str):
+    """Dependency factory: 403 unless the caller's tier unlocks `feature`.
+
+    Usage:  current_user: User = Depends(require_feature("ai_visibility"))
+    Feature keys + the tier ladder live in modules/billing/entitlements.py.
+
+    Admin tokens (role="admin", issued by the admin login) bypass the gate and
+    resolve to `None` — admin tooling reuses these client endpoints to inspect
+    any site, so it must not be tier-gated. Callers that need the user object
+    (e.g. ownership checks) must handle a `None` return as "admin, full access".
+    """
+    from modules.billing.entitlements import effective_tier, has_feature
+
+    async def _guard(
+        creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
+        db: AsyncSession = Depends(get_db),
+    ) -> User | None:
+        if not creds:
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        try:
+            payload = jwt.decode(creds.credentials, settings.jwt_secret, algorithms=[_ALGORITHM])
+        except JWTError:
+            raise HTTPException(status_code=401, detail="Invalid or expired token")
+
+        if payload.get("role") == "admin":
+            return None  # admin bypasses entitlement gates
+
+        user_id = payload.get("sub")
+        try:
+            user = (
+                await db.execute(select(User).where(User.id == uuid.UUID(user_id)))
+            ).scalar_one_or_none()
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=401, detail="Invalid token")
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+
+        if not has_feature(user, feature):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error": "upgrade_required",
+                    "feature": feature,
+                    "current_tier": effective_tier(user),
+                    "message": "Upgrade your plan to unlock this.",
+                },
+            )
+        return user
+
+    return _guard
+
+
 # ---------------------------------------------------------------------------
 # Schemas
 # ---------------------------------------------------------------------------
 
 class RegisterRequest(BaseModel):
+    company_name: str
+    email: str
+    password: str
+    website_url: str
+    plan_tier: str = "pro"          # starter | pro | agency
+    billing_period: str = "monthly"  # monthly | annual
+
+
+class RegisterFreeRequest(BaseModel):
     company_name: str
     email: str
     password: str
@@ -96,34 +190,59 @@ class LoginRequest(BaseModel):
 
 @router.post("/register", status_code=201)
 async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) -> dict:
-    """Create a new account, register the company website, and start crawling."""
+    """Create a paywalled account + Razorpay subscription.
+
+    The account starts in `pending_payment`: the website is registered but the
+    crawl is NOT started and the dashboard stays locked until the subscription
+    activates (POST /billing/verify or the Razorpay webhook). This enforces the
+    rule that no company is onboarded without paying.
+    """
+
+    tier = body.plan_tier.strip().lower()
+    period = body.billing_period.strip().lower()
+    if tier not in razorpay_client.VALID_TIERS:
+        raise HTTPException(status_code=422, detail="Invalid plan tier")
+    if period not in razorpay_client.VALID_PERIODS:
+        raise HTTPException(status_code=422, detail="Invalid billing period")
 
     # Unique email check
     existing = await db.execute(select(User).where(User.email == body.email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Email already registered")
 
-    # Parse website URL
-    raw = body.website_url.strip()
-    if not raw.startswith(("http://", "https://")):
-        raw = "https://" + raw
-    parsed = urlparse(raw)
-    domain = parsed.netloc
-    root_url = f"{parsed.scheme}://{parsed.netloc}"
-
+    # Resolve the canonical host (follows the homepage redirect once) so the
+    # stored domain matches what the crawler will actually crawl.
+    root_url, domain = await _resolve_canonical_root(body.website_url)
     if not domain:
         raise HTTPException(status_code=422, detail="Invalid website URL")
 
-    # Create user
+    # Create Razorpay subscription FIRST so a billing misconfig fails fast and we
+    # never persist a half-registered account.
+    try:
+        customer_id = razorpay_client.create_customer(body.company_name, body.email)
+        rzp_sub = razorpay_client.create_subscription(
+            tier, period, customer_id,
+            notes={"email": body.email, "company": body.company_name, "domain": domain},
+        )
+    except razorpay_client.BillingConfigError as exc:
+        logger.error("Razorpay not configured for register", error=str(exc))
+        raise HTTPException(status_code=503, detail="Payments are not available right now")
+    except Exception as exc:  # network / Razorpay API error
+        logger.error("Razorpay subscription create failed", error=str(exc))
+        raise HTTPException(status_code=502, detail="Could not start checkout. Please try again.")
+
+    # Create user (locked until payment)
     user = User(
         email=body.email,
         password_hash=_hash(body.password),
         company_name=body.company_name,
+        subscription_status="pending_payment",
+        plan_tier=tier,
     )
     db.add(user)
     await db.flush()  # get user.id
 
-    # Find or create website
+    # Find or claim website (no crawl yet)
     website_result = await db.execute(select(Website).where(Website.domain == domain))
     website = website_result.scalar_one_or_none()
 
@@ -138,55 +257,116 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
 
     await db.flush()  # get website.id
 
-    # Check if a completed crawl already exists — skip re-crawl if so
-    existing_job_result = await db.execute(
-        select(CrawlJob)
-        .where(CrawlJob.website_id == website.id, CrawlJob.status == CrawlStatus.COMPLETED)
-        .order_by(CrawlJob.created_at.desc())
-        .limit(1)
+    # Persist the subscription record (source of billing truth)
+    subscription = Subscription(
+        user_id=user.id,
+        plan_tier=tier,
+        billing_period=period,
+        razorpay_customer_id=customer_id,
+        razorpay_subscription_id=rzp_sub["id"],
+        status=rzp_sub.get("status", "created"),
+        short_url=rzp_sub.get("short_url"),
     )
-    existing_completed_job = existing_job_result.scalar_one_or_none()
-
-    if existing_completed_job:
-        await db.commit()
-        logger.info(
-            "User registered — crawl already complete, skipping re-crawl",
-            user_id=str(user.id),
-            website_id=str(website.id),
-        )
-        token = _make_token(str(user.id))
-        return {
-            "token": token,
-            "user": {"id": str(user.id), "email": user.email, "company_name": user.company_name},
-            "website_id": str(website.id),
-            "crawl_job_id": str(existing_completed_job.id),
-            "already_crawled": True,
-            "message": "Account created. Existing crawl data loaded.",
-        }
-
-    # No completed crawl — start a fresh one
-    crawl_job = CrawlJob(website_id=website.id, status=CrawlStatus.PENDING)
-    db.add(crawl_job)
+    db.add(subscription)
     await db.commit()
 
-    from apps.worker.tasks.crawl import start_crawl_job
-    start_crawl_job.delay(str(crawl_job.id), str(website.id), root_url)
-
     logger.info(
-        "User registered and crawl started",
+        "User registered (pending payment)",
         user_id=str(user.id),
         website_id=str(website.id),
         domain=domain,
+        subscription_id=rzp_sub["id"],
+        tier=tier,
+        period=period,
     )
 
     token = _make_token(str(user.id))
     return {
         "token": token,
-        "user": {"id": str(user.id), "email": user.email, "company_name": user.company_name},
+        "user": {
+            "id": str(user.id),
+            "email": user.email,
+            "company_name": user.company_name,
+            "subscription_status": user.subscription_status,
+            "plan_tier": user.plan_tier,
+        },
         "website_id": str(website.id),
-        "crawl_job_id": str(crawl_job.id),
-        "already_crawled": False,
-        "message": "Account created and crawl started.",
+        "subscription_id": rzp_sub["id"],
+        "razorpay_key_id": settings.razorpay_key_id,
+        "message": "Account created. Complete payment to activate.",
+    }
+
+
+@router.post("/register-free", status_code=201)
+async def register_free(body: RegisterFreeRequest, db: AsyncSession = Depends(get_db)) -> dict:
+    """Create a FREE account and immediately start a depth-capped crawl.
+
+    The freemium lead-magnet path: no Razorpay, no plan selection. The account
+    is active on the `free` tier — it gets the teaser audit (AEO + Citability
+    scores + top issues) and everything else is locked behind the Audit Unlock.
+    The pipeline stops after `analysis` (see apps/worker/pipeline_state.py), and
+    AI Visibility never runs for free accounts.
+    """
+    # Unique email check
+    existing = await db.execute(select(User).where(User.email == body.email))
+    if existing.scalar_one_or_none():
+        raise HTTPException(status_code=409, detail="Email already registered")
+
+    # Resolve the canonical host (follows the homepage redirect once).
+    root_url, domain = await _resolve_canonical_root(body.website_url)
+    if not domain:
+        raise HTTPException(status_code=422, detail="Invalid website URL")
+
+    # Free accounts are stored as active/free so they resolve to the free tier
+    # (subscription_status="active" is what entitlements treats as "granted").
+    user = User(
+        email=body.email,
+        password_hash=_hash(body.password),
+        company_name=body.company_name,
+        subscription_status="active",
+        plan_tier="free",
+    )
+    db.add(user)
+    await db.flush()  # get user.id
+
+    # Find or claim website
+    website_result = await db.execute(select(Website).where(Website.domain == domain))
+    website = website_result.scalar_one_or_none()
+    if website and website.user_id:
+        raise HTTPException(status_code=409, detail="This website is already registered by another account")
+    if website is None:
+        website = Website(domain=domain, root_url=root_url, user_id=user.id)
+        db.add(website)
+    else:
+        website.user_id = user.id
+    await db.flush()  # get website.id
+    await db.commit()
+
+    # Start the crawl immediately — depth-capped for free. Lazy import avoids the
+    # auth↔billing module cycle (billing imports get_current_user from here).
+    from apps.api.routes.billing import _start_crawl_if_needed
+    crawl_job_id = await _start_crawl_if_needed(
+        db, user.id, max_pages=settings.free_tier_max_pages
+    )
+
+    logger.info(
+        "Free account registered",
+        user_id=str(user.id), website_id=str(website.id), domain=domain,
+    )
+
+    token = _make_token(str(user.id))
+    return {
+        "token": token,
+        "user": {
+            "id": str(user.id),
+            "email": user.email,
+            "company_name": user.company_name,
+            "subscription_status": user.subscription_status,
+            "plan_tier": user.plan_tier,
+        },
+        "website_id": str(website.id),
+        "crawl_job_id": crawl_job_id,
+        "message": "Free audit started.",
     }
 
 
@@ -210,6 +390,8 @@ async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)) -> dict:
             "id": str(user.id),
             "email": user.email,
             "company_name": user.company_name,
+            "subscription_status": user.subscription_status,
+            "plan_tier": user.plan_tier,
         },
         "website_id": str(website_id) if website_id else None,
     }
@@ -231,6 +413,8 @@ async def me(
             "id": str(current_user.id),
             "email": current_user.email,
             "company_name": current_user.company_name,
+            "subscription_status": current_user.subscription_status,
+            "plan_tier": current_user.plan_tier,
         },
         "website_id": str(website_id) if website_id else None,
     }

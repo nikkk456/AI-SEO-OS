@@ -111,7 +111,7 @@ export default function LandingPage({ onGetStarted, onSignIn }: Props) {
         <nav style={{ position: 'sticky', top: 0, zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 40px', height: 60, background: 'rgba(8,8,8,.92)', backdropFilter: 'blur(10px)', borderBottom: '1px solid rgba(255,255,255,.06)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <div style={{ width: 18, height: 18, borderRadius: '50%', background: G, flexShrink: 0 }} />
-            <span style={{ fontWeight: 700, fontSize: 15, letterSpacing: '.5px' }}>AI_SEO_OS</span>
+            <span style={{ fontWeight: 700, fontSize: 15, letterSpacing: '.5px' }}>OPSYRA</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
             <button className="lp-nav-btn">Engine</button>
@@ -364,7 +364,7 @@ export default function LandingPage({ onGetStarted, onSignIn }: Props) {
         <footer style={{ borderTop: '1px solid rgba(255,255,255,.06)', padding: '22px 40px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <div style={{ width: 16, height: 16, borderRadius: '50%', background: G }} />
-            <span style={{ fontWeight: 700, fontSize: 14 }}>AI_SEO_OS</span>
+            <span style={{ fontWeight: 700, fontSize: 14 }}>OPSYRA</span>
           </div>
           <p style={{ color: '#1e1e1e', fontSize: 12, margin: 0 }}>
             Python · React · PostgreSQL + pgvector · Celery · Redis · OpenAI · Gemini · DataForSEO

@@ -3,6 +3,8 @@
  */
 import { useNavigate } from 'react-router-dom';
 import { ThemeToggle, shellTheme as T } from '../components/shell';
+import { BrandLogo } from '../components/BrandLogo';
+import { BrandWordmark } from '../components/BrandWordmark';
 
 export const G = '#00d97e'; // SVG presentation attribute only
 
@@ -84,7 +86,10 @@ export const SHARED_CSS = `
   .pg-faq:last-child { border-bottom: none; }
 `;
 
-export type ActiveNav = 'features' | 'aeo' | null;
+export type ActiveNav = 'aeo' | 'pricing' | 'contact' | null;
+
+/** Support email — shown on the contact page and linked from the footer. */
+export const SUPPORT_EMAIL = 'support@opsyra.in';
 
 /** Mono-spaced section label */
 export function SectionTag({ children }: { children: string }) {
@@ -101,23 +106,19 @@ export function PageNav({ active }: { active?: ActiveNav }) {
   return (
     <nav style={{ position: 'sticky', top: 0, zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 40px', height: 60, background: 'var(--lp-nav-bg)', backdropFilter: 'blur(12px)', borderBottom: `1px solid ${T.border}` }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={() => navigate('/')}>
-        <div style={{ width: 28, height: 28, borderRadius: 7, background: 'var(--lp-green-tint-md)', border: '1px solid var(--lp-green-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-            <path d="M7 1L13 4v6l-6 3L1 10V4L7 1z" stroke={G} strokeWidth="1.2" fill="rgba(0,217,126,.15)"/>
-            <path d="M7 1v12M1 4l6 3 6-3" stroke={G} strokeWidth="0.8" strokeOpacity=".55"/>
-          </svg>
-        </div>
-        <span style={{ fontWeight: 800, fontSize: 14, letterSpacing: '.5px' }}>AI_SEO_OS</span>
+        <BrandLogo size={28} />
+        <BrandWordmark size={16} />
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-        <button onClick={() => navigate('/features')} className={`pg-nav-btn${active === 'features' ? ' pg-nav-active' : ''}`}>Features</button>
         <button onClick={() => navigate('/aeo-geo')}   className={`pg-nav-btn${active === 'aeo' ? ' pg-nav-active' : ''}`}>AEO / GEO</button>
         <button onClick={() => navigate('/#roadmap')}  className="pg-nav-btn">Roadmap</button>
+        <button onClick={() => navigate('/pricing')}   className={`pg-nav-btn${active === 'pricing' ? ' pg-nav-active' : ''}`}>Pricing</button>
+        <button onClick={() => navigate('/contact')}   className={`pg-nav-btn${active === 'contact' ? ' pg-nav-active' : ''}`}>Contact</button>
         <div style={{ width: 1, height: 20, background: T.border, margin: '0 10px' }} />
         <ThemeToggle />
         <button onClick={() => navigate('/auth')} className="pg-ghost" style={{ padding: '7px 16px', fontSize: 13, borderRadius: 8, marginLeft: 6 }}>Sign In</button>
-        <button onClick={() => navigate('/auth')} className="pg-cta"   style={{ padding: '8px 20px', fontSize: 13, borderRadius: 8, marginLeft: 6 }}>Start Free Audit</button>
+        <button onClick={() => navigate('/auth')} className="pg-cta"   style={{ padding: '8px 20px', fontSize: 13, borderRadius: 8, marginLeft: 6 }}>Get Started</button>
       </div>
     </nav>
   );
@@ -133,12 +134,8 @@ export function PageFooter() {
 
           <div style={{ maxWidth: 260 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer' }} onClick={() => navigate('/')}>
-              <div style={{ width: 24, height: 24, borderRadius: 6, background: 'var(--lp-green-tint-md)', border: '1px solid var(--lp-green-border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <svg width="12" height="12" viewBox="0 0 14 14" fill="none">
-                  <path d="M7 1L13 4v6l-6 3L1 10V4L7 1z" stroke={G} strokeWidth="1.3" fill="rgba(0,217,126,.15)"/>
-                </svg>
-              </div>
-              <span style={{ fontWeight: 800, fontSize: 13 }}>AI_SEO_OS</span>
+              <BrandLogo size={24} />
+              <BrandWordmark size={14} />
             </div>
             <p style={{ fontSize: 12, color: T.textMuted, margin: 0, lineHeight: 1.75 }}>
               AI-driven SEO intelligence for the answer engine era. Built for founders, agencies, and content teams.
@@ -149,9 +146,8 @@ export function PageFooter() {
             <div>
               <div style={{ fontSize: 10, fontWeight: 700, color: T.textMuted, letterSpacing: '.1em', marginBottom: 16 }}>PRODUCT</div>
               {[
-                { label: 'Features',        path: '/features' },
                 { label: 'AEO / GEO',       path: '/aeo-geo' },
-                { label: 'Content Roadmap', path: '/features' },
+                { label: 'Pricing',         path: '/pricing' },
                 { label: 'Zone Matrix',     path: '/aeo-geo' },
               ].map(l => (
                 <div key={l.label} onClick={() => navigate(l.path)} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, cursor: 'pointer' }}>{l.label}</div>
@@ -161,16 +157,21 @@ export function PageFooter() {
               <div style={{ fontSize: 10, fontWeight: 700, color: T.textMuted, letterSpacing: '.1em', marginBottom: 16 }}>ACCOUNT</div>
               {[
                 { label: 'Sign In',         path: '/auth' },
-                { label: 'Start Free Audit', path: '/auth' },
+                { label: 'Get Started', path: '/auth' },
               ].map(l => (
                 <div key={l.label} onClick={() => navigate(l.path)} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, cursor: 'pointer' }}>{l.label}</div>
               ))}
+            </div>
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 700, color: T.textMuted, letterSpacing: '.1em', marginBottom: 16 }}>COMPANY</div>
+              <div onClick={() => navigate('/contact')} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, cursor: 'pointer' }}>Contact</div>
+              <a href={`mailto:${SUPPORT_EMAIL}`} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, display: 'block', textDecoration: 'none' }}>{SUPPORT_EMAIL}</a>
             </div>
           </div>
         </div>
 
         <div style={{ borderTop: `1px solid ${T.border}`, paddingTop: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <p style={{ fontSize: 11, color: T.textFaint, margin: 0 }}>© 2026 AI SEO OS. All rights reserved.</p>
+          <p style={{ fontSize: 11, color: T.textFaint, margin: 0 }}>© 2026 OPSYRA. All rights reserved.</p>
           <p style={{ fontSize: 11, color: T.textFaint, margin: 0 }}>Built for the AI search era.</p>
         </div>
       </div>

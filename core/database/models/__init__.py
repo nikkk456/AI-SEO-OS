@@ -1,4 +1,5 @@
 from core.database.models.user import User
+from core.database.models.subscription import Subscription, PaymentEvent
 from core.database.models.website import Website
 from core.database.models.crawl_job import CrawlJob, CrawlStatus
 from core.database.models.page import Page, PageStatus
@@ -29,9 +30,26 @@ from core.database.models.content_calendar_item import ContentCalendarItem
 from core.database.models.page_restructure import PageRestructure
 from core.database.models.competitor_gap_analysis import CompetitorGapAnalysis
 
+# AI Visibility tracker (measured citations)
+from core.database.models.ai_visibility import (
+    AIVisibilityQuery,
+    AIVisibilityRun,
+    AIVisibilityResult,
+)
+
+# Pipeline stage tracking (onboarding loader / auto-chain dedupe)
+from core.database.models.pipeline_run import (
+    PipelineRun,
+    PIPELINE_STAGES,
+    DONE_STATUSES,
+)
+
 __all__ = [
     # Auth
     "User",
+    # Billing
+    "Subscription",
+    "PaymentEvent",
     # Phase 1 & 2
     "Website",
     "CrawlJob",
@@ -63,4 +81,12 @@ __all__ = [
     "ContentCalendarItem",
     "PageRestructure",
     "CompetitorGapAnalysis",
+    # AI Visibility tracker
+    "AIVisibilityQuery",
+    "AIVisibilityRun",
+    "AIVisibilityResult",
+    # Pipeline stage tracking
+    "PipelineRun",
+    "PIPELINE_STAGES",
+    "DONE_STATUSES",
 ]
