@@ -16,6 +16,7 @@
  * All sections gracefully degrade when their backing data is absent.
  */
 import { useState } from 'react';
+import { Bot } from 'lucide-react';
 import type { AiReadinessData, GscCtrCitabilityRow } from '../../../lib/api';
 import { Card, SectionHeader } from './_primitives';
 
@@ -30,9 +31,11 @@ interface Props {
   websiteId: string | null;
   onRefresh: () => void;
   gscCtrCitability?: GscCtrCitabilityRow[];
+  /** Present only for capped tiers — shows the "restructure more pages" CTA. */
+  onUpgrade?: () => void;
 }
 
-export function AiReadinessTab({ aiReadiness, onRefresh, gscCtrCitability = [] }: Props) {
+export function AiReadinessTab({ aiReadiness, onRefresh, gscCtrCitability = [], onUpgrade }: Props) {
   // Deep-link state: Action Plan rows request a page open + scroll in Page Health.
   const [expandPageId, setExpandPageId] = useState<string | null>(null);
   const [expandTick, setExpandTick] = useState(0);
@@ -49,7 +52,7 @@ export function AiReadinessTab({ aiReadiness, onRefresh, gscCtrCitability = [] }
         border: '1px solid var(--surface-border)',
         borderRadius: 14,
       }}>
-        <div style={{ fontSize: 40, marginBottom: 14 }}>🤖</div>
+        <Bot size={40} strokeWidth={1.5} style={{ marginBottom: 14, color: 'var(--text-muted)' }} />
         <h3 style={{ margin: '0 0 10px', fontSize: 20, fontWeight: 700, color: 'var(--text-strong)' }}>
           AEO Audit
         </h3>
@@ -89,6 +92,8 @@ export function AiReadinessTab({ aiReadiness, onRefresh, gscCtrCitability = [] }
         excludedSummary={aiReadiness.excluded_summary}
         expandPageId={expandPageId}
         expandTick={expandTick}
+        restructureQuota={aiReadiness.restructure_quota}
+        onUpgrade={onUpgrade}
       />
 
       {zc && zc.computed && (

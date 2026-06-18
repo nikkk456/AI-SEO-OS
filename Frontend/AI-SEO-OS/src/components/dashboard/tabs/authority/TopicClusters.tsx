@@ -14,6 +14,7 @@
 import { useState } from 'react';
 import type { AuthorityData, AuthorityScore } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
+import { UpgradeCallout } from '../../UpgradeCallout';
 
 /** How many subtopic chips to show before collapsing the rest behind a toggle. */
 const SUBTOPIC_COLLAPSE_AT = 3;
@@ -26,6 +27,8 @@ interface Props {
    * admin dashboard renders the full list via its own component.
    */
   maxClusters?: number;
+  /** Present only for capped tiers — shows the "unlock all clusters" CTA. */
+  onUpgrade?: () => void;
 }
 
 const ZONE_META: Record<'A' | 'B' | 'C' | 'D', { color: string; bg: string; border: string; label: string }> = {
@@ -41,7 +44,7 @@ const POTENTIAL_META: Record<string, { fg: string; bg: string }> = {
   low:    { fg: 'var(--accent-danger-text)',  bg: 'var(--accent-danger-pill-bg)' },
 };
 
-export function TopicClusters({ authority, maxClusters }: Props) {
+export function TopicClusters({ authority, maxClusters, onUpgrade }: Props) {
   const ref = useFadeIn(240);
   const zonesAvailable = !!authority.zone_matrix?.computed;
 
@@ -98,6 +101,16 @@ export function TopicClusters({ authority, maxClusters }: Props) {
       } as React.CSSProperties}>
         {visible.map(score => <TopicClusterCard key={score.topic_name} score={score} />)}
       </div>
+
+      {capped && onUpgrade && (
+        <div style={{ marginTop: 14 }}>
+          <UpgradeCallout
+            onUpgrade={onUpgrade}
+            title={`${hiddenCount} more topic ${hiddenCount === 1 ? 'cluster is' : 'clusters are'} mapped on your site`}
+            subtitle="Your plan shows your top-priority clusters only. Upgrade your plan to see every topic cluster, its zone and its full action plan."
+          />
+        </div>
+      )}
     </div>
   );
 }

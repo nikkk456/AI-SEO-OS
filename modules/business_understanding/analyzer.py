@@ -125,10 +125,12 @@ class BusinessAnalyzer:
         context_parts = []
         total_chars = 0
         for page in key_pages:
-            text = page.get("extracted_text", "")
-            title = page.get("title", "Unknown")
-            url = page.get("url", "")
-            classification = page.get("page_classification", "unknown")
+            text = page.get("extracted_text") or ""
+            title = page.get("title") or "Unknown"
+            url = page.get("url") or ""
+            classification = page.get("page_classification") or "unknown"
+            if not text:
+                continue
 
             section = f"""--- PAGE: {title} ---
 URL: {url}
@@ -143,6 +145,12 @@ Content:
             total_chars += len(section)
 
         combined = "\n\n".join(context_parts)
+
+        if not combined.strip():
+            logger.warning(
+                "No usable page text for business analysis (site may be blocking the crawler)"
+            )
+            return {}
 
         prompt = f"""Analyze the following web pages from a single website and build a comprehensive business profile.
 

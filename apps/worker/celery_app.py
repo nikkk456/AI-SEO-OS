@@ -41,6 +41,13 @@ celery_app.conf.update(
             "task": "apps.worker.tasks.ai_visibility.run_all_ai_visibility",
             "schedule": crontab(hour=5, minute=0, day_of_week=1),
         },
+        # Every 10 minutes — retry cancelling any superseded subscription whose
+        # cancellation wasn't confirmed at Razorpay (prevents double-billing after
+        # an upgrade). Cheap no-op when nothing is flagged.
+        "reconcile-cancellations": {
+            "task": "apps.worker.tasks.billing_reconcile.reconcile_pending_cancellations",
+            "schedule": crontab(minute="*/10"),
+        },
     },
     task_routes={
         # Phase 1
@@ -61,6 +68,7 @@ celery_app.conf.update(
         "apps.worker.tasks.draft_generation.*": {"queue": "strategy"},
         "apps.worker.tasks.page_restructure.*": {"queue": "strategy"},
         "apps.worker.tasks.ai_visibility.*": {"queue": "strategy"},
+        "apps.worker.tasks.billing_reconcile.*": {"queue": "strategy"},
     },
 )
 
@@ -83,4 +91,5 @@ celery_app.conf.include = [
     "apps.worker.tasks.draft_generation",
     "apps.worker.tasks.page_restructure",
     "apps.worker.tasks.ai_visibility",
+    "apps.worker.tasks.billing_reconcile",
 ]

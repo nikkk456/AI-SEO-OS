@@ -3,14 +3,14 @@
  *
  * 4-tile coverage summary, then collapsed-by-default disclosures:
  *   - "Schema code" : priority pages with copy-paste JSON-LD.
- *   - "Trust signal details" : the raw E-E-A-T ✓/✕ signal breakdown.
+ *   - "Trust signal details" : the raw E-E-A-T pass/fail signal breakdown.
  *
  * The plain-English, client-facing version of these fixes already lives in the
  * Action Plan and Page Health sections — this is the raw reference for whoever
  * manages the site.
  */
 import { useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Check, X } from 'lucide-react';
 import type { SchemaAuditReport, EEATReport } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
 import { signalLabel } from './readinessScore';
@@ -214,8 +214,9 @@ export function SchemaSection({ schemaAudit, eeat }: Props) {
                     backgroundColor: pts > 0 ? 'var(--accent-success-bg)' : 'var(--accent-danger-bg)',
                     border: `1px solid ${pts > 0 ? 'var(--accent-success-border)' : 'var(--accent-danger-border)'}`,
                     color: pts > 0 ? 'var(--accent-success-text)' : 'var(--accent-danger-text)',
+                    display: 'inline-flex', alignItems: 'center', gap: 4,
                   }}>
-                    {pts > 0 ? '✓' : '✕'} {signalLabel(key)}
+                    {pts > 0 ? <Check size={12} /> : <X size={12} />} {signalLabel(key)}
                   </span>
                 ))}
               </div>
@@ -426,8 +427,8 @@ function SignalGuideCard({ guide, status }: { guide: SignalGuide; status: 'pass'
   const [open, setOpen] = useState(status === 'fail');
 
   const accent = status === 'pass'
-    ? { bg: 'var(--accent-success-bg)', border: 'var(--accent-success-border)', text: 'var(--accent-success-text)', icon: '✓' }
-    : { bg: 'var(--accent-danger-bg)', border: 'var(--accent-danger-border)', text: 'var(--accent-danger-text)', icon: '✕' };
+    ? { bg: 'var(--accent-success-bg)', border: 'var(--accent-success-border)', text: 'var(--accent-success-text)', Icon: Check }
+    : { bg: 'var(--accent-danger-bg)', border: 'var(--accent-danger-border)', text: 'var(--accent-danger-text)', Icon: X };
 
   return (
     <div style={{
@@ -444,8 +445,8 @@ function SignalGuideCard({ guide, status }: { guide: SignalGuide; status: 'pass'
           border: 'none', cursor: 'pointer', textAlign: 'left',
         }}
       >
-        <span style={{ fontSize: 12, fontWeight: 700, color: accent.text, flexShrink: 0 }}>
-          {accent.icon}
+        <span style={{ display: 'inline-flex', color: accent.text, flexShrink: 0 }}>
+          <accent.Icon size={14} strokeWidth={2.5} />
         </span>
         <span style={{ flex: 1, fontSize: 13, fontWeight: 600, color: 'var(--text-strong)' }}>
           {guide.label}
@@ -571,9 +572,10 @@ function CodeBlock({ block }: { block: NonNullable<SchemaAuditReport['priority_p
             color: '#fff', border: 'none', borderRadius: 5,
             cursor: 'pointer', fontWeight: 600,
             transition: 'background-color 0.2s',
+            display: 'inline-flex', alignItems: 'center', gap: 4,
           }}
         >
-          {copied ? '✓ Copied' : 'Copy'}
+          {copied ? <><Check size={12} /> Copied</> : 'Copy'}
         </button>
       </div>
       <pre style={{

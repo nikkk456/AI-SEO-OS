@@ -11,8 +11,8 @@
  * (fired from the Action Plan "Fix these first" rows).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Check } from 'lucide-react';
-import type { CitabilityPage, ExcludedSummary } from '../../../../lib/api';
+import { ChevronDown, Check, X, Circle } from 'lucide-react';
+import type { CitabilityPage, ExcludedSummary, RestructureQuota } from '../../../../lib/api';
 import { SectionHeader, useFadeIn } from '../_primitives';
 import { scoreColor, scoreBg } from './ReadinessHero';
 import { queryTypeLabel } from './readinessScore';
@@ -35,6 +35,10 @@ interface Props {
   expandPageId?: string | null;
   /** Bumped each time a deep-link is requested, so repeat clicks re-trigger. */
   expandTick?: number;
+  /** Per-tier restructure cap. Absent → treat as unlimited. */
+  restructureQuota?: RestructureQuota;
+  /** Present only for capped tiers — shows the "restructure more pages" CTA. */
+  onUpgrade?: () => void;
 }
 
 const BAND_META: Record<string, { fg: string; bg: string; border: string; label: string; meaning: string }> = {
@@ -108,7 +112,7 @@ const FIX_AREA_LABELS: Record<string, string> = {
   comparison:     'Comparison',
 };
 
-export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expandPageId, expandTick }: Props) {
+export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expandPageId, expandTick, restructureQuota, onUpgrade }: Props) {
   const ref = useFadeIn(160);
   // Generation (restructure) is a subscription feature — the Audit-Unlock tier is
   // diagnosis-only, so hide the Restructure button for non-generation tiers.
@@ -117,6 +121,18 @@ export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expa
   const [expanded, setExpanded] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState<Record<string, boolean>>({});
   const [restructuringPage, setRestructuringPage] = useState<{ id: string; title: string } | null>(null);
+  // Pages restructured server-side (count toward the cap) plus any opened this
+  // session, so the limit reflects immediately without a refetch. The backend is
+  // the real guard — this only governs which buttons are enabled.
+  const [sessionRestructured, setSessionRestructured] = useState<Set<string>>(new Set());
+  const restructureLimit = restructureQuota?.limit ?? null;  // null = unlimited
+  const usedIds = useMemo(() => {
+    const s = new Set(restructureQuota?.page_ids ?? []);
+    sessionRestructured.forEach(id => s.add(id));
+    return s;
+  }, [restructureQuota, sessionRestructured]);
+  const restructureCapReached =
+    restructureLimit != null && usedIds.size >= restructureLimit;
   const [includeUtility, setIncludeUtility] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -197,6 +213,43 @@ export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expa
             .map(([key, n]) => `${n} ${excludedSummary.labels[key] ?? key}`)
             .join(' · ')}
           . Excluded pages don’t affect your score.
+        </div>
+      )}
+
+      {/* Restructure quota note — only when the tier is capped (Agency unlimited). */}
+      {canGenerate && restructureLimit != null && (
+        <div style={{
+          marginTop: 10, fontSize: 11.5, lineHeight: 1.6,
+          padding: '8px 12px', borderRadius: 8,
+          display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
+          background: restructureCapReached ? 'var(--accent-warning-bg)' : 'var(--surface-mute)',
+          border: `1px solid ${restructureCapReached ? 'var(--accent-warning-border)' : 'var(--surface-border)'}`,
+          color: restructureCapReached ? 'var(--accent-warning-text)' : 'var(--text-muted)',
+        }}>
+          <span style={{ flex: 1, minWidth: 200 }}>
+            {restructureCapReached ? (
+              <><b>Restructure limit reached</b> — your plan includes {restructureLimit} page
+              restructure{restructureLimit === 1 ? '' : 's'} ({usedIds.size} used). Other pages are
+              read-only. Upgrade your plan to restructure more pages.</>
+            ) : (
+              <>Page restructure: <b style={{ color: 'var(--text-strong)' }}>{usedIds.size} of {restructureLimit}</b> used on your plan.</>
+            )}
+          </span>
+          {restructureCapReached && onUpgrade && (
+            <button
+              type="button"
+              onClick={onUpgrade}
+              onMouseEnter={e => { e.currentTarget.style.opacity = '0.9'; }}
+              onMouseLeave={e => { e.currentTarget.style.opacity = '1'; }}
+              style={{
+                flexShrink: 0, padding: '6px 14px', fontSize: 11.5, fontWeight: 750,
+                background: 'var(--shell-green)', color: 'var(--shell-bg)',
+                border: 'none', borderRadius: 8, cursor: 'pointer', transition: 'opacity 0.15s',
+              }}
+            >
+              Upgrade plan
+            </button>
+          )}
         </div>
       )}
 
@@ -323,25 +376,42 @@ export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expa
                   </div>
 
                   {/* Restructure button — only on top-10 priority view, only for
-                      pages below 80, and only for plans that include generation. */}
+                      pages below 80, and only for plans that include generation.
+                      Once the tier's restructure cap is reached, pages that aren't
+                      already restructured become read-only (locked button). */}
                   {!showAll && page.citability_score < 80 && canGenerate && (
-                    <button
-                      onClick={e => {
-                        e.stopPropagation();
-                        setRestructuringPage({ id: page.page_id, title: page.title || page.url });
-                      }}
-                      title="AI restructure this page for citation"
-                      onMouseEnter={e => { e.currentTarget.style.opacity = '0.88'; }}
-                      onMouseLeave={e => { e.currentTarget.style.opacity = '1'; }}
-                      style={{
-                        padding: '6px 14px', fontSize: 11, fontWeight: 700, flexShrink: 0,
-                        background: 'var(--shell-green)', color: '#000',
-                        border: 'none', borderRadius: 8, cursor: 'pointer',
-                        letterSpacing: '-0.01em', transition: 'opacity 0.15s',
-                      }}
-                    >
-                      Restructure
-                    </button>
+                    restructureCapReached && !usedIds.has(page.page_id) ? (
+                      <span
+                        title={`Your plan allows ${restructureLimit} page restructure${restructureLimit === 1 ? '' : 's'}. Upgrade to restructure more.`}
+                        style={{
+                          padding: '6px 12px', fontSize: 11, fontWeight: 700, flexShrink: 0,
+                          background: 'var(--surface-mute)', color: 'var(--text-faint)',
+                          border: '1px solid var(--surface-border)', borderRadius: 8,
+                          letterSpacing: '-0.01em', whiteSpace: 'nowrap', cursor: 'not-allowed',
+                        }}
+                      >
+                        Read-only
+                      </span>
+                    ) : (
+                      <button
+                        onClick={e => {
+                          e.stopPropagation();
+                          setSessionRestructured(prev => new Set(prev).add(page.page_id));
+                          setRestructuringPage({ id: page.page_id, title: page.title || page.url });
+                        }}
+                        title="AI restructure this page for citation"
+                        onMouseEnter={e => { e.currentTarget.style.opacity = '0.88'; }}
+                        onMouseLeave={e => { e.currentTarget.style.opacity = '1'; }}
+                        style={{
+                          padding: '6px 14px', fontSize: 11, fontWeight: 700, flexShrink: 0,
+                          background: 'var(--shell-green)', color: '#000',
+                          border: 'none', borderRadius: 8, cursor: 'pointer',
+                          letterSpacing: '-0.01em', transition: 'opacity 0.15s',
+                        }}
+                      >
+                        Restructure
+                      </button>
+                    )
                   )}
 
                   {/* Expand chevron */}
@@ -407,7 +477,7 @@ export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expa
                             display: 'flex', alignItems: 'flex-start', gap: 8,
                             fontSize: 12, color: 'var(--text-default)', lineHeight: 1.5,
                           }}>
-                            <span style={{ color: 'var(--accent-danger-text)', fontWeight: 700, flexShrink: 0 }}>✕</span>
+                            <X size={14} style={{ color: 'var(--accent-danger-text)', flexShrink: 0, marginTop: 2 }} />
                             <span>{m}</span>
                           </div>
                         ))}
@@ -520,10 +590,10 @@ export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expa
                         {Object.entries(page.citability_breakdown).map(([key, pts]) => (
                           <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
                             <span style={{
-                              width: 16, fontWeight: 700,
+                              width: 16, display: 'inline-flex', alignItems: 'center',
                               color: pts > 0 ? 'var(--accent-success-text)' : 'var(--surface-border)',
                             }}>
-                              {pts > 0 ? '✓' : '○'}
+                              {pts > 0 ? <Check size={13} strokeWidth={3} /> : <Circle size={11} />}
                             </span>
                             <span style={{ flex: 1, color: pts > 0 ? 'var(--text-strong)' : 'var(--text-faint)' }}>
                               {BREAKDOWN_LABELS[key] ?? key}

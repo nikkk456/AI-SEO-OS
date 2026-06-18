@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Lock } from 'lucide-react';
 
 /**
  * Wraps locked content: renders the real children blurred + non-interactive
@@ -76,7 +77,7 @@ export function PremiumBlur({
             background: 'var(--premium-badge-bg)',
           }}
         >
-          <span aria-hidden>🔒</span>
+          <Lock size={11} aria-hidden style={{ marginRight: 1, verticalAlign: -1 }} />
           {badge}
         </div>
         <div style={{ fontSize: 19, fontWeight: 750, color: 'var(--shell-text-strong)', maxWidth: 420 }}>

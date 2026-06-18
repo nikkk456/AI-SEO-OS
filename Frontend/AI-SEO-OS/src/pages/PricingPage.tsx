@@ -3,8 +3,139 @@ import { useNavigate } from 'react-router-dom';
 import { shellTheme as T } from '../components/shell';
 import { SHARED_CSS, SectionTag, PageNav, PageFooter } from './_shared';
 import { Reveal, REVEAL_CSS } from '../lib/anim';
-import { PLAN_TIERS as TIERS } from '../lib/plans';
-import { Check, Minus, ChevronDown, ArrowRight } from 'lucide-react';
+import { PLAN_TIERS } from '../lib/plans';
+import { Check, Minus, ChevronDown, ArrowRight, Lock, BarChart2 } from 'lucide-react';
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Data
+   ───────────────────────────────────────────────────────────────────────── */
+
+/** Concise highlights shown on the always-on free banner */
+const FREE_HIGHLIGHTS = [
+  'Overview dashboard',
+  'AI Citability Score',
+  'AEO teaser audit',
+  'Top 5 pages to fix',
+];
+
+/** Audit-only plans — one-time monthly fee, no ongoing subscription */
+const AUDIT_PLANS = [
+  {
+    id: 'audit',
+    name: 'OPSYRA Audit',
+    tagline: 'Full diagnostic — every page scored, every gap mapped, citations tracked.',
+    price: 1999,
+    featured: false,
+    bullets: [
+      'Site Crawl — up to 500 pages',
+      'Per-page Citability Score',
+      'AEO, E-E-A-T & Zone Matrix',
+      'Citation Gap Detection',
+      'AI Visibility Tracking',
+      'Export Report — PDF & CSV',
+    ],
+    cta: 'Start Audit',
+  },
+  {
+    id: 'growth_audit',
+    name: 'OPSYRA Growth',
+    tagline: 'Full diagnostic + keyword intelligence, gap analysis & fix recommendations.',
+    price: 3999,
+    featured: true,
+    bullets: [
+      'Everything in OPSYRA Audit',
+      'Keyword Engine',
+      'Topical Authority mapping',
+      'Gap Detection',
+      'Internal Link Suggestion',
+      'Weekly Roadmap',
+      'Page Fix Recommendations',
+      'Re-audit — 1 time included',
+    ],
+    cta: 'Start Growth',
+  },
+] as const;
+
+/** Subscription plans from shared plans.ts — ongoing platform access */
+const SUB_TIERS = PLAN_TIERS.filter(t => ['starter', 'pro', 'agency'].includes(t.id));
+
+/** Audit-vs-free comparison table */
+const AUDIT_TABLE: { group?: string; label?: string; values?: (string | boolean)[] }[] = [
+  { group: 'Diagnosis' },
+  { label: 'Pages analysed',              values: ['Limited',       '500',   '500'] },
+  { label: 'AEO Score (E-E-A-T)',         values: ['Overview only', true,    true] },
+  { label: 'Citability Score',            values: ['Overview only', true,    true] },
+  { label: 'Zone Matrix classification',  values: [false,           true,    true] },
+  { label: 'Citation Gap Detection',      values: [false,           true,    true] },
+  { label: 'AI Visibility Tracking',      values: [false,           true,    true] },
+  { label: 'Report Export (PDF + CSV)',   values: [false,           true,    true] },
+  { group: 'Intelligence' },
+  { label: 'Keyword Engine',              values: [false,           false,   true] },
+  { label: 'Topical Authority mapping',   values: [false,           false,   true] },
+  { label: 'Gap Detection',               values: [false,           false,   true] },
+  { label: 'Internal Link Suggestion',    values: [false,           false,   true] },
+  { label: 'Weekly Roadmap',              values: [false,           false,   true] },
+  { label: 'Page Fix Recommendations',    values: [false,           false,   true] },
+  { label: 'Re-audit',                    values: [false,           false,   '1× included'] },
+];
+
+/** Subscription comparison table */
+const SUB_TABLE: { group?: string; label?: string; values?: (string | boolean)[] }[] = [
+  { group: 'Core Audit' },
+  { label: 'Websites tracked',            values: ['1',    '3',    '10'] },
+  { label: 'Pages crawled per site',      values: ['500',  '1,500','2,000'] },
+  { label: 'Recrawl cadence',             values: ['30 days','14 days','7 days'] },
+  { label: 'Manual re-crawls per site',   values: ['—',    '1',    'Unlimited'] },
+  { label: 'Citability scoring (0–100)',  values: [true,   true,   true] },
+  { label: 'E-E-A-T signal audit',        values: [true,   true,   true] },
+  { label: 'Zone Matrix classification',  values: [true,   true,   true] },
+  { group: 'Content' },
+  { label: 'AI articles per month',       values: ['5',    '20',   'Unlimited'] },
+  { label: 'Content gap analysis',        values: [true,   true,   true] },
+  { label: 'SEO strategy engine',         values: [false,  true,   true] },
+  { label: 'Custom content briefs',       values: [false,  false,  true] },
+  { group: 'AI Visibility' },
+  { label: 'Engines tracked',             values: ['2',    '3',    '3'] },
+  { label: 'Weekly citation tracking',    values: [true,   true,   true] },
+  { group: 'Support' },
+  { label: 'Support type',               values: ['Email','Priority email','Dedicated'] },
+  { label: 'API access',                 values: [false,  false,  true] },
+];
+
+const FAQS = [
+  {
+    q: 'Is there a completely free option?',
+    a: 'Yes. Signing up is always free — no credit card required. You get access to the Overview dashboard (executive summary, needs-attention widget, AI Citability Score overview) and the top 5 pages to fix. To unlock the full audit report, pick one of the Audit Plans.',
+  },
+  {
+    q: 'What is the difference between Audit Plans and Subscription Plans?',
+    a: 'Audit Plans (OPSYRA Audit & Growth) are monthly diagnostic tools — you pay for a report, not ongoing access. Subscription Plans give you continuous access to the full platform: automatic recrawls, strategy engine, content generation, and AI Visibility tracking month after month.',
+  },
+  {
+    q: 'What counts as a "page crawled"?',
+    a: 'Any unique URL that our crawler fetches and analyses from your domain. Redirects, pagination duplicates, and external pages do not count toward your limit.',
+  },
+  {
+    q: 'Can I change plans later?',
+    a: 'You can upgrade or downgrade at any time. Upgrades take effect immediately; downgrades take effect at the next billing cycle.',
+  },
+  {
+    q: 'What happens if I exceed my page or article limit?',
+    a: "We won't cut you off mid-audit. We'll notify you when you approach your limit and give you the option to upgrade. No surprise charges.",
+  },
+  {
+    q: 'Which AI engines does "AI Visibility" track?',
+    a: 'We track Perplexity Sonar, Google Gemini (grounded search), and OpenAI Search. The Starter plan includes 2 engines; Pro and Agency include all three.',
+  },
+  {
+    q: 'How does the automatic recrawl work?',
+    a: 'On your configured cadence (30, 14, or 7 days) we re-crawl your site, re-score all pages, and update your gap analysis and strategy automatically. Pro includes 1 on-demand manual re-crawl per site; Agency includes unlimited manual re-crawls.',
+  },
+  {
+    q: 'Do you offer refunds?',
+    a: 'If you are not satisfied within the first 14 days of any paid plan, contact us and we will issue a full refund — no questions asked.',
+  },
+];
 
 /* ─────────────────────────────────────────────────────────────────────────
    Styles
@@ -21,7 +152,7 @@ const CSS = `
   }
   .pr-mono { font-family: 'JetBrains Mono', monospace; }
 
-  /* ── Landing-page vars reused here ─────────────────────────────────── */
+  /* ── Design tokens ─────────────────────────────────────────────── */
   :root {
     --lx-bg:           #050608;
     --lx-bg-alt:       #08090c;
@@ -116,7 +247,6 @@ const CSS = `
   }
   :root[data-theme="light"] .pr-toggle-btn.active { color: #fff; }
 
-  /* Save badge — always outside the toggle, always visible */
   .pr-save-chip {
     display: inline-flex; align-items: center; gap: 5px;
     padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 700;
@@ -126,9 +256,65 @@ const CSS = `
     transition: opacity .2s;
   }
 
+  /* ── Master track switcher ──────────────────────────────────────── */
+  .pr-track-switch {
+    display: inline-flex; align-items: stretch; position: relative;
+    background: var(--lx-chip-bg); border: 1px solid var(--lx-card-border);
+    border-radius: 16px; padding: 6px; gap: 4px;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+  .pr-track-btn {
+    position: relative; z-index: 1;
+    display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px;
+    padding: 12px 26px; border-radius: 11px; border: none; cursor: pointer;
+    background: transparent; font-family: 'Space Grotesk', inherit; text-align: left;
+    transition: all .24s cubic-bezier(.16,1,.3,1);
+  }
+  .pr-track-btn .pr-track-btn-title {
+    font-size: 14.5px; font-weight: 700; color: var(--shell-text-muted);
+    transition: color .2s; display: flex; align-items: center; gap: 8px;
+  }
+  .pr-track-btn .pr-track-btn-sub {
+    font-size: 11px; color: var(--shell-text-faint); transition: color .2s;
+  }
+  .pr-track-btn.active {
+    background: var(--lx-card-bg);
+    box-shadow: 0 0 0 1px var(--lx-green-border), 0 6px 20px rgba(0,0,0,.25);
+  }
+  :root[data-theme="light"] .pr-track-btn.active {
+    background: #fff; box-shadow: 0 0 0 1px var(--lx-green-border), 0 4px 14px rgba(15,23,42,.08);
+  }
+  .pr-track-btn.active .pr-track-btn-title { color: var(--shell-text-strong); }
+  .pr-track-btn.active .pr-track-btn-title svg { color: var(--shell-green); }
+  .pr-track-btn.active .pr-track-btn-sub { color: var(--shell-text-muted); }
+
+  /* ── Free always-on banner ──────────────────────────────────────── */
+  .pr-free-banner {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 28px 40px; flex-wrap: wrap;
+    border-radius: 18px; padding: 26px 34px;
+    background: var(--lx-green-tint); border: 1px solid var(--lx-green-border);
+    position: relative; overflow: hidden;
+  }
+  .pr-free-banner::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, var(--shell-green), transparent);
+  }
+  :root[data-theme="light"] .pr-free-banner {
+    background: rgba(21,128,61,.05); border-color: rgba(21,128,61,.22);
+  }
+  .pr-free-chips {
+    display: flex; flex-wrap: wrap; gap: 10px 22px; max-width: 460px;
+  }
+  .pr-free-chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12.5px; color: var(--shell-text-primary); line-height: 1.3;
+  }
+  .pr-free-chip svg { color: var(--shell-green); flex-shrink: 0; }
+
   /* ── Pricing cards ──────────────────────────────────────────────── */
   .pr-card {
-    position: relative; border-radius: 20px; padding: 32px;
+    position: relative; border-radius: 18px; padding: 26px 26px 24px;
     background: var(--lx-card-bg); border: 1px solid var(--lx-card-border);
     backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
     display: flex; flex-direction: column;
@@ -155,26 +341,15 @@ const CSS = `
     box-shadow: 0 0 0 1px rgba(0,217,126,.35), 0 24px 72px rgba(0,217,126,.2) !important;
   }
 
-  /* Gradient top-border accent on featured card */
-  .pr-card-featured::before {
-    content: '';
-    position: absolute; top: 0; left: 0; right: 0; height: 2px;
-    border-radius: 20px 20px 0 0;
-    background: linear-gradient(90deg, #00d97e, #22d3ee, #a78bfa);
-  }
-  :root[data-theme="light"] .pr-card-featured::before {
-    background: linear-gradient(90deg, #059669, #0891b2, #7c3aed);
-  }
-
   .pr-popular-chip {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 5px 12px; border-radius: 999px; font-size: 10px; font-weight: 700;
-    letter-spacing: .1em; text-transform: uppercase; margin-bottom: 20px;
+    display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+    padding: 3px 9px; border-radius: 999px; font-size: 9px; font-weight: 700;
+    letter-spacing: .08em; text-transform: uppercase;
     background: var(--lx-green-tint); color: var(--shell-green);
-    border: 1px solid var(--lx-green-border); width: fit-content;
+    border: 1px solid var(--lx-green-border); white-space: nowrap;
   }
   .pr-popular-dot {
-    width: 6px; height: 6px; border-radius: 50%;
+    width: 5px; height: 5px; border-radius: 50%;
     background: var(--shell-green); flex-shrink: 0;
   }
 
@@ -186,13 +361,14 @@ const CSS = `
 
   /* ── Feature list ───────────────────────────────────────────────── */
   .pr-feat-li {
-    display: flex; align-items: flex-start; gap: 10px;
-    font-size: 13.5px; color: var(--shell-text-primary); line-height: 1.55;
-    margin-bottom: 12px;
+    display: flex; align-items: flex-start; gap: 9px;
+    font-size: 13px; color: var(--shell-text-primary); line-height: 1.45;
+    margin-bottom: 9px;
   }
   .pr-feat-icon { flex-shrink: 0; margin-top: 2px; }
   .pr-feat-icon-check { color: var(--shell-green); }
   .pr-feat-icon-minus { color: var(--shell-text-faint); }
+  .pr-feat-icon-lock { color: var(--shell-text-faint); }
 
   /* ── Comparison table ───────────────────────────────────────────── */
   .pr-table-wrap {
@@ -251,68 +427,20 @@ const CSS = `
 `;
 
 /* ─────────────────────────────────────────────────────────────────────────
-   Data — plan tiers now live in src/lib/plans.ts (shared with the dashboard
-   upgrade modal). The comparison table + FAQ remain marketing-page-specific.
+   Helpers
    ───────────────────────────────────────────────────────────────────────── */
-const TABLE_ROWS: { group?: string; label?: string; values?: (string | boolean)[] }[] = [
-  { group: 'Core Audit' },
-  { label: 'Websites tracked',          values: ['1',       '3',        '10'] },
-  { label: 'Pages crawled per site',    values: ['500',     '1,000',    '2,000'] },
-  { label: 'Recrawl cadence',           values: ['30 days', '14 days',  '7 days'] },
-  { label: 'Citability scoring (0–100)',values: [true,  true,  true] },
-  { label: 'E-E-A-T signal audit',      values: [true,  true,  true] },
-  { label: 'Schema detection & JSON-LD',values: [true,  true,  true] },
-  { label: 'Zone Matrix classification',values: [true,  true,  true] },
-  { group: 'Content' },
-  { label: 'AI articles per month',     values: ['5',       '20',       'Unlimited'] },
-  { label: 'Content gap analysis',      values: [true,  true,  true] },
-  { label: 'SEO strategy engine',       values: [false, true,  true] },
-  { label: 'Custom content briefs',     values: [false, false, true] },
-  { group: 'AI Visibility' },
-  { label: 'Engines tracked',           values: ['2',       '3',        '3'] },
-  { label: 'Queries per weekly run',    values: ['16',      '16',       '16'] },
-  { label: 'Weekly citation tracking',  values: [true,  true,  true] },
-  { group: 'Support' },
-  { label: 'Support type',              values: ['Email', 'Priority email', 'Dedicated'] },
-  { label: 'API access',                values: [false, false, true] },
-];
-
-const FAQS = [
-  {
-    q: 'Is there a free trial?',
-    a: 'There is no free trial. All plans require a subscription to get started. Every tier gives you full access to the platform from day one — pick the plan that fits your site count and get immediate results.',
-  },
-  {
-    q: 'What counts as a "page crawled"?',
-    a: 'Any unique URL that our crawler fetches and analyses from your domain. Redirects, pagination duplicates, and external pages do not count toward your limit.',
-  },
-  {
-    q: 'Can I change plans later?',
-    a: 'You can upgrade or downgrade at any time. Upgrades take effect immediately; downgrades take effect at the next billing cycle.',
-  },
-  {
-    q: 'What happens if I exceed my page or article limit?',
-    a: "We won't cut you off mid-audit. We'll notify you when you approach your limit and give you the option to upgrade. No surprise charges.",
-  },
-  {
-    q: 'Which AI engines does "AI Visibility" track?',
-    a: 'We track Perplexity Sonar, Google Gemini (grounded search), and OpenAI Search. The Starter plan includes 2 engines; Pro and Agency include all three.',
-  },
-  {
-    q: 'How does the automatic recrawl work?',
-    a: 'On your configured cadence (30, 14, or 7 days) we re-crawl your site, re-score all pages, and update your gap analysis and strategy automatically. You can also trigger a manual recrawl at any time.',
-  },
-  {
-    q: 'Do you offer refunds?',
-    a: 'If you are not satisfied within the first 14 days of a paid plan, contact us and we will issue a full refund — no questions asked.',
-  },
-];
+function TableCell({ v }: { v: string | boolean }) {
+  if (v === true)  return <span style={{ color: 'var(--shell-green)', display: 'flex', justifyContent: 'center' }}><Check size={16} strokeWidth={2.5} /></span>;
+  if (v === false) return <span style={{ color: T.textFaint, display: 'flex', justifyContent: 'center' }}><Minus size={16} strokeWidth={2} /></span>;
+  return <span style={{ color: T.textPrimary, fontWeight: 500 }}>{v}</span>;
+}
 
 /* ─────────────────────────────────────────────────────────────────────────
    Component
    ───────────────────────────────────────────────────────────────────────── */
 export default function PricingPage() {
   const navigate = useNavigate();
+  const [track, setTrack] = useState<'audit' | 'subscription'>('subscription');
   const [billing, setBilling] = useState<'monthly' | 'annual'>('monthly');
   const [openFaq, setOpenFaq] = useState<number | null>(null);
 
@@ -322,161 +450,275 @@ export default function PricingPage() {
       <PageNav active="pricing" />
 
       {/* ── Hero ──────────────────────────────────────────────────────── */}
-      <section style={{ position: 'relative', padding: '104px 28px 0', textAlign: 'center', overflow: 'hidden' }}>
+      <section style={{ position: 'relative', padding: '104px 28px 72px', textAlign: 'center', overflow: 'hidden' }}>
         <div className="pr-orb" style={{ width: 700, height: 500, top: -120, left: '50%', transform: 'translateX(-50%)', background: 'var(--lx-glow-a)', opacity: .7 }} />
         <div className="pr-orb" style={{ width: 400, height: 400, top: 80, left: '18%', background: 'var(--lx-glow-b)', opacity: .5 }} />
         <div className="pr-orb" style={{ width: 350, height: 350, top: 60, right: '14%', background: 'var(--lx-glow-c)', opacity: .45 }} />
         <div className="pr-gridbg" />
-
         <div style={{ position: 'relative' }}>
           <Reveal dir="up">
             <SectionTag>// PRICING</SectionTag>
-            <h1 style={{ fontSize: 'clamp(36px, 5vw, 62px)', fontWeight: 800, letterSpacing: '-2.5px', margin: '0 0 20px', lineHeight: 1.03, color: T.textStrong }}>
-              Plans built for the<br />
-              <span className="pr-grad-price">AI search era</span>
+            <h1 style={{ fontSize: 'clamp(36px,5vw,62px)', fontWeight: 800, letterSpacing: '-2.5px', margin: '0 0 20px', lineHeight: 1.03, color: T.textStrong }}>
+              Simple, transparent pricing<br />
+              <span className="pr-grad-price">for the AI search era</span>
             </h1>
-            <p style={{ fontSize: 16, color: T.textMuted, margin: '0 auto 44px', maxWidth: 500, lineHeight: 1.85 }}>
-              Transparent pricing grounded in real infrastructure costs. Every tier is set at a sustainable markup so we keep improving the platform.
+            <p style={{ fontSize: 16, color: T.textMuted, margin: '0 auto', maxWidth: 540, lineHeight: 1.85 }}>
+              Start free. Run a one-time diagnostic. Or commit to a full AI SEO subscription.
+              Three tracks — built for where you are right now.
             </p>
+          </Reveal>
+        </div>
+      </section>
 
-            {/* Billing toggle + save badge — badge is OUTSIDE the toggle */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14, marginBottom: 68 }}>
+      {/* ══════════════════════════════════════════════════════════════════
+          FREE — always-on slim banner
+      ══════════════════════════════════════════════════════════════════ */}
+      <section style={{ padding: '0 28px 56px' }}>
+        <div style={{ maxWidth: 1060, margin: '0 auto' }}>
+          <Reveal dir="up">
+            <div className="pr-free-banner">
+              <div style={{ minWidth: 260 }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 8 }}>
+                  <span style={{ fontSize: 44, fontWeight: 800, letterSpacing: '-2px', color: T.textStrong, lineHeight: 1 }}>₹0</span>
+                  <span style={{ fontSize: 14, color: T.textMuted }}>forever</span>
+                  <span className="pr-save-chip"><span className="pr-mono" style={{ fontSize: 10 }}>NO CARD</span></span>
+                </div>
+                <div style={{ fontSize: 14.5, fontWeight: 600, color: T.textStrong, marginBottom: 4 }}>
+                  See your AI visibility instantly
+                </div>
+                <div style={{ fontSize: 13, color: T.textMuted, lineHeight: 1.6, maxWidth: 320 }}>
+                  Register your site, get an immediate AI-readiness snapshot. Upgrade to go deeper.
+                </div>
+              </div>
+
+              <div className="pr-free-chips">
+                {FREE_HIGHLIGHTS.map(f => (
+                  <span key={f} className="pr-free-chip">
+                    <Check size={14} strokeWidth={2.5} />
+                    {f}
+                  </span>
+                ))}
+              </div>
+
+              <button
+                onClick={() => navigate('/auth')}
+                className="pr-btn-primary"
+                style={{ padding: '14px 30px', fontSize: 14, borderRadius: 12, flexShrink: 0 }}
+              >
+                Sign Up Free
+                <ArrowRight size={15} strokeWidth={2.5} />
+              </button>
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* ══════════════════════════════════════════════════════════════════
+          MASTER TRACK SWITCHER + PLANS
+      ══════════════════════════════════════════════════════════════════ */}
+      <section style={{ padding: '0 28px 40px' }}>
+        <div style={{ maxWidth: 1060, margin: '0 auto', textAlign: 'center' }}>
+          <Reveal dir="up">
+            <SectionTag>// CHOOSE YOUR TRACK</SectionTag>
+            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 18 }}>
+              <div className="pr-track-switch">
+                <button
+                  className={`pr-track-btn${track === 'audit' ? ' active' : ''}`}
+                  onClick={() => setTrack('audit')}
+                >
+                  <span className="pr-track-btn-title"><BarChart2 size={16} strokeWidth={2.2} /> One-time Audit</span>
+                  <span className="pr-track-btn-sub">Pay once · no subscription</span>
+                </button>
+                <button
+                  className={`pr-track-btn${track === 'subscription' ? ' active' : ''}`}
+                  onClick={() => setTrack('subscription')}
+                >
+                  <span className="pr-track-btn-title"><Lock size={15} strokeWidth={2.2} /> Subscription</span>
+                  <span className="pr-track-btn-sub">Ongoing platform access</span>
+                </button>
+              </div>
+            </div>
+            <p style={{ fontSize: 14, color: T.textMuted, margin: '0 auto', maxWidth: 480, lineHeight: 1.7, minHeight: 24 }}>
+              {track === 'audit'
+                ? 'Run the full diagnostic — every page scored, every gap mapped, citations tracked. Pay once, export the report, act on the data.'
+                : 'The full platform, month after month — recrawl, strategy engine, content generation and AI Visibility tracking.'}
+            </p>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* ── Plan cards (track-dependent) ──────────────────────────────── */}
+      <section style={{ padding: '0 28px 40px' }}>
+        {track === 'audit' ? (
+          <div key="audit-cards" style={{ maxWidth: 880, margin: '0 auto' }}>
+            <div style={{ display: 'flex', gap: 20, justifyContent: 'center', flexWrap: 'wrap', alignItems: 'stretch' }}>
+              {AUDIT_PLANS.map((plan, i) => (
+                <Reveal key={plan.id} dir="up" delay={i * 90} style={{ flex: '1 1 300px', maxWidth: 420, display: 'flex' }}>
+                  <div className={`pr-card${plan.featured ? ' pr-card-featured' : ''}`} style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 5 }}>
+                      <span style={{ fontSize: 18, fontWeight: 700, color: T.textStrong }}>{plan.name}</span>
+                      {plan.featured && (
+                        <span className="pr-popular-chip">
+                          <span className="pr-popular-dot" />
+                          <span className="pr-mono">Popular</span>
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 12.5, color: T.textMuted, lineHeight: 1.55, marginBottom: 16 }}>{plan.tagline}</div>
+
+                    <div style={{ marginBottom: 4 }}>
+                      <span style={{
+                        fontSize: 40, fontWeight: 800, letterSpacing: '-1.5px', lineHeight: 1,
+                        ...(plan.featured
+                          ? { background: 'var(--lx-grad)', backgroundSize: '200%', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent', WebkitTextFillColor: 'transparent' }
+                          : { color: T.textStrong }),
+                      }}>
+                        ₹{plan.price.toLocaleString('en-IN')}
+                      </span>
+                      <span style={{ fontSize: 13, color: T.textMuted, marginLeft: 6 }}>/mo</span>
+                    </div>
+                    <div style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 18 }}>
+                      billed monthly — <span style={{ color: T.textPrimary, fontWeight: 600 }}>no subscription required</span>
+                    </div>
+
+                    <div style={{ borderTop: '1px solid var(--lx-card-border)', marginBottom: 16 }} />
+
+                    <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 auto', flex: 1 }}>
+                      {plan.bullets.map(b => (
+                        <li key={b} className="pr-feat-li">
+                          <span className="pr-feat-icon pr-feat-icon-check"><Check size={14} strokeWidth={2.5} /></span>
+                          {b}
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div style={{ marginTop: 20 }}>
+                      <button
+                        onClick={() => navigate(`/auth?plan=${plan.id}&billing=monthly`)}
+                        className={plan.featured ? 'pr-btn-primary' : 'pr-btn-ghost'}
+                        style={{ width: '100%', padding: '12px 0', fontSize: 14, borderRadius: 12, justifyContent: 'center' }}
+                      >
+                        {plan.cta} <ArrowRight size={15} strokeWidth={plan.featured ? 2.5 : 2} />
+                      </button>
+                    </div>
+                  </div>
+                </Reveal>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div key="sub-cards" style={{ maxWidth: 1060, margin: '0 auto' }}>
+            {/* Billing toggle */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14, marginBottom: 44 }}>
               <div className="pr-toggle">
-                <button
-                  className={`pr-toggle-btn${billing === 'monthly' ? ' active' : ''}`}
-                  onClick={() => setBilling('monthly')}
-                >
-                  Monthly
-                </button>
-                <button
-                  className={`pr-toggle-btn${billing === 'annual' ? ' active' : ''}`}
-                  onClick={() => setBilling('annual')}
-                >
-                  Annual
-                </button>
+                <button className={`pr-toggle-btn${billing === 'monthly' ? ' active' : ''}`} onClick={() => setBilling('monthly')}>Monthly</button>
+                <button className={`pr-toggle-btn${billing === 'annual' ? ' active' : ''}`} onClick={() => setBilling('annual')}>Annual</button>
               </div>
               <div className="pr-save-chip" style={{ opacity: billing === 'annual' ? 1 : 0.42 }}>
                 <span className="pr-mono" style={{ fontSize: 10 }}>SAVE 20%</span>
               </div>
             </div>
-          </Reveal>
 
-          {/* ── Cards ─────────────────────────────────────────────────── */}
-          <div style={{ display: 'flex', gap: 18, justifyContent: 'center', flexWrap: 'wrap', maxWidth: 1060, margin: '0 auto', paddingBottom: 80, alignItems: 'stretch' }}>
-            {TIERS.map((tier, i) => (
-              <Reveal key={tier.id} dir="up" delay={i * 90} style={{ flex: '1 1 300px', maxWidth: 336, display: 'flex' }}>
-                <div className={`pr-card${tier.featured ? ' pr-card-featured' : ''}`} style={{ flex: 1 }}>
-
-                  {/* Popular badge */}
-                  {tier.featured && (
-                    <div className="pr-popular-chip">
-                      <span className="pr-popular-dot" />
-                      <span className="pr-mono">Most Popular</span>
-                    </div>
-                  )}
-
-                  {/* Tier name + tagline */}
-                  <div style={{ fontSize: 18, fontWeight: 700, color: T.textStrong, marginBottom: 6 }}>{tier.name}</div>
-                  <div style={{ fontSize: 13, color: T.textMuted, lineHeight: 1.65, marginBottom: 28 }}>{tier.tagline}</div>
-
-                  {/* Price */}
-                  <div style={{ marginBottom: 6 }}>
-                    <span style={{
-                      fontSize: 56, fontWeight: 800, letterSpacing: '-2px', lineHeight: 1,
-                      color: tier.featured ? undefined : T.textStrong,
-                      ...(tier.featured ? { background: 'var(--lx-grad)', backgroundSize: '200%', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent', WebkitTextFillColor: 'transparent' } : {}),
-                    }}>
-                      ₹{(billing === 'monthly' ? tier.monthly : tier.annual).toLocaleString('en-IN')}
-                    </span>
-                    <span style={{ fontSize: 14, color: T.textMuted, marginLeft: 6 }}>/mo</span>
-                  </div>
-                  <div style={{ fontSize: 12, color: T.textMuted, marginBottom: 28, minHeight: 18 }}>
-                    {billing === 'annual'
-                      ? <span>billed annually — <strong style={{ color: T.textPrimary }}>₹{tier.annualTotal.toLocaleString('en-IN')}/yr</strong></span>
-                      : 'billed monthly'
-                    }
-                  </div>
-
-                  <div style={{ borderTop: `1px solid var(--lx-card-border)`, marginBottom: 24 }} />
-
-                  {/* Feature list */}
-                  <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 auto', flex: 1 }}>
-                    {tier.bullets.map(b => (
-                      <li key={b} className="pr-feat-li">
-                        <span className="pr-feat-icon pr-feat-icon-check">
-                          <Check size={14} strokeWidth={2.5} />
+            <div style={{ display: 'flex', gap: 18, justifyContent: 'center', flexWrap: 'wrap', alignItems: 'stretch' }}>
+              {SUB_TIERS.map((tier, i) => (
+                <Reveal key={tier.id} dir="up" delay={i * 90} style={{ flex: '1 1 300px', maxWidth: 336, display: 'flex' }}>
+                  <div className={`pr-card${tier.featured ? ' pr-card-featured' : ''}`} style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 5 }}>
+                      <span style={{ fontSize: 18, fontWeight: 700, color: T.textStrong }}>{tier.name}</span>
+                      {tier.featured && (
+                        <span className="pr-popular-chip">
+                          <span className="pr-popular-dot" />
+                          <span className="pr-mono">Popular</span>
                         </span>
-                        {b}
-                      </li>
-                    ))}
-                  </ul>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 12.5, color: T.textMuted, lineHeight: 1.55, marginBottom: 16 }}>{tier.tagline}</div>
 
-                  {/* CTA */}
-                  <div style={{ marginTop: 28 }}>
-                    {tier.featured ? (
+                    <div style={{ marginBottom: 4 }}>
+                      <span style={{
+                        fontSize: 40, fontWeight: 800, letterSpacing: '-1.5px', lineHeight: 1,
+                        ...(tier.featured
+                          ? { background: 'var(--lx-grad)', backgroundSize: '200%', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent', WebkitTextFillColor: 'transparent' }
+                          : { color: T.textStrong }),
+                      }}>
+                        ₹{(billing === 'monthly' ? tier.monthly : tier.annual).toLocaleString('en-IN')}
+                      </span>
+                      <span style={{ fontSize: 13, color: T.textMuted, marginLeft: 6 }}>/mo</span>
+                    </div>
+                    <div style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 18, minHeight: 16 }}>
+                      {billing === 'annual'
+                        ? <span>billed annually — <strong style={{ color: T.textPrimary }}>₹{tier.annualTotal.toLocaleString('en-IN')}/yr</strong></span>
+                        : 'billed monthly'}
+                    </div>
+
+                    <div style={{ borderTop: '1px solid var(--lx-card-border)', marginBottom: 16 }} />
+
+                    <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 auto', flex: 1 }}>
+                      {tier.bullets.map(b => (
+                        <li key={b} className="pr-feat-li">
+                          <span className="pr-feat-icon pr-feat-icon-check"><Check size={14} strokeWidth={2.5} /></span>
+                          {b}
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div style={{ marginTop: 20 }}>
                       <button
                         onClick={() => navigate(`/auth?plan=${tier.id}&billing=${billing}`)}
-                        className="pr-btn-primary"
-                        style={{ width: '100%', padding: '13px 0', fontSize: 14, borderRadius: 12, justifyContent: 'center' }}
+                        className={tier.featured ? 'pr-btn-primary' : 'pr-btn-ghost'}
+                        style={{ width: '100%', padding: '12px 0', fontSize: 14, borderRadius: 12, justifyContent: 'center' }}
                       >
-                        {tier.cta}
-                        <ArrowRight size={15} strokeWidth={2.5} />
+                        {tier.cta} <ArrowRight size={15} strokeWidth={tier.featured ? 2.5 : 2} />
                       </button>
-                    ) : (
-                      <button
-                        onClick={() => navigate(`/auth?plan=${tier.id}&billing=${billing}`)}
-                        className="pr-btn-ghost"
-                        style={{ width: '100%', padding: '13px 0', fontSize: 14, borderRadius: 12, justifyContent: 'center' }}
-                      >
-                        {tier.cta}
-                        <ArrowRight size={15} strokeWidth={2} />
-                      </button>
-                    )}
+                    </div>
                   </div>
-                </div>
-              </Reveal>
-            ))}
+                </Reveal>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </section>
 
-      {/* ── Comparison table ──────────────────────────────────────────── */}
-      <section style={{ padding: '88px 28px', background: 'var(--lx-bg-alt)' }}>
-        <div style={{ maxWidth: 920, margin: '0 auto' }}>
+      {/* ── Comparison Table (track-dependent) ────────────────────────── */}
+      <section style={{ padding: '64px 28px 88px', background: 'var(--lx-bg-alt)' }}>
+        <div style={{ maxWidth: track === 'audit' ? 860 : 920, margin: '0 auto' }}>
           <Reveal dir="up">
-            <SectionTag>// COMPARE</SectionTag>
-            <h2 style={{ fontSize: 'clamp(24px,3vw,34px)', fontWeight: 700, letterSpacing: '-1px', margin: '0 0 40px', color: T.textStrong }}>
-              Full feature breakdown
+            <SectionTag>{track === 'audit' ? '// COMPARE — AUDIT PLANS' : '// COMPARE — SUBSCRIPTIONS'}</SectionTag>
+            <h2 style={{ fontSize: 'clamp(22px,2.8vw,32px)', fontWeight: 700, letterSpacing: '-1px', margin: '0 0 36px', color: T.textStrong }}>
+              {track === 'audit' ? 'Free vs. Audit vs. Growth' : 'Starter vs. Pro vs. Agency'}
             </h2>
           </Reveal>
-          <Reveal dir="up">
+          <Reveal key={track} dir="up">
             <div className="pr-table-wrap">
               <table className="pr-table">
                 <thead>
-                  <tr>
-                    <th style={{ width: '40%' }}>Feature</th>
-                    <th style={{ textAlign: 'center' }}>Starter</th>
-                    <th className="pr-th-featured" style={{ textAlign: 'center' }}>Pro</th>
-                    <th style={{ textAlign: 'center' }}>Agency</th>
-                  </tr>
+                  {track === 'audit' ? (
+                    <tr>
+                      <th style={{ width: '40%' }}>Feature</th>
+                      <th style={{ textAlign: 'center' }}>Free</th>
+                      <th style={{ textAlign: 'center' }}>OPSYRA Audit</th>
+                      <th className="pr-th-featured" style={{ textAlign: 'center' }}>OPSYRA Growth</th>
+                    </tr>
+                  ) : (
+                    <tr>
+                      <th style={{ width: '40%' }}>Feature</th>
+                      <th style={{ textAlign: 'center' }}>Starter</th>
+                      <th className="pr-th-featured" style={{ textAlign: 'center' }}>Pro</th>
+                      <th style={{ textAlign: 'center' }}>Agency</th>
+                    </tr>
+                  )}
                 </thead>
                 <tbody>
-                  {TABLE_ROWS.map((row, i) => {
+                  {(track === 'audit' ? AUDIT_TABLE : SUB_TABLE).map((row, i) => {
                     if (row.group) {
-                      return (
-                        <tr key={i} className="pr-group-row">
-                          <td colSpan={4}>{row.group}</td>
-                        </tr>
-                      );
+                      return <tr key={i} className="pr-group-row"><td colSpan={4}>{row.group}</td></tr>;
                     }
                     return (
                       <tr key={i}>
                         <td>{row.label}</td>
                         {row.values!.map((v, vi) => (
                           <td key={vi} style={{ textAlign: 'center' }}>
-                            {v === true  && <span style={{ color: 'var(--shell-green)', display: 'flex', justifyContent: 'center' }}><Check size={16} strokeWidth={2.5} /></span>}
-                            {v === false && <span style={{ color: T.textFaint, display: 'flex', justifyContent: 'center' }}><Minus size={16} strokeWidth={2} /></span>}
-                            {typeof v === 'string' && <span style={{ color: T.textPrimary, fontWeight: 500 }}>{v}</span>}
+                            <TableCell v={v} />
                           </td>
                         ))}
                       </tr>
@@ -490,7 +732,7 @@ export default function PricingPage() {
       </section>
 
       {/* ── FAQ ───────────────────────────────────────────────────────── */}
-      <section style={{ padding: '88px 28px' }}>
+      <section style={{ padding: '88px 28px', background: 'var(--lx-bg-alt)' }}>
         <div style={{ maxWidth: 720, margin: '0 auto' }}>
           <Reveal dir="up">
             <SectionTag>// FAQ</SectionTag>
@@ -526,11 +768,11 @@ export default function PricingPage() {
         <div style={{ position: 'relative' }}>
           <Reveal dir="up">
             <SectionTag>// GET STARTED</SectionTag>
-            <h2 style={{ fontSize: 'clamp(28px, 4vw, 48px)', fontWeight: 700, letterSpacing: '-1.8px', margin: '0 0 16px', color: T.textStrong }}>
+            <h2 style={{ fontSize: 'clamp(28px,4vw,48px)', fontWeight: 700, letterSpacing: '-1.8px', margin: '0 0 16px', color: T.textStrong }}>
               Start measuring your<br />AI visibility today
             </h2>
             <p style={{ fontSize: 15, color: T.textMuted, margin: '0 auto 40px', maxWidth: 400, lineHeight: 1.85 }}>
-              Pick a plan and get full access from day one.
+              Free forever. Upgrade when you're ready to go deeper.
             </p>
             <div style={{ display: 'flex', gap: 14, justifyContent: 'center', flexWrap: 'wrap' }}>
               <button
@@ -538,7 +780,7 @@ export default function PricingPage() {
                 className="pr-btn-primary"
                 style={{ padding: '14px 36px', fontSize: 15, borderRadius: 12 }}
               >
-                Get Started
+                Sign Up Free
                 <ArrowRight size={16} strokeWidth={2.5} />
               </button>
               <button

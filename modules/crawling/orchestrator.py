@@ -12,6 +12,7 @@ from core.logging import get_logger
 from modules.crawling.robots import RobotsParser
 from modules.crawling.sitemap import SitemapParser
 from modules.crawling.fetcher import PageFetcher
+from modules.crawling.renderer import BrowserRenderer
 from modules.crawling.url_utils import normalize_url, should_skip_url
 from modules.classification.classifier import PageClassifier
 from modules.extraction.content_extractor import ContentExtractor
@@ -24,6 +25,11 @@ PRIORITY_ROOT = 0
 PRIORITY_SITEMAP = 10
 PRIORITY_NAV_LINK = 20
 PRIORITY_DEPTH_BASE = 30  # + depth * 10
+
+# When static (non-JS) extraction yields fewer than this many words, the page
+# is likely a JavaScript-rendered shell (SPA). We re-fetch it with a headless
+# browser so its real, client-rendered content can be extracted.
+THIN_TEXT_WORD_THRESHOLD = 25
 
 
 def compute_url_priority(url: str, depth: int, from_sitemap: bool = False) -> int:
@@ -225,6 +231,27 @@ class CrawlOrchestrator:
         fetcher = PageFetcher(timeout=settings.request_timeout_seconds)
         classifier = PageClassifier()
         extractor = ContentExtractor()
+        renderer = BrowserRenderer(timeout_ms=settings.request_timeout_seconds * 1000)
+        crawled_count = 0
+        error_count = 0
+
+        try:
+            crawled_count, error_count = self._crawl_loop(
+                pq, visited, crawled, counter, fetcher, classifier,
+                extractor, renderer, robots,
+            )
+        finally:
+            fetcher.close()
+            renderer.close()
+
+        return {
+            "total_found": len(visited),
+            "total_crawled": crawled_count,
+            "total_errors": error_count,
+        }
+
+    def _crawl_loop(self, pq, visited, crawled, counter, fetcher, classifier,
+                    extractor, renderer, robots) -> None:
         crawled_count = 0
         error_count = 0
 
@@ -315,6 +342,52 @@ class CrawlOrchestrator:
                 page_data["_extract_failed"] = True
                 error_count += 1
 
+            # JS/SPA fallback: if static extraction produced little or no text,
+            # the page is almost certainly client-rendered (React/Vue/Next shell).
+            # Re-fetch it through a headless browser so the JavaScript runs, then
+            # re-parse links/headings and re-extract the real content.
+            if (
+                not page_data.get("_extract_failed")
+                and page_data.get("word_count", 0) < THIN_TEXT_WORD_THRESHOLD
+            ):
+                rendered_html = renderer.render(final_url)
+                if rendered_html:
+                    try:
+                        reparsed = fetcher.parse_html(
+                            rendered_html, final_url=final_url, requested_url=url
+                        )
+                        rendered_text = extractor.extract(rendered_html, url=final_url)
+                    except Exception as e:
+                        logger.warning("Render re-extract failed", url=final_url, error=str(e))
+                        reparsed, rendered_text = None, None
+
+                    rendered_words = len(rendered_text.split()) if rendered_text else 0
+                    if rendered_words > page_data.get("word_count", 0):
+                        page_data["raw_html"] = rendered_html
+                        page_data["extracted_text"] = rendered_text
+                        page_data["word_count"] = rendered_words
+                        page_data["was_rendered"] = True
+                        # The rendered DOM exposes JS-injected title/links/headings.
+                        if reparsed:
+                            page_data["title"] = page_data.get("title") or reparsed.get("title")
+                            page_data["meta_description"] = (
+                                page_data.get("meta_description") or reparsed.get("meta_description")
+                            )
+                            if reparsed.get("headings"):
+                                page_data["headings"] = reparsed["headings"]
+                            if reparsed.get("internal_links"):
+                                page_data["internal_links"] = reparsed["internal_links"]
+                            if reparsed.get("external_links"):
+                                page_data["external_links"] = reparsed["external_links"]
+                        # Re-classify now that real content is available.
+                        try:
+                            page_data["page_classification"] = classifier.classify_page_data(page_data)
+                        except Exception:
+                            pass
+                        logger.info(
+                            "Rendered JS page", url=final_url, word_count=rendered_words
+                        )
+
             # Determine processing status
             if page_data.get("_extract_failed"):
                 page_data["processing_status"] = PageStatus.EXTRACT_FAILED.value
@@ -362,11 +435,7 @@ class CrawlOrchestrator:
             # Respect crawl delay
             time.sleep(self.crawl_delay)
 
-        return {
-            "total_found": len(visited),
-            "total_crawled": crawled_count,
-            "total_errors": error_count,
-        }
+        return crawled_count, error_count
 
     def _save_page(self, page_data: dict, depth: int) -> None:
         """Persist a crawled page to the database."""

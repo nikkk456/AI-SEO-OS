@@ -82,6 +82,10 @@ export const SHELL_CSS = `
   --shell-green-soft:      rgba(0,217,126,0.08);
   --shell-green-softer:    rgba(0,217,126,0.15);
   --shell-green-faded:     rgba(0,217,126,0.70);
+  /* Readable text/icon color to place ON a --shell-green fill. The dark-theme
+     green is bright, so near-black reads; the light-theme green is deep, so
+     white reads. Use this instead of hard-coding #03130b on green buttons. */
+  --on-green:              #03130b;
   --shell-danger:          #f87171;
   --shell-danger-bg:       rgba(220,38,38,0.10);
   --shell-danger-border:   rgba(220,38,38,0.25);
@@ -175,6 +179,7 @@ export const SHELL_CSS = `
   --shell-green-soft:      rgba(21,128,61,0.08);
   --shell-green-softer:    rgba(21,128,61,0.15);
   --shell-green-faded:     rgba(21,128,61,0.85);
+  --on-green:              #ffffff;
   --shell-danger:          #dc2626;
   --shell-danger-bg:       #fef2f2;
   --shell-danger-border:   #fecaca;

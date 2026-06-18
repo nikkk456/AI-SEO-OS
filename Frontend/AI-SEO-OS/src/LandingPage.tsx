@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Bug, TrendingUp, ScanSearch, Link as LinkIcon, KeyRound, CalendarDays } from 'lucide-react';
 
 interface Props { onGetStarted: () => void; onSignIn: () => void; }
 
@@ -284,15 +285,15 @@ export default function LandingPage({ onGetStarted, onSignIn }: Props) {
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: 14 }}>
             {[
-              { icon: '🕷️', title: 'Deep Crawler',      desc: '500+ pages crawled automatically. Page type, funnel stage, and intent detected — no manual tagging.', stat: null },
-              { icon: '📈', title: 'Authority Scorer',   desc: 'Coverage × Depth model scores every topic cluster. Pinpoints exactly where your authority is thin.', stat: { label: 'AVG AUTHORITY GAIN', val: '+34 pts', pct: 70 } },
-              { icon: '🕳️', title: 'Gap Detector',       desc: 'Finds every missing TOFU/MOFU/BOFU page your competitors rank for. No more guessing what to write.', stat: { label: 'CONTENT RELEVANCE', val: '91.2%', pct: 91 } },
-              { icon: '🔗', title: 'Link Architect',     desc: 'Cosine similarity + PageRank surfaces every internal linking opportunity you\'re leaving on the table.', stat: null },
-              { icon: '🔑', title: 'Keyword Engine',     desc: 'DataForSEO Labs + autocomplete. Real search volume + difficulty + CPC for every content gap. ~$0.08/run.', stat: { label: 'KEYWORD ACCURACY', val: '85.4%', pct: 85 } },
-              { icon: '📅', title: 'Content Planner',    desc: '12-week keyword-backed publishing calendar. TOFU → MOFU → BOFU funnel built in. One GPT-4o-mini call.', stat: null },
+              { icon: Bug, title: 'Deep Crawler',      desc: '500+ pages crawled automatically. Page type, funnel stage, and intent detected — no manual tagging.', stat: null },
+              { icon: TrendingUp, title: 'Authority Scorer',   desc: 'Coverage × Depth model scores every topic cluster. Pinpoints exactly where your authority is thin.', stat: { label: 'AVG AUTHORITY GAIN', val: '+34 pts', pct: 70 } },
+              { icon: ScanSearch, title: 'Gap Detector',       desc: 'Finds every missing TOFU/MOFU/BOFU page your competitors rank for. No more guessing what to write.', stat: { label: 'CONTENT RELEVANCE', val: '91.2%', pct: 91 } },
+              { icon: LinkIcon, title: 'Link Architect',     desc: 'Cosine similarity + PageRank surfaces every internal linking opportunity you\'re leaving on the table.', stat: null },
+              { icon: KeyRound, title: 'Keyword Engine',     desc: 'DataForSEO Labs + autocomplete. Real search volume + difficulty + CPC for every content gap. ~$0.08/run.', stat: { label: 'KEYWORD ACCURACY', val: '85.4%', pct: 85 } },
+              { icon: CalendarDays, title: 'Content Planner',    desc: '12-week keyword-backed publishing calendar. TOFU → MOFU → BOFU funnel built in. One GPT-4o-mini call.', stat: null },
             ].map(c => (
               <div key={c.title} className="lp-cap-card">
-                <div style={{ fontSize: 24, marginBottom: 12 }}>{c.icon}</div>
+                <c.icon size={24} color={G} style={{ marginBottom: 12 }} />
                 <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8, color: '#e2e8f0' }}>{c.title}</div>
                 <div style={{ fontSize: 13, color: '#444', lineHeight: 1.75, marginBottom: c.stat ? 18 : 0 }}>{c.desc}</div>
                 {c.stat && (

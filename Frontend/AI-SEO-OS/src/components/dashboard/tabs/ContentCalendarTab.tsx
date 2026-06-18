@@ -17,6 +17,7 @@
  *   Generate Draft button
  */
 import { useState } from 'react';
+import { CalendarDays } from 'lucide-react';
 import type { ContentCalendarData, CalendarItem } from '../../../lib/api';
 import { updateCalendarItemStatus } from '../../../lib/api';
 import { ArticleDraftModal } from './plan/ArticleDraftModal';
@@ -64,7 +65,7 @@ export function ContentCalendarTab({ calendar, websiteId, onRebuild, rebuilding 
         background: 'var(--surface)', border: '1px solid var(--surface-border)',
         borderRadius: 14,
       }}>
-        <div style={{ fontSize: 36, marginBottom: 14 }}>📅</div>
+        <CalendarDays size={36} strokeWidth={1.5} style={{ marginBottom: 14, color: 'var(--text-muted)' }} />
         <h3 style={{ fontSize: 18, fontWeight: 700, color: 'var(--text-strong)', marginBottom: 8 }}>
           No Content Calendar Yet
         </h3>

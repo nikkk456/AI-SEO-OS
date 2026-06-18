@@ -52,6 +52,28 @@ class Subscription(Base):
     # Razorpay-hosted short checkout URL (fallback if JS checkout can't open).
     short_url: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # Coupon applied at checkout (if any). coupon_id lets activation credit the
+    # redemption exactly once; coupon_code is kept for display/audit. The actual
+    # discount is applied at Razorpay via the coupon's offer_id.
+    coupon_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("coupons.id", ondelete="SET NULL"), nullable=True
+    )
+    coupon_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Set once the coupon redemption has been credited (so renewals don't re-count).
+    coupon_redeemed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    # Set when this subscription is being superseded by an upgrade and must be
+    # cancelled at Razorpay. It is cleared (and status set to "cancelled") ONLY
+    # once Razorpay confirms the subscription is terminal. While non-null it means
+    # "cancellation requested but NOT yet confirmed" — the reconciliation sweep
+    # (apps/worker/tasks/billing_reconcile.py) keeps retrying so the customer can
+    # never be billed for two plans at once.
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     # Freemium cost guard: when the AI Visibility run for the CURRENT paid period
     # was last enqueued. The expensive answer-engine sweep is allowed once per
     # billing period for the Audit-Unlock tier — None means "not yet used this

@@ -9,6 +9,7 @@
  *     Shows all items for that day with Generate / View Draft buttons
  */
 import { useState, useMemo } from 'react';
+import { Check, X, CalendarDays } from 'lucide-react';
 import type {
   ContentCalendarData, CalendarItem,
   ContentPlanData, ContentPlanItem,
@@ -16,6 +17,7 @@ import type {
 import { updateCalendarItemStatus, generateDraftFromCalendar } from '../../../lib/api';
 import { ArticleDraftModal } from './plan/ArticleDraftModal';
 import { GapArticleDraftModal } from './gaps/GapArticleDraftModal';
+import { UpgradeCallout } from '../UpgradeCallout';
 
 // ---------------------------------------------------------------------------
 // Normalised schedule item
@@ -172,13 +174,15 @@ interface Props {
   websiteId: string | null;
   onRebuild: () => void;
   rebuilding: boolean;
+  /** Present only for capped tiers — shows the "unlock the full schedule" CTA. */
+  onUpgrade?: () => void;
 }
 
 // ---------------------------------------------------------------------------
 // Root component
 // ---------------------------------------------------------------------------
 
-export function UnifiedScheduleTab({ calendar, roadmap, websiteId, onRebuild, rebuilding }: Props) {
+export function UnifiedScheduleTab({ calendar, roadmap, websiteId, onRebuild, rebuilding, onUpgrade }: Props) {
   const today = new Date();
   const [view, setView]             = useState<'calendar' | 'list'>('calendar');
   const [viewYear, setViewYear]     = useState(today.getFullYear());
@@ -411,6 +415,18 @@ export function UnifiedScheduleTab({ calendar, roadmap, websiteId, onRebuild, re
           onStatusChange={handleItemStatus}
         />
       )}
+
+      {/* Tier cap — unlock the roadmap items hidden behind the plan limit. */}
+      {!isEmpty && roadmap?.capped && onUpgrade && (() => {
+        const hidden = Math.max((roadmap.total_available ?? 0) - roadmap.total_items, 1);
+        return (
+          <UpgradeCallout
+            onUpgrade={onUpgrade}
+            title={`${hidden} more weeks of content are planned`}
+            subtitle="Your plan schedules your highest-priority briefs only. Upgrade your plan to unlock your full content calendar."
+          />
+        );
+      })()}
     </div>
   );
 }
@@ -629,7 +645,7 @@ function CalendarGrid({
                       lineHeight: 1.5,
                       boxShadow: `0 1px 2px ${dotColor}55`,
                     }}>
-                      {published ? '✓ ' : ''}{item.title.slice(0, 18)}{item.title.length > 18 ? '…' : ''}
+                      {published ? <Check size={10} style={{ verticalAlign: -1, marginRight: 2 }} /> : null}{item.title.slice(0, 18)}{item.title.length > 18 ? '…' : ''}
                     </div>
                   );
                 })}
@@ -697,10 +713,10 @@ function DayDetailPanel({
             background: 'transparent',
             border: '1px solid var(--surface-border)',
             color: 'var(--text-muted)', cursor: 'pointer',
-            fontSize: 14, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
           }}
         >
-          ✕
+          <X size={15} />
         </button>
       </div>
 
@@ -821,8 +837,9 @@ function ScheduleItemCard({ item, websiteId, statusOverrides, onStatusChange }: 
             padding: '2px 8px', fontSize: 9, fontWeight: 700,
             color: '#fff', background: PUBLISHED_COLOR, borderRadius: 4,
             textTransform: 'uppercase', letterSpacing: '0.06em',
+            display: 'inline-flex', alignItems: 'center', gap: 3,
           }}>
-            ✓ Published
+            <Check size={10} /> Published
           </span>
         )}
         {item.funnel_stage && (
@@ -1024,7 +1041,7 @@ function EmptyState({ onRebuild, rebuilding }: { onRebuild: () => void; rebuildi
       border: '1px solid var(--surface-border)',
       borderRadius: 14,
     }}>
-      <div style={{ fontSize: 40, marginBottom: 16 }}>📅</div>
+      <CalendarDays size={40} strokeWidth={1.5} style={{ marginBottom: 16, color: 'var(--text-muted)' }} />
       <h3 style={{
         fontSize: 18, fontWeight: 700, color: 'var(--text-strong)',
         margin: '0 0 8px',

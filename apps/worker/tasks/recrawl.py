@@ -78,7 +78,9 @@ def enqueue_due_recrawls() -> dict:
             ).all()
 
             for website_id, root_url in due:
-                crawl_job = CrawlJob(website_id=website_id, status=CrawlStatus.PENDING)
+                crawl_job = CrawlJob(
+                    website_id=website_id, status=CrawlStatus.PENDING, trigger="auto"
+                )
                 db.add(crawl_job)
                 db.flush()
                 start_crawl_job.delay(str(crawl_job.id), str(website_id), root_url)

@@ -7,10 +7,19 @@ from core.logging import get_logger
 
 logger = get_logger(__name__)
 
+# Use a realistic desktop-Chrome User-Agent. Many sites and CDNs (Cloudflare,
+# WAFs) return 403 to obvious bot User-Agents like "python-httpx" or a custom
+# "SEO-OS/1.0" token, which silently breaks crawls of legitimate customer sites.
+# A browser UA gets us the same response a real visitor would receive.
+BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36"
+)
+
 DEFAULT_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; SEO-OS/1.0; +https://seo-os.dev)",
+    "User-Agent": BROWSER_USER_AGENT,
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.5",
+    "Accept-Language": "en-US,en;q=0.9",
 }
 
 
@@ -55,21 +64,30 @@ class PageFetcher:
             }
 
         raw_html = response.text
+        data = self.parse_html(raw_html, final_url=str(response.url), requested_url=url)
+        data["status_code"] = response.status_code
+        data["content_type"] = content_type
+        return data
+
+    def parse_html(self, raw_html: str, final_url: str, requested_url: str | None = None) -> dict:
+        """Parse metadata, headings and links out of an HTML string.
+
+        Split out from fetch() so the same parsing can be applied to HTML that
+        was rendered by a headless browser (for JavaScript/SPA pages) rather
+        than only the raw server response.
+        """
         soup = BeautifulSoup(raw_html, "lxml")
 
-        # Extract metadata
         title = self._extract_title(soup)
         meta_description = self._extract_meta_description(soup)
         canonical_url = self._extract_canonical(soup)
         headings = self._extract_headings(soup)
-        internal_links, external_links = self._extract_links(soup, url)
+        internal_links, external_links = self._extract_links(soup, final_url)
 
         return {
-            "url": str(response.url),  # final URL after redirects
-            "requested_url": url,  # original URL before redirects
+            "url": final_url,  # final URL after redirects
+            "requested_url": requested_url or final_url,  # original URL before redirects
             "canonical_url": canonical_url,
-            "status_code": response.status_code,
-            "content_type": content_type,
             "raw_html": raw_html,
             "title": title,
             "meta_description": meta_description,

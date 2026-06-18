@@ -4,6 +4,7 @@ import xml.etree.ElementTree as ET
 import httpx
 
 from core.logging import get_logger
+from modules.crawling.fetcher import DEFAULT_HEADERS
 
 logger = get_logger(__name__)
 
@@ -37,7 +38,7 @@ class SitemapParser:
             return
 
         try:
-            response = httpx.get(url, timeout=15, follow_redirects=True)
+            response = httpx.get(url, timeout=15, follow_redirects=True, headers=DEFAULT_HEADERS)
             if response.status_code != 200:
                 logger.debug("Sitemap not found", url=url, status=response.status_code)
                 return

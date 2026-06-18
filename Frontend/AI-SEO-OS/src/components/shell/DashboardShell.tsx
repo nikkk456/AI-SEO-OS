@@ -12,6 +12,7 @@ import { shellTheme as T } from './theme';
 import { Sidebar, type SidebarTab } from './Sidebar';
 import { ContentTopbar, type BreadcrumbSegment } from './ContentTopbar';
 import { ThemeStyles } from './ThemeStyles';
+import { LogoLoader } from '../LogoLoader';
 
 interface DashboardShellProps<K extends string> {
   brand: string;
@@ -81,18 +82,10 @@ export function DashboardShell<K extends string>({
         {loading && (
           <div style={{
             flex: 1, display: 'flex', alignItems: 'center',
-            justifyContent: 'center', flexDirection: 'column', gap: 12,
+            justifyContent: 'center', flexDirection: 'column',
             backgroundColor: T.bg,
           }}>
-            <div style={{
-              width: 36, height: 36,
-              border: `3px solid ${T.border}`,
-              borderTopColor: T.green,
-              borderRadius: '50%',
-              animation: 'shell-spin 0.8s linear infinite',
-            }} />
-            <div style={{ fontSize: 14, color: 'rgba(255,255,255,0.35)' }}>{loadingMessage}</div>
-            <style>{`@keyframes shell-spin{to{transform:rotate(360deg)}}`}</style>
+            <LogoLoader size={64} label={loadingMessage} />
           </div>
         )}
 

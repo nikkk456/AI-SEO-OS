@@ -139,31 +139,55 @@ export function VisibilityHero({ data }: { data: AiVisibilityData }) {
       </div>
 
       {/* Trend bars (needs ≥2 completed runs) */}
-      {data.trend.length >= 2 && (
-        <div style={{ marginTop: 18 }}>
-          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 8 }}>
-            Share of voice over time
+      {data.trend.length >= 2 && (() => {
+        const maxShare = Math.max(...data.trend.map(p => p.share_of_voice ?? 0));
+        const allZero = maxShare === 0;
+        return (
+          <div style={{ marginTop: 18 }}>
+            <div style={{
+              display: 'flex', alignItems: 'baseline', justifyContent: 'space-between',
+              gap: 8, marginBottom: 8,
+            }}>
+              <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)' }}>
+                Share of voice over time
+              </div>
+              {allZero && (
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent-danger-text)' }}>
+                  0% in every run
+                </span>
+              )}
+            </div>
+            {/* bars sit on an explicit baseline so a flat 0% reads as a real
+                measurement, not a missing/loading chart */}
+            <div style={{
+              display: 'flex', alignItems: 'flex-end', gap: 6, height: 48,
+              borderBottom: '1px solid var(--surface-border)', paddingBottom: 1,
+            }}>
+              {data.trend.map(point => {
+                const v = point.share_of_voice ?? 0;
+                return (
+                  <div
+                    key={point.run_id}
+                    title={`${point.completed_at?.slice(0, 10) ?? ''} — ${v}% (${point.queries_cited}/${point.queries_total} queries)`}
+                    style={{
+                      width: 26,
+                      height: Math.max(4, (v / 100) * 48),
+                      backgroundColor: v > 0 ? 'var(--shell-green)' : 'var(--surface-border)',
+                      borderRadius: 4,
+                      opacity: point.run_id === data.latest_run?.run_id ? 1 : 0.55,
+                    }}
+                  />
+                );
+              })}
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.5 }}>
+              {allZero
+                ? 'AI engines have not cited your site in any measured run yet. This is a real, repeated 0% — not missing data. Improving AEO readiness and earning off-site mentions is how this line starts to rise.'
+                : `Each bar is one measured run; height is that run's share of voice. Peak so far: ${maxShare}%.`}
+            </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 48 }}>
-            {data.trend.map(point => {
-              const v = point.share_of_voice ?? 0;
-              return (
-                <div
-                  key={point.run_id}
-                  title={`${point.completed_at?.slice(0, 10) ?? ''} — ${v}% (${point.queries_cited}/${point.queries_total} queries)`}
-                  style={{
-                    width: 26,
-                    height: Math.max(4, (v / 100) * 48),
-                    backgroundColor: v > 0 ? 'var(--shell-green)' : 'var(--surface-border)',
-                    borderRadius: 4,
-                    opacity: point.run_id === data.latest_run?.run_id ? 1 : 0.55,
-                  }}
-                />
-              );
-            })}
-          </div>
-        </div>
-      )}
+        );
+      })()}
     </Card>
   );
 }

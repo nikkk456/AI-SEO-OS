@@ -8,12 +8,13 @@ GET  /api/v1/auth/me        — return current user + their website_id
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import bcrypt as _bcrypt_lib
 from jose import JWTError, jwt
@@ -25,7 +26,10 @@ from core.config import settings
 from core.database import get_db
 from core.database.models import Subscription, User, Website
 from core.logging import get_logger
-from modules.billing import razorpay_client
+from modules.accounts import otp as otp_store
+from modules.accounts.email_policy import EmailPolicyError, validate_business_email
+from modules.billing import coupons, razorpay_client
+from modules.notifications import EmailError, send_email, templates
 
 logger = get_logger(__name__)
 
@@ -55,6 +59,26 @@ def _verify(plain: str, hashed: str) -> bool:
 def _make_token(user_id: str) -> str:
     exp = datetime.now(timezone.utc) + timedelta(days=_TOKEN_DAYS)
     return jwt.encode({"sub": user_id, "exp": exp}, settings.jwt_secret, algorithm=_ALGORITHM)
+
+
+def _normalise_business_email(email: str) -> str:
+    """Enforce the business-email policy (when enabled) and return the normalised
+    address. Raises HTTP 422 with a user-facing message on violation."""
+    if not settings.enforce_business_email:
+        return (email or "").strip().lower()
+    try:
+        return validate_business_email(email)
+    except EmailPolicyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+async def _require_email_verified(email: str) -> None:
+    """Gate account creation on a live OTP verification pass for `email`."""
+    if not await otp_store.is_verified(email):
+        raise HTTPException(
+            status_code=403,
+            detail="Please verify your email with the code we sent before continuing.",
+        )
 
 
 async def _resolve_canonical_root(raw: str) -> tuple[str, str]:
@@ -113,26 +137,33 @@ def require_feature(feature: str):
     Usage:  current_user: User = Depends(require_feature("ai_visibility"))
     Feature keys + the tier ladder live in modules/billing/entitlements.py.
 
-    Admin tokens (role="admin", issued by the admin login) bypass the gate and
-    resolve to `None` — admin tooling reuses these client endpoints to inspect
-    any site, so it must not be tier-gated. Callers that need the user object
-    (e.g. ownership checks) must handle a `None` return as "admin, full access".
+    A valid admin session (the hardened admin panel's httpOnly cookie, scoped to
+    /api/v1) bypasses the gate and resolves to `None` — admin tooling reuses these
+    client endpoints to inspect any site, so it must not be tier-gated. Callers
+    that need the user object (e.g. ownership checks) must handle a `None` return
+    as "admin, full access".
     """
+    from modules.admin import security as admin_sec
     from modules.billing.entitlements import effective_tier, has_feature
 
     async def _guard(
+        request: Request,
         creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
         db: AsyncSession = Depends(get_db),
     ) -> User | None:
+        # Admin session cookie → full-access bypass (no bearer token needed).
+        admin_payload = await admin_sec.verify_session(
+            request.cookies.get(admin_sec.ADMIN_SESSION_COOKIE)
+        )
+        if admin_payload:
+            return None
+
         if not creds:
             raise HTTPException(status_code=401, detail="Not authenticated")
         try:
             payload = jwt.decode(creds.credentials, settings.jwt_secret, algorithms=[_ALGORITHM])
         except JWTError:
             raise HTTPException(status_code=401, detail="Invalid or expired token")
-
-        if payload.get("role") == "admin":
-            return None  # admin bypasses entitlement gates
 
         user_id = payload.get("sub")
         try:
@@ -170,6 +201,7 @@ class RegisterRequest(BaseModel):
     website_url: str
     plan_tier: str = "pro"          # starter | pro | agency
     billing_period: str = "monthly"  # monthly | annual
+    coupon_code: str | None = None  # optional discount code → Razorpay offer
 
 
 class RegisterFreeRequest(BaseModel):
@@ -184,9 +216,66 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class RequestOtpRequest(BaseModel):
+    email: str
+    company_name: str | None = None
+
+
+class VerifyOtpRequest(BaseModel):
+    email: str
+    code: str
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
+
+@router.post("/request-otp")
+async def request_otp(body: RequestOtpRequest, db: AsyncSession = Depends(get_db)) -> dict:
+    """Step 1 of signup: validate the email is a business address, then email a
+    6-digit verification code. No account exists yet — state lives in Redis.
+
+    Rejects emails that already have an account (so the OTP UI can't be used to
+    probe; the message is identical to register's 409 path).
+    """
+    email = _normalise_business_email(body.email)
+
+    existing = await db.execute(select(User.id).where(User.email == email))
+    if existing.scalar_one_or_none():
+        raise HTTPException(status_code=409, detail="Email already registered")
+
+    try:
+        code = await otp_store.issue_otp(email)
+    except otp_store.OTPError as exc:
+        # Cooldown — 429 so the client can show "try again shortly".
+        raise HTTPException(status_code=429, detail=str(exc))
+
+    subject, html, text = templates.otp_email(code, body.company_name)
+    try:
+        await asyncio.to_thread(send_email, email, subject, html, text=text)
+    except EmailError:
+        # Don't leak whether the address bounced; the code is still valid if a
+        # transient send failed, but surface a retryable error to the user.
+        raise HTTPException(
+            status_code=502,
+            detail="We couldn't send the code right now. Please try again.",
+        )
+
+    return {"status": "sent", "email": email}
+
+
+@router.post("/verify-otp")
+async def verify_otp(body: VerifyOtpRequest) -> dict:
+    """Step 2 of signup: confirm the code. On success the email is marked
+    verified (a short-lived pass) so register/register-free may proceed."""
+    email = (body.email or "").strip().lower()
+    try:
+        await otp_store.verify_otp(email, body.code)
+    except otp_store.OTPError as exc:
+        status = 429 if exc.reason == "too_many" else 400
+        raise HTTPException(status_code=status, detail=str(exc))
+    return {"status": "verified", "email": email}
+
 
 @router.post("/register", status_code=201)
 async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) -> dict:
@@ -205,8 +294,12 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
     if period not in razorpay_client.VALID_PERIODS:
         raise HTTPException(status_code=422, detail="Invalid billing period")
 
+    # Business-email policy + verified-email gate (set in /request-otp + /verify-otp).
+    email = _normalise_business_email(body.email)
+    await _require_email_verified(email)
+
     # Unique email check
-    existing = await db.execute(select(User).where(User.email == body.email))
+    existing = await db.execute(select(User).where(User.email == email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Email already registered")
 
@@ -216,24 +309,44 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
     if not domain:
         raise HTTPException(status_code=422, detail="Invalid website URL")
 
+    # Resolve an optional coupon → Razorpay offer. An invalid code is rejected
+    # here (422) before any account/subscription is created.
+    coupon = None
+    if body.coupon_code:
+        try:
+            coupon = await coupons.validate_coupon(db, body.coupon_code, tier, period)
+        except coupons.CouponError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+
     # Create Razorpay subscription FIRST so a billing misconfig fails fast and we
     # never persist a half-registered account.
     try:
-        customer_id = razorpay_client.create_customer(body.company_name, body.email)
+        customer_id = razorpay_client.create_customer(body.company_name, email)
         rzp_sub = razorpay_client.create_subscription(
             tier, period, customer_id,
-            notes={"email": body.email, "company": body.company_name, "domain": domain},
+            notes={"email": email, "company": body.company_name, "domain": domain},
+            offer_id=coupon.offer_id if coupon else None,
         )
     except razorpay_client.BillingConfigError as exc:
         logger.error("Razorpay not configured for register", error=str(exc))
         raise HTTPException(status_code=503, detail="Payments are not available right now")
     except Exception as exc:  # network / Razorpay API error
+        # Surface a coupon/offer rejection clearly so the user can drop the code
+        # or pick an eligible plan rather than seeing a generic failure.
+        reason = coupons.offer_rejection_message(exc) if coupon else None
+        if reason:
+            logger.warning("Coupon not applicable at signup", code=coupon.code, tier=tier, reason=reason)
+            raise HTTPException(
+                status_code=422,
+                detail=f'Coupon "{coupon.code}" can\'t be applied to the {tier.capitalize()} plan ({reason}). '
+                       f'Remove the coupon or choose an eligible plan.',
+            )
         logger.error("Razorpay subscription create failed", error=str(exc))
         raise HTTPException(status_code=502, detail="Could not start checkout. Please try again.")
 
     # Create user (locked until payment)
     user = User(
-        email=body.email,
+        email=email,
         password_hash=_hash(body.password),
         company_name=body.company_name,
         subscription_status="pending_payment",
@@ -242,19 +355,11 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
     db.add(user)
     await db.flush()  # get user.id
 
-    # Find or claim website (no crawl yet)
-    website_result = await db.execute(select(Website).where(Website.domain == domain))
-    website = website_result.scalar_one_or_none()
-
-    if website and website.user_id:
-        raise HTTPException(status_code=409, detail="This website is already registered by another account")
-
-    if website is None:
-        website = Website(domain=domain, root_url=root_url, user_id=user.id)
-        db.add(website)
-    else:
-        website.user_id = user.id
-
+    # Create this user's own website row. Websites are isolated per-user
+    # (UNIQUE(domain, user_id)); we never reuse another row by domain, so a new
+    # account can never inherit a prior occupant's crawl data / recommendations.
+    website = Website(domain=domain, root_url=root_url, user_id=user.id)
+    db.add(website)
     await db.flush()  # get website.id
 
     # Persist the subscription record (source of billing truth)
@@ -266,9 +371,12 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
         razorpay_subscription_id=rzp_sub["id"],
         status=rzp_sub.get("status", "created"),
         short_url=rzp_sub.get("short_url"),
+        coupon_id=coupon.id if coupon else None,
+        coupon_code=coupon.code if coupon else None,
     )
     db.add(subscription)
     await db.commit()
+    await otp_store.consume_verified(email)  # single-use verification pass
 
     logger.info(
         "User registered (pending payment)",
@@ -304,11 +412,17 @@ async def register_free(body: RegisterFreeRequest, db: AsyncSession = Depends(ge
     The freemium lead-magnet path: no Razorpay, no plan selection. The account
     is active on the `free` tier — it gets the teaser audit (AEO + Citability
     scores + top issues) and everything else is locked behind the Audit Unlock.
-    The pipeline stops after `analysis` (see apps/worker/pipeline_state.py), and
-    AI Visibility never runs for free accounts.
+    The pipeline stops after `analysis` (see apps/worker/pipeline_state.py). At
+    that terminal point a single one-time AI Visibility snapshot is fired for the
+    free account (enqueue_free_visibility_once); free accounts never re-run it and
+    are excluded from the weekly sweep.
     """
+    # Business-email policy + verified-email gate (set in /request-otp + /verify-otp).
+    email = _normalise_business_email(body.email)
+    await _require_email_verified(email)
+
     # Unique email check
-    existing = await db.execute(select(User).where(User.email == body.email))
+    existing = await db.execute(select(User).where(User.email == email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Email already registered")
 
@@ -320,7 +434,7 @@ async def register_free(body: RegisterFreeRequest, db: AsyncSession = Depends(ge
     # Free accounts are stored as active/free so they resolve to the free tier
     # (subscription_status="active" is what entitlements treats as "granted").
     user = User(
-        email=body.email,
+        email=email,
         password_hash=_hash(body.password),
         company_name=body.company_name,
         subscription_status="active",
@@ -329,18 +443,13 @@ async def register_free(body: RegisterFreeRequest, db: AsyncSession = Depends(ge
     db.add(user)
     await db.flush()  # get user.id
 
-    # Find or claim website
-    website_result = await db.execute(select(Website).where(Website.domain == domain))
-    website = website_result.scalar_one_or_none()
-    if website and website.user_id:
-        raise HTTPException(status_code=409, detail="This website is already registered by another account")
-    if website is None:
-        website = Website(domain=domain, root_url=root_url, user_id=user.id)
-        db.add(website)
-    else:
-        website.user_id = user.id
+    # Create this user's own website row (isolated per-user; never reuse another
+    # account's row by domain — see register() for the rationale).
+    website = Website(domain=domain, root_url=root_url, user_id=user.id)
+    db.add(website)
     await db.flush()  # get website.id
     await db.commit()
+    await otp_store.consume_verified(email)  # single-use verification pass
 
     # Start the crawl immediately — depth-capped for free. Lazy import avoids the
     # auth↔billing module cycle (billing imports get_current_user from here).

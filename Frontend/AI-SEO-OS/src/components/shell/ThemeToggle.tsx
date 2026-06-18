@@ -6,8 +6,9 @@
  *   - "sidebar": full-width row suited for sidebar footers
  *
  * The icon (sun / moon) reflects the *target* of the click — i.e. when the
- * app is in dark mode the button shows ☀ to indicate "switch to light".
+ * app is in dark mode the button shows a sun to indicate "switch to light".
  */
+import { Sun, Moon } from 'lucide-react';
 import { useTheme } from '../../contexts/ThemeContext';
 import { shellTheme as T } from './theme';
 
@@ -19,7 +20,7 @@ export function ThemeToggle({ variant = 'chip' }: ThemeToggleProps) {
   const { mode, toggle } = useTheme();
   const isDark = mode === 'dark';
   const targetLabel = isDark ? 'Switch to light mode' : 'Switch to dark mode';
-  const icon = isDark ? '☀' : '☾';
+  const Icon = isDark ? Sun : Moon;
 
   if (variant === 'sidebar') {
     return (
@@ -42,7 +43,7 @@ export function ThemeToggle({ variant = 'chip' }: ThemeToggleProps) {
           gap: 8,
         }}
       >
-        <span style={{ fontSize: 14 }}>{icon}</span>
+        <Icon size={14} />
         <span>{isDark ? 'Light mode' : 'Dark mode'}</span>
       </button>
     );
@@ -78,7 +79,7 @@ export function ThemeToggle({ variant = 'chip' }: ThemeToggleProps) {
         e.currentTarget.style.borderColor = 'var(--shell-border)';
       }}
     >
-      {icon}
+      <Icon size={15} />
     </button>
   );
 }

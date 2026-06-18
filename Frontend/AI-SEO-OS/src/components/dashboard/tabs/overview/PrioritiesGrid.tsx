@@ -1,8 +1,8 @@
 /**
  * PrioritiesGrid — two-column "what to do next" panel.
  *
- *  Left  — 🚨 Critical Actions  (high-urgency, often blocking)
- *  Right — ✨ Quick Wins         (small, easy lifts from strategic gaps)
+ *  Left  — Critical Actions  (high-urgency, often blocking)
+ *  Right — Quick Wins        (small, easy lifts from strategic gaps)
  *
  *  Both columns are derived from existing module data — funnel risk,
  *  brand entity plan, strategic gaps. Each item links to the relevant
@@ -59,7 +59,7 @@ export function PrioritiesGrid({
     >
       <Card padding={22}>
         <SectionHeader
-          eyebrow="🚨 Needs Attention"
+          eyebrow="Needs Attention"
           title="Critical Actions"
           subtitle="The highest-leverage fixes the analysis surfaced."
           right={<Pill>{critical.length}</Pill>}
@@ -77,7 +77,7 @@ export function PrioritiesGrid({
 
       <Card padding={22}>
         <SectionHeader
-          eyebrow="✨ Easy Lifts"
+          eyebrow="Easy Lifts"
           title="Quick Wins"
           subtitle="Page-level edits, no new content required."
           right={<Pill>{quickWins.length}</Pill>}

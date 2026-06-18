@@ -13,6 +13,7 @@
  */
 import type { SeoStrategyData } from '../../../lib/api';
 import { PipelinePendingPanel } from '../PipelinePendingPanel';
+import { UpgradeCallout } from '../UpgradeCallout';
 
 import { StrategyHero }             from './strategy/StrategyHero';
 import { ContentMixSection }        from './strategy/ContentMixSection';
@@ -25,10 +26,12 @@ interface Props {
   phase3HasData: boolean;
   onRefresh: () => void;
   websiteId: string | null;
+  /** Present only for capped tiers — shows the "unlock the full strategy" CTA. */
+  onUpgrade?: () => void;
 }
 
 export function StrategyTab({
-  strategy, phase3HasData, onRefresh, websiteId,
+  strategy, phase3HasData, onRefresh, websiteId, onUpgrade,
 }: Props) {
   if (!phase3HasData) {
     return <PipelinePendingPanel onRefresh={onRefresh} />;
@@ -81,6 +84,21 @@ export function StrategyTab({
       {strategy.recommendations && strategy.recommendations.length > 0 && (
         <BlogRecommendationsSection recommendations={strategy.recommendations} />
       )}
+
+      {/* Tier cap — unlock the recommendations hidden behind the plan limit. */}
+      {strategy.capped && onUpgrade && (() => {
+        const hidden = Math.max(
+          (strategy.total_available ?? 0) - strategy.recommendations.length,
+          1,
+        );
+        return (
+          <UpgradeCallout
+            onUpgrade={onUpgrade}
+            title={`${hidden} more SEO ${hidden === 1 ? 'recommendation is' : 'recommendations are'} ready`}
+            subtitle="Your plan shows your top-priority recommendations only. Upgrade your plan to see your complete SEO strategy."
+          />
+        );
+      })()}
     </div>
   );
 }

@@ -22,8 +22,9 @@ from core.database.models import (
     SnapshotType,
     User,
 )
+from core.database.models.page_restructure import PageRestructure
 from core.logging import get_logger
-from modules.billing.entitlements import has_feature
+from modules.billing.entitlements import has_feature, page_restructure_limit
 from modules.ai_readiness.citability import weighted_site_average
 from modules.ai_readiness.schema_audit import (
     generate_schema_audit_report,
@@ -262,6 +263,17 @@ async def get_ai_readiness(
     # --- Before/After progress ---
     progress = await _build_progress(db, website_id)
 
+    # --- Restructure quota (per-tier cap on AI page restructures) ---
+    restructured_r = await db.execute(
+        select(PageRestructure.page_id).where(PageRestructure.website_id == website_id)
+    )
+    restructured_ids = [str(pid) for (pid,) in restructured_r.all()]
+    restructure_quota = {
+        "limit": page_restructure_limit(current_user),  # None = unlimited
+        "used": len(restructured_ids),
+        "page_ids": restructured_ids,
+    }
+
     # --- Per-page list (worst citability first — most actionable) ---
     pages_out = sorted(
         (
@@ -303,6 +315,7 @@ async def get_ai_readiness(
         "eeat": eeat_out,
         "schema_audit": schema_audit,
         "progress": progress,
+        "restructure_quota": restructure_quota,
         "pages": pages_out,
     }
 

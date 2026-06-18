@@ -15,11 +15,17 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { PLAN_TIERS, type PlanTierInfo } from '../../lib/plans';
-import type { PlanTier, BillingPeriod, RegisterRequest } from '../../lib/api';
+import {
+  requestSignupOtp, validateCoupon, applyCouponToPrice,
+  type PlanTier, type BillingPeriod, type RegisterRequest, type CouponResult,
+} from '../../lib/api';
+import { OtpStep } from './OtpStep';
+import { LogoMark } from '../../components/LogoMark';
 
 interface RegisterFlowProps {
   initialPlan: PlanTier;
   initialBilling: BillingPeriod;
+  initialCoupon?: string | null;
   loading: boolean;
   loadingLabel: string;
   error: string | null;
@@ -60,9 +66,15 @@ const RX_CSS = `
   .rx-badge { font-size:8.5px; font-weight:700; letter-spacing:.8px; padding:2px 6px; border-radius:999px; background: var(--ax-green-tint); color: var(--shell-green); border:1px solid var(--ax-green-border); text-transform:uppercase; }
 
   /* order summary on step 2 */
-  .rx-summary { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:13px 15px; border-radius:13px; background: var(--ax-green-tint); border:1px solid var(--ax-green-border); margin-bottom:22px; }
+  .rx-summary { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:13px 15px; border-radius:13px; background: var(--ax-green-tint); border:1px solid var(--ax-green-border); margin-bottom:14px; }
   .rx-change { background:none; border:none; cursor:pointer; font-family:inherit; font-size:12px; font-weight:700; color: var(--shell-green); padding:0; transition: opacity .18s; }
   .rx-change:hover { opacity:.75; }
+
+  /* coupon row */
+  .rx-coupon { display:flex; gap:8px; align-items:stretch; margin-bottom:22px; }
+  .rx-coupon-apply { padding:0 16px; border-radius:11px; font-size:12.5px; font-weight:700; border:1px solid var(--ax-green-border); background: var(--ax-green-tint); color: var(--shell-green); cursor:pointer; font-family:inherit; white-space:nowrap; transition: opacity .18s; }
+  .rx-coupon-apply:disabled { opacity:.5; cursor:default; }
+  .rx-coupon-applied { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:11px 14px; border-radius:11px; background: var(--ax-green-tint); border:1px solid var(--ax-green-border); margin-bottom:22px; font-size:12.5px; color: var(--shell-text-strong); }
 `;
 
 /** ₹ price formatted in the Indian numbering system. */
@@ -75,9 +87,9 @@ function planMonthly(tier: PlanTierInfo, billing: BillingPeriod): number {
 }
 
 export function RegisterFlow({
-  initialPlan, initialBilling, loading, loadingLabel, error, onSubmit, onSwitchToLogin,
+  initialPlan, initialBilling, initialCoupon, loading, loadingLabel, error, onSubmit, onSwitchToLogin,
 }: RegisterFlowProps) {
-  const [step, setStep] = useState<'plan' | 'details'>('plan');
+  const [step, setStep] = useState<'plan' | 'details' | 'verify'>('plan');
   const [plan, setPlan] = useState<PlanTier>(initialPlan);
   const [billing, setBilling] = useState<BillingPeriod>(initialBilling);
 
@@ -86,13 +98,64 @@ export function RegisterFlow({
   const [password, setPassword] = useState('');
   const [url, setUrl] = useState('');
 
+  // Coupon — applied on the details step, re-validated against the chosen plan.
+  const [couponInput, setCouponInput] = useState(initialCoupon ?? '');
+  const [coupon, setCoupon] = useState<CouponResult | null>(null);
+  const [couponMsg, setCouponMsg] = useState<string | null>(null);
+  const [checkingCoupon, setCheckingCoupon] = useState(false);
+
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+
   const selected = PLAN_TIERS.find(t => t.id === plan) ?? PLAN_TIERS[0];
 
-  const submit = (e: FormEvent) => {
+  const applyCoupon = async () => {
+    const code = couponInput.trim();
+    if (!code) return;
+    setCheckingCoupon(true);
+    setCouponMsg(null);
+    try {
+      const res = await validateCoupon({ code, plan_tier: plan, billing_period: billing });
+      if (res.valid) {
+        setCoupon(res);
+        setCouponMsg(null);
+      } else {
+        setCoupon(null);
+        setCouponMsg(res.message ?? 'That coupon is not valid');
+      }
+    } catch {
+      setCoupon(null);
+      setCouponMsg('Could not check coupon. Try again.');
+    } finally {
+      setCheckingCoupon(false);
+    }
+  };
+
+  const clearCoupon = () => { setCoupon(null); setCouponInput(''); setCouponMsg(null); };
+
+  // Details form → validate + email the code BEFORE leaving the form, so a
+  // non-business work email (or any send error) surfaces here rather than on
+  // the OTP screen. Advance to verify only once the code is on its way; the
+  // account is created only after the OTP is confirmed (in onVerified below).
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
+    setSendError(null);
+    setSending(true);
+    try {
+      await requestSignupOtp({ email, company_name: company });
+      setStep('verify');
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : 'Could not send the code.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const finishRegister = () => {
     onSubmit({
       company_name: company, email, password, website_url: url,
       plan_tier: plan, billing_period: billing,
+      coupon_code: coupon?.valid ? coupon.code : null,
     });
   };
 
@@ -114,7 +177,7 @@ export function RegisterFlow({
                 key={b}
                 type="button"
                 className={`rx-toggle-btn${billing === b ? ' on' : ''}`}
-                onClick={() => setBilling(b)}
+                onClick={() => { setBilling(b); clearCoupon(); }}
               >
                 {b === 'annual' ? 'Annual · save 20%' : 'Monthly'}
               </button>
@@ -130,7 +193,7 @@ export function RegisterFlow({
                   key={tier.id}
                   type="button"
                   className={`rx-plan${sel ? ' sel' : ''}`}
-                  onClick={() => setPlan(tier.id)}
+                  onClick={() => { setPlan(tier.id); clearCoupon(); }}
                   aria-pressed={sel}
                 >
                   <span className="rx-radio"><span className="rx-radio-dot" /></span>
@@ -168,7 +231,7 @@ export function RegisterFlow({
             <button type="button" className="ax-switch" onClick={onSwitchToLogin}>Sign In →</button>
           </p>
         </div>
-      ) : (
+      ) : step === 'details' ? (
         /* ── Step 2 — account details ───────────────────────────────── */
         <div key="details" style={{ animation: 'ax-rise .45s cubic-bezier(.16,1,.3,1) both' }}>
           <div className="rx-step-head">
@@ -183,17 +246,56 @@ export function RegisterFlow({
                 {selected.name} plan
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--shell-text-muted)', marginTop: 2 }}>
-                {inr(planMonthly(selected, billing))}/mo ·{' '}
+                {coupon?.valid ? (
+                  <>
+                    <span style={{ textDecoration: 'line-through', opacity: 0.6 }}>{inr(planMonthly(selected, billing))}</span>{' '}
+                    <span style={{ color: 'var(--shell-green)', fontWeight: 700 }}>
+                      {inr(applyCouponToPrice(planMonthly(selected, billing), coupon))}/mo
+                    </span>
+                  </>
+                ) : (
+                  <>{inr(planMonthly(selected, billing))}/mo</>
+                )}{' · '}
                 {billing === 'annual' ? `${inr(selected.annualTotal)} billed yearly` : 'billed monthly'}
               </div>
             </div>
             <button type="button" className="rx-change" onClick={() => setStep('plan')}>Change</button>
           </div>
 
-          {error && (
+          {/* Coupon */}
+          {coupon?.valid ? (
+            <div className="rx-coupon-applied">
+              <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                <span style={{ color: 'var(--shell-green)', fontWeight: 800 }}>✓</span>
+                <span style={{ fontWeight: 700, fontFamily: 'monospace' }}>{coupon.code}</span>
+                <span style={{ color: 'var(--shell-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {coupon.label || (coupon.discount_type === 'flat' ? `₹${coupon.discount_value} off` : `${coupon.discount_value}% off`)}
+                </span>
+              </span>
+              <button type="button" className="rx-change" onClick={clearCoupon}>Remove</button>
+            </div>
+          ) : (
+            <div className="rx-coupon">
+              <input
+                type="text"
+                className="ax-input"
+                placeholder="Coupon code (optional)"
+                value={couponInput}
+                onChange={e => setCouponInput(e.target.value.toUpperCase())}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); applyCoupon(); } }}
+                style={{ flex: 1, textTransform: 'uppercase' }}
+              />
+              <button type="button" className="rx-coupon-apply" onClick={applyCoupon} disabled={checkingCoupon || !couponInput.trim()}>
+                {checkingCoupon ? '…' : 'Apply'}
+              </button>
+            </div>
+          )}
+          {couponMsg && <div style={{ fontSize: 11.5, color: 'var(--shell-danger, #f87171)', margin: '-12px 0 16px' }}>{couponMsg}</div>}
+
+          {(sendError || error) && (
             <div className="ax-error">
               <span className="ax-mono" style={{ fontWeight: 700, flexShrink: 0 }}>ERR</span>
-              <span>{error}</span>
+              <span>{sendError || error}</span>
             </div>
           )}
 
@@ -214,14 +316,27 @@ export function RegisterFlow({
               <label className="ax-label ax-mono">WEBSITE URL</label>
               <input required type="text" className="ax-input" placeholder="https://yoursite.com" value={url} onChange={e => setUrl(e.target.value)} />
             </div>
-            <button type="submit" disabled={loading} className="ax-submit">
-              {loading ? <><span className="ax-spinner" />{loadingLabel}</> : 'Continue to Payment  →'}
+            <button type="submit" disabled={sending} className="ax-submit">
+              {sending
+                ? <><LogoMark size={16} mode="loop" color="currentColor" style={{ display: 'inline-block', verticalAlign: '-3px', marginRight: 9 }} />Sending code…</>
+                : 'Continue  →'}
             </button>
             <p className="ax-mono" style={{ margin: '14px 0 0', textAlign: 'center', fontSize: 9.5, color: 'var(--shell-text-faint)', letterSpacing: 1.6 }}>
-              PAY TO ACTIVATE · SITE CRAWLED AFTER PAYMENT
+              WORK EMAIL VERIFIED · PAY TO ACTIVATE · SITE CRAWLED AFTER PAYMENT
             </p>
           </form>
         </div>
+      ) : (
+        /* ── Step 3 — verify work email, then register + checkout ────── */
+        <OtpStep
+          email={email}
+          company={company}
+          sendOnMount={false}
+          onVerified={finishRegister}
+          onBack={() => { setStep('details'); setSendError(null); }}
+          busy={loading}
+          busyLabel={loadingLabel}
+        />
       )}
     </div>
   );

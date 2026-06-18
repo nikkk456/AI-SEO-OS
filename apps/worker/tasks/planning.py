@@ -142,6 +142,10 @@ def generate_content_plan(self, website_id: str) -> dict:
             plan_items=len(plan_items),
         )
 
+        # Natural pipeline end (paid tiers) — notify the user (email + Web Push).
+        from apps.worker.pipeline_state import notify_pipeline_complete
+        notify_pipeline_complete(engine, website_id)
+
         return {
             "status": "completed",
             "website_id": website_id,

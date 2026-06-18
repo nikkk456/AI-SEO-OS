@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func as sa_func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.routes.auth import get_current_user
@@ -22,7 +22,7 @@ from core.database.models import User, Website
 from core.database.models.page import Page
 from core.database.models.page_restructure import PageRestructure
 from core.logging import get_logger
-from modules.billing.entitlements import has_feature
+from modules.billing.entitlements import has_feature, page_restructure_limit
 
 logger = get_logger(__name__)
 
@@ -73,6 +73,34 @@ async def trigger_restructure(
         select(PageRestructure).where(PageRestructure.page_id == page_id)
     )
     existing = existing_r.scalar_one_or_none()
+
+    # Tier cap: a starter account may restructure at most N distinct pages; every
+    # other page stays read-only. Re-restructuring an already-restructured page
+    # (existing record) never counts against the cap. Enforced here so the limit
+    # holds even if the UI is bypassed.
+    limit = page_restructure_limit(current_user)
+    if existing is None and limit is not None:
+        used = (
+            await db.execute(
+                select(sa_func.count(PageRestructure.id)).where(
+                    PageRestructure.website_id == website.id
+                )
+            )
+        ).scalar() or 0
+        if used >= limit:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error": "upgrade_required",
+                    "feature": "page_restructure_limit",
+                    "limit": limit,
+                    "used": used,
+                    "message": (
+                        f"Your plan allows restructuring {limit} "
+                        f"page{'s' if limit != 1 else ''}. Upgrade to restructure more."
+                    ),
+                },
+            )
 
     if existing:
         existing.status = "generating"

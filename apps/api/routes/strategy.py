@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.routes.auth import require_feature
+from modules.billing.entitlements import recommendation_limit
 from core.database import get_db
 from core.database.models import (
     Website,
@@ -140,9 +141,20 @@ async def get_content_gaps(
     gaps = gaps_r.scalars().all()
     gaps_sorted = sorted(gaps, key=lambda g: (priority_order.get(g.priority, 9),))
 
+    # Tier cap: lower tiers see only their plan's slice (highest-priority first).
+    # `total_available`/`capped` tell the FE how many gaps the cap is hiding so it
+    # can show an "upgrade to unlock all" CTA (the slice is the security boundary).
+    limit = recommendation_limit(current_user)
+    total_available = len(gaps_sorted)
+    capped = limit is not None and total_available > limit
+    if limit is not None:
+        gaps_sorted = gaps_sorted[:limit]
+
     return {
         "website_id": str(website_id),
         "total_gaps": len(gaps_sorted),
+        "total_available": total_available,
+        "capped": capped,
         "content_gaps": [
             {
                 "id": str(g.id),
@@ -265,30 +277,54 @@ async def get_competitor_gaps(
 # GET /{website_id}/validated-gaps  (Signal-Validated Gap Architecture)
 # ---------------------------------------------------------------------------
 
+def _brief_view(brief: dict | None) -> dict | None:
+    """Project the content brief down to ONLY the fields the dashboard renders.
+
+    The stored `content_brief` carries heavy research blobs (full SERP
+    intelligence, competitor headings/entities, information-gain reports, FAQ
+    candidate lists, business context). None of it is shown in the UI, so it must
+    not be shipped to the client — it bloats the payload and leaks competitor
+    research. The article generator reads the brief straight from the DB, so this
+    projection does not affect generation. Mirrors the FE `ContentBrief` type.
+    """
+    if not brief:
+        return None
+    aeo = brief.get("aeo_classification") or {}
+    return {
+        "topic": brief.get("topic"),
+        "primary_keyword": brief.get("primary_keyword"),
+        "entity_cluster": brief.get("entity_cluster") or [],
+        "search_volume": brief.get("search_volume"),
+        "keyword_difficulty": brief.get("keyword_difficulty"),
+        "data_confidence": brief.get("data_confidence"),
+        "content_format": brief.get("content_format"),
+        "aeo_classification": (
+            {"type": aeo.get("type"), "reason": aeo.get("reason")} if aeo else None
+        ),
+        "answer_first_opening": brief.get("answer_first_opening"),
+        "schema_to_implement": brief.get("schema_to_implement"),
+        "funnel_stage": brief.get("funnel_stage"),
+        "conversion_logic": brief.get("conversion_logic"),
+        "entity_cluster_coverage_instruction": brief.get("entity_cluster_coverage_instruction"),
+        "rationale": brief.get("rationale"),
+    }
+
+
 def _gap_row(t: Topic) -> dict:
-    """Serialise a scored registry topic for the dashboard."""
-    prov = t.demand_score_provenance or {}
-    detail = t.gap_score_detail or {}
+    """Serialise a scored registry topic for the dashboard.
+
+    Only the fields the client Gap Analysis tab renders are returned. The internal
+    scoring detail (business_fit, market_demand_score, score_breakdown,
+    demand_provenance, raw intent) is used by the scorer/admin tooling, not the
+    client UI, so it is intentionally not shipped to the client.
+    """
     return {
         "topic_id": str(t.id),
         "rank": t.gap_rank,
         "topic": t.canonical_name or t.name,
-        "intent": t.intent,
         "unified_score": round(t.unified_score, 1) if t.unified_score is not None else None,
-        "business_fit": round(t.business_fit, 2) if t.business_fit is not None else None,
-        "market_demand_score": round(t.market_demand_score, 1) if t.market_demand_score is not None else None,
         "signals": [k for k, v in (t.signals or {}).items() if v],
-        "score_breakdown": {
-            "demand": detail.get("demand"),
-            "kd": detail.get("kd"),
-            "business_fit_points": detail.get("business_fit_points"),
-            "signal_bonus": detail.get("signal_bonus"),
-        },
-        "demand_provenance": {
-            "present_signals": prov.get("present_signals"),
-            "coverage_weight": prov.get("coverage_weight"),
-        },
-        "brief": t.content_brief,
+        "brief": _brief_view(t.content_brief),
     }
 
 
@@ -330,9 +366,23 @@ async def get_validated_gaps(
     top_gaps = [_gap_row(t) for t in scored if t.gap_tier == "brief"]
     reserve_gaps = [_gap_row(t) for t in scored if t.gap_tier == "reserve"]
 
+    # Tier cap: Starter (and below) see only their plan's slice of the validated
+    # top gaps; Pro+ see the full brief set. Enforced here so the FE can never
+    # request more than the plan allows. The reserve pool (ranks beyond the brief
+    # set) is suppressed for capped tiers too — it must not leak via the raw API.
+    limit = recommendation_limit(current_user)
+    # Everything a Pro+ account would unlock here: the full brief set + reserve pool.
+    total_available = len(top_gaps) + len(reserve_gaps)
+    capped = limit is not None and total_available > limit
+    if limit is not None:
+        top_gaps = top_gaps[:limit]
+        reserve_gaps = []
+
     return {
         "website_id": str(website_id),
         "computed": bool(scored),
+        "capped": capped,
+        "total_available": total_available,
         "top_gaps": top_gaps,
         "reserve_gaps": reserve_gaps,
         "enhancement_gaps": [
@@ -383,11 +433,21 @@ async def get_content_roadmap(
     )
     topics = topics_r.scalars().all()
 
+    # Tier cap: lower tiers get a shorter gap-plan roadmap (top-ranked first).
+    # total_available/capped drive the "unlock the full roadmap" CTA on the FE.
+    limit = recommendation_limit(current_user)
+    total_available = len(topics)
+    capped = limit is not None and total_available > limit
+    if limit is not None:
+        topics = topics[:limit]
+
     if not topics:
         return {
             "website_id": str(website_id),
             "source": "validated_gaps",
             "total_items": 0,
+            "total_available": total_available,
+            "capped": capped,
             "weeks": [],
         }
 
@@ -436,6 +496,8 @@ async def get_content_roadmap(
         "website_id": str(website_id),
         "source": "validated_gaps",
         "total_items": len(topics),
+        "total_available": total_available,
+        "capped": capped,
         "weeks": weeks,
     }
 
@@ -642,9 +704,20 @@ async def get_seo_strategy(
     priority_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     recs_sorted = sorted(recs, key=lambda r: priority_order.get(r.priority, 9))
 
+    # Tier cap: Starter (and below) see only their plan's number of SEO blog
+    # recommendations (highest-priority first); Pro+ see all. The strategy engine
+    # always generates 5 — the slice is what each tier is entitled to view.
+    limit = recommendation_limit(current_user)
+    total_available = len(recs_sorted)
+    capped = limit is not None and total_available > limit
+    if limit is not None:
+        recs_sorted = recs_sorted[:limit]
+
     return {
         "website_id": str(website_id),
         "total_recommendations": len(recs_sorted),
+        "total_available": total_available,
+        "capped": capped,
         "strategic_summary": analysis_row.description if analysis_row else None,
         "focus_areas": (analysis_payload or {}).get("focus_areas") or [],
         "business_deep_dive": (analysis_payload or {}).get("business_deep_dive"),

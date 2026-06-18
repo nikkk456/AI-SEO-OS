@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { AdminAuthProvider, useAdminAuth } from './contexts/AdminAuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
@@ -13,19 +13,29 @@ import AdminWebsitePage from './pages/admin/AdminWebsitePage';
 import GscCallbackPage from './pages/GscCallbackPage';
 import PricingPage from './pages/PricingPage';
 import ContactPage from './pages/ContactPage';
+import { ScreenshotGuard } from './components/ScreenshotGuard';
+import { DevToolsGuard } from './components/DevToolsGuard';
+import { PromoBanner } from './components/PromoBanner';
+import { LogoLoader } from './components/LogoLoader';
 import './App.css';
 
 function AppRoutes() {
   const { token, currentUser, authChecking } = useAuth();
-  const { adminToken } = useAdminAuth();
+  const { isAdmin, adminChecking } = useAdminAuth();
+  const location = useLocation();
 
-  if (authChecking) {
+  // Admin routes must wait for the session-cookie probe before deciding, or a
+  // page refresh would bounce a signed-in admin back to the login screen.
+  const onAdminRoute = location.pathname.startsWith('/admin');
+
+  if (authChecking || (onAdminRoute && adminChecking)) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', fontFamily: 'system-ui, sans-serif' }}>
-        <div style={{ textAlign: 'center', color: '#64748b' }}>
-          <div style={{ fontSize: 32, marginBottom: 12 }}>⏳</div>
-          <div>Loading...</div>
-        </div>
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        minHeight: '100vh',
+        backgroundColor: 'var(--shell-bg, #050608)',
+      }}>
+        <LogoLoader size={64} label="Loading…" />
       </div>
     );
   }
@@ -33,9 +43,12 @@ function AppRoutes() {
   const isAuthenticated = !!(token && currentUser);
   // Payment gate: the dashboard is only reachable once a subscription is active.
   const isActive = currentUser?.subscription_status === 'active';
-  const isAdmin = !!adminToken;
 
   return (
+    <>
+    <ScreenshotGuard />
+    <DevToolsGuard />
+    <PromoBanner />
     <Routes>
       {/* Public */}
       <Route path="/"        element={<LandingPage />} />
@@ -57,10 +70,13 @@ function AppRoutes() {
 
       {/* Admin — protected */}
       <Route path="/admin/dashboard" element={isAdmin ? <AdminOverviewPage /> : <Navigate to="/admin" replace />} />
+      {/* Promotions folded into a dashboard tab; keep the old link working. */}
+      <Route path="/admin/promotions" element={<Navigate to="/admin/dashboard" replace />} />
       <Route path="/admin/websites/:id" element={isAdmin ? <AdminWebsitePage /> : <Navigate to="/admin" replace />} />
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </>
   );
 }
 

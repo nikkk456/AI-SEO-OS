@@ -1,17 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAdminAuth } from '../../contexts/AdminAuthContext';
-import { sleep } from '../../lib/utils';
-import type {
-  WebsiteSummary, IntelligenceData, TopicsData,
-  AuthorityData, ContentGapsData, LinkSuggestionsData,
-  SeoStrategyData, ContentPlanData,
-} from '../../lib/api';
+import { LogoLoader } from '../../components/LogoLoader';
 import {
-  getWebsiteSummary, getIntelligence, getTopics,
-  getAuthorityScores, getContentGaps, getLinkSuggestions,
-  getSeoStrategy, getContentPlan, runPhase3,
-} from '../../lib/api';
+  getAdminWebsiteOverview, adminRecrawl, type AdminWebsiteOverview,
+} from '../../lib/adminApi';
 
 import {
   DashboardShell,
@@ -23,21 +16,34 @@ import {
   type SidebarTab,
 } from '../../components/shell';
 
-import { AdminOverviewTab }     from '../../components/admin/tabs/AdminOverviewTab';
-import { AdminIntelligenceTab } from '../../components/admin/tabs/AdminIntelligenceTab';
-import { AdminEntitiesTab }     from '../../components/admin/tabs/AdminEntitiesTab';
-import { AdminTopicsTab }       from '../../components/admin/tabs/AdminTopicsTab';
-import { AdminAuthorityTab }    from '../../components/admin/tabs/AdminAuthorityTab';
-import { AdminGapsTab }         from '../../components/admin/tabs/AdminGapsTab';
-import { AdminLinksTab }        from '../../components/admin/tabs/AdminLinksTab';
-import { AdminStrategyTab }     from '../../components/admin/tabs/AdminStrategyTab';
-import { AdminPlanTab }         from '../../components/admin/tabs/AdminPlanTab';
+import {
+  InspectorOverview, InspectorPages, InspectorEntities, InspectorTopics,
+  InspectorAuthority, InspectorGaps, InspectorStrategy, InspectorLinks,
+  InspectorAiReadiness, InspectorAiVisibility, InspectorArticles,
+  InspectorCalendar, InspectorRestructures, InspectorGsc,
+} from '../../components/admin/inspector/InspectorTabs';
 
-type ActiveTab = 'overview' | 'intelligence' | 'entities' | 'topics' | 'authority' | 'gaps' | 'links' | 'strategy' | 'plan';
+type ActiveTab =
+  | 'overview' | 'ai_readiness' | 'ai_visibility' | 'articles' | 'calendar'
+  | 'restructures' | 'pages' | 'entities' | 'topics' | 'authority'
+  | 'gaps' | 'strategy' | 'links' | 'gsc';
 
-// ---------------------------------------------------------------------------
-// Main page
-// ---------------------------------------------------------------------------
+const TAB_TITLES: Record<ActiveTab, string> = {
+  overview: 'Overview',
+  ai_readiness: 'AI Readiness (AEO Audit)',
+  ai_visibility: 'AI Visibility',
+  articles: 'Generated Articles',
+  calendar: 'Content Calendar',
+  restructures: 'Page Restructures',
+  pages: 'Crawled Pages',
+  entities: 'Entities',
+  topics: 'Topics',
+  authority: 'Authority',
+  gaps: 'Content Gaps',
+  strategy: 'Strategy',
+  links: 'Internal Links',
+  gsc: 'Search Console',
+};
 
 export default function AdminWebsitePage() {
   const { id: websiteId } = useParams<{ id: string }>();
@@ -47,133 +53,89 @@ export default function AdminWebsitePage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [overview, setOverview] = useState<AdminWebsiteOverview | null>(null);
 
-  const [summary, setSummary] = useState<WebsiteSummary | null>(null);
-  const [intelligence, setIntelligence] = useState<IntelligenceData | null>(null);
-  const [topics, setTopics] = useState<TopicsData | null>(null);
-  const [authority, setAuthority] = useState<AuthorityData | null>(null);
-  const [contentGaps, setContentGaps] = useState<ContentGapsData | null>(null);
-  const [linkSuggestions, setLinkSuggestions] = useState<LinkSuggestionsData | null>(null);
-  const [strategy, setStrategy] = useState<SeoStrategyData | null>(null);
-  const [contentPlan, setContentPlan] = useState<ContentPlanData | null>(null);
-  const [phase3Loading, setPhase3Loading] = useState(false);
-  const [gapFilter, setGapFilter] = useState<{ priority: string; funnel: string; type: string }>({ priority: '', funnel: '', type: '' });
-
-  const phase3HasData = (authority?.topics_scored ?? 0) > 0;
+  const [recrawling, setRecrawling] = useState(false);
+  const [recrawlMsg, setRecrawlMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!websiteId) return;
     setLoading(true);
-    Promise.allSettled([
-      getWebsiteSummary(websiteId),
-      getIntelligence(websiteId),
-      getTopics(websiteId),
-      getAuthorityScores(websiteId),
-      getContentGaps(websiteId),
-      getLinkSuggestions(websiteId),
-      getSeoStrategy(websiteId),
-      getContentPlan(websiteId),
-    ]).then(([s, i, t, auth, gaps, links, strat, plan]) => {
-      if (s.status === 'fulfilled') setSummary(s.value);
-      if (i.status === 'fulfilled') setIntelligence(i.value);
-      if (t.status === 'fulfilled') setTopics(t.value);
-      if (auth.status === 'fulfilled') setAuthority(auth.value);
-      if (gaps.status === 'fulfilled') setContentGaps(gaps.value);
-      if (links.status === 'fulfilled') setLinkSuggestions(links.value);
-      if (strat.status === 'fulfilled') setStrategy(strat.value);
-      if (plan.status === 'fulfilled') setContentPlan(plan.value);
-    }).catch(err => {
-      if (err instanceof Error && err.message === 'UNAUTHORIZED') {
-        handleAdminLogout();
-        navigate('/admin', { replace: true });
-      } else {
-        setError('Failed to load website data');
-      }
-    }).finally(() => setLoading(false));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    getAdminWebsiteOverview(websiteId)
+      .then(setOverview)
+      .catch(err => {
+        if (err instanceof Error && err.message === 'UNAUTHORIZED') {
+          handleAdminLogout();
+          navigate('/admin', { replace: true });
+        } else {
+          setError('Failed to load website data');
+        }
+      })
+      .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [websiteId]);
 
-  const handleRunPhase3 = async () => {
-    if (!websiteId) return;
-    setPhase3Loading(true);
+  const handleRecrawl = async () => {
+    if (!websiteId || recrawling) return;
+    setRecrawling(true);
+    setRecrawlMsg(null);
     try {
-      await runPhase3(websiteId);
-      for (let i = 0; i < 48; i++) {
-        await sleep(8000);
-        const auth = await getAuthorityScores(websiteId);
-        if (auth.topics_scored > 0) {
-          setAuthority(auth);
-          const [gaps, links, strat, plan] = await Promise.allSettled([
-            getContentGaps(websiteId),
-            getLinkSuggestions(websiteId),
-            getSeoStrategy(websiteId),
-            getContentPlan(websiteId),
-          ]);
-          if (gaps.status === 'fulfilled') setContentGaps(gaps.value);
-          if (links.status === 'fulfilled') setLinkSuggestions(links.value);
-          if (strat.status === 'fulfilled') setStrategy(strat.value);
-          if (plan.status === 'fulfilled') setContentPlan(plan.value);
-          break;
-        }
-      }
+      const res = await adminRecrawl(websiteId);
+      setRecrawlMsg(res.message || 'Re-crawl dispatched.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Phase 3 failed');
+      setRecrawlMsg(err instanceof Error ? err.message : 'Re-crawl failed');
     } finally {
-      setPhase3Loading(false);
+      setRecrawling(false);
     }
   };
 
+  const counts = overview?.counts ?? {};
   const TABS: Array<{ key: ActiveTab; label: string; badge?: number }> = [
-    { key: 'overview',     label: 'Overview' },
-    { key: 'intelligence', label: 'Intelligence' },
-    { key: 'entities',     label: 'Entities',      badge: intelligence?.entity_count },
-    { key: 'topics',       label: 'Topics',         badge: topics?.total_topics },
-    { key: 'authority',    label: 'Authority',      badge: authority?.topics_scored },
-    { key: 'gaps',         label: 'Content Gaps',   badge: contentGaps?.total_gaps },
-    { key: 'links',        label: 'Internal Links', badge: linkSuggestions?.total_suggestions },
-    { key: 'strategy',     label: 'Strategy',       badge: strategy?.total_recommendations },
-    { key: 'plan',         label: 'Content Plan',   badge: contentPlan?.total_items },
+    { key: 'overview',      label: 'Overview' },
+    { key: 'ai_readiness',  label: 'AI Readiness',   badge: counts.eeat_scores },
+    { key: 'ai_visibility', label: 'AI Visibility',  badge: counts.ai_visibility_runs },
+    { key: 'articles',      label: 'Generated Articles', badge: counts.article_drafts },
+    { key: 'calendar',      label: 'Content Calendar',   badge: counts.content_calendar_items },
+    { key: 'restructures',  label: 'Page Restructures',  badge: counts.page_restructures },
+    { key: 'pages',         label: 'Crawled Pages',  badge: counts.pages },
+    { key: 'entities',      label: 'Entities',       badge: counts.entities },
+    { key: 'topics',        label: 'Topics',         badge: counts.topics },
+    { key: 'authority',     label: 'Authority',      badge: counts.authority_scores },
+    { key: 'gaps',          label: 'Content Gaps',   badge: counts.content_gaps },
+    { key: 'strategy',      label: 'Strategy',       badge: counts.seo_recommendations },
+    { key: 'links',         label: 'Internal Links', badge: counts.internal_link_suggestions },
+    { key: 'gsc',           label: 'Search Console', badge: counts.gsc_keyword_snapshots },
   ];
 
-  const TAB_TITLES: Record<ActiveTab, string> = {
-    overview: 'Overview',
-    intelligence: 'Intelligence',
-    entities: 'Entities',
-    topics: 'Topics',
-    authority: 'Authority',
-    gaps: 'Content Gaps',
-    links: 'Internal Links',
-    strategy: 'Strategy',
-    plan: 'Content Plan',
-  };
+  const website = overview?.website;
+  const domain = website ? String(website.domain ?? '') : '';
+  const rootUrl = website ? String(website.root_url ?? '') : '';
 
-  // Sidebar: website info block (shown after summary loads)
   const websiteInfo = loading ? (
-    <div style={{ fontSize: 13, color: T.textFaint }}>Loading…</div>
-  ) : summary ? (
+    <LogoLoader inline size={20} label="Loading…" />
+  ) : website ? (
     <>
       <div style={{ fontSize: 14, fontWeight: 700, color: T.textStrong, marginBottom: 4, wordBreak: 'break-all', lineHeight: 1.3 }}>
-        {summary.website.domain}
+        {domain}
       </div>
-      <a href={summary.website.root_url} target="_blank" rel="noreferrer"
+      <a href={rootUrl} target="_blank" rel="noreferrer"
         style={{ fontSize: 11, color: T.greenFaded, textDecoration: 'none', wordBreak: 'break-all' }}>
-        {summary.website.root_url}
+        {rootUrl}
       </a>
     </>
   ) : (
     <div style={{ fontSize: 13, color: T.textMuted }}>—</div>
   );
 
-  // Sidebar: pipeline status rows
   const pipelineStatus = (
     <>
-      <SidebarStatusRow label="Crawled"  done={!!summary} value={summary ? `${summary.summary.total_pages} pages` : null} />
-      <SidebarStatusRow label="Analyzed" done={!!intelligence?.analysis_ready} />
-      <SidebarStatusRow label="Phase 3"  done={phase3HasData} value={authority?.topics_scored ? `${authority.topics_scored} topics` : null} />
+      <SidebarStatusRow label="Pages"    done={(counts.pages ?? 0) > 0} value={counts.pages ? `${counts.pages}` : null} />
+      <SidebarStatusRow label="Analyzed" done={!!overview?.business_understanding} />
+      <SidebarStatusRow label="Authority" done={(counts.authority_scores ?? 0) > 0} value={counts.authority_scores ? `${counts.authority_scores} topics` : null} />
+      <SidebarStatusRow label="Articles" done={(counts.article_drafts ?? 0) > 0} value={counts.article_drafts ? `${counts.article_drafts}` : null} />
     </>
   );
 
-  // Sidebar footer: back + sign out
   const footer = (
     <>
       <SidebarButton onClick={() => navigate('/admin/dashboard')}>All Websites</SidebarButton>
@@ -183,20 +145,39 @@ export default function AdminWebsitePage() {
     </>
   );
 
-  // Topbar: breadcrumb + quick stats
   const breadcrumb = [
     { label: 'Websites', onClick: () => navigate('/admin/dashboard') },
-    { label: summary?.website.domain ?? '…' },
+    { label: domain || '…' },
     { label: TAB_TITLES[activeTab] },
   ];
 
   const topbarRight = (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-      {summary && (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+      {recrawlMsg && (
+        <span style={{ fontSize: 11, color: T.greenFaded, maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {recrawlMsg}
+        </span>
+      )}
+      {website && (
+        <button
+          onClick={handleRecrawl}
+          disabled={recrawling}
+          title="Re-crawl + re-run the full pipeline (no limits)"
+          style={{
+            fontSize: 12, fontWeight: 600, padding: '6px 12px', borderRadius: 8,
+            cursor: recrawling ? 'default' : 'pointer',
+            background: T.green, color: 'var(--on-green)', border: 'none',
+            opacity: recrawling ? 0.6 : 1,
+          }}
+        >
+          {recrawling ? 'Dispatching…' : '↻ Re-crawl'}
+        </button>
+      )}
+      {overview && (
         <TopbarStatStrip stats={[
-          { label: 'Pages',    value: summary.summary.total_pages },
-          { label: 'Words',    value: `${(summary.summary.total_words / 1000).toFixed(0)}k` },
-          { label: 'Entities', value: intelligence?.entity_count ?? '—' },
+          { label: 'Pages',    value: counts.pages ?? 0 },
+          { label: 'Articles', value: counts.article_drafts ?? 0 },
+          { label: 'AIV runs', value: counts.ai_visibility_runs ?? 0 },
         ]} />
       )}
       <ThemeToggle />
@@ -219,36 +200,20 @@ export default function AdminWebsitePage() {
       loadingMessage="Loading website data…"
       error={error}
     >
-      {summary && activeTab === 'overview' && (
-        <AdminOverviewTab summary={summary} intelligence={intelligence} />
-      )}
-      {summary && activeTab === 'intelligence' && (
-        <AdminIntelligenceTab
-          intelligence={intelligence}
-          websiteId={websiteId ?? null}
-          onRefreshIntelligence={async () => { if (websiteId) setIntelligence(await getIntelligence(websiteId)); }}
-          onResumePipeline={async () => {}}
-        />
-      )}
-      {summary && activeTab === 'entities' && <AdminEntitiesTab intelligence={intelligence} />}
-      {summary && activeTab === 'topics' && (
-        <AdminTopicsTab topics={topics} websiteId={websiteId ?? null} onRefresh={async () => { if (websiteId) setTopics(await getTopics(websiteId)); }} />
-      )}
-      {summary && activeTab === 'authority' && (
-        <AdminAuthorityTab authority={authority} phase3HasData={phase3HasData} phase3Loading={phase3Loading} onRunPhase3={handleRunPhase3} onRefresh={async () => { if (websiteId) setAuthority(await getAuthorityScores(websiteId)); }} />
-      )}
-      {summary && activeTab === 'gaps' && (
-        <AdminGapsTab contentGaps={contentGaps} phase3HasData={phase3HasData} phase3Loading={phase3Loading} gapFilter={gapFilter} onFilterChange={partial => setGapFilter(f => ({ ...f, ...partial }))} onRunPhase3={handleRunPhase3} onRefresh={async () => { if (websiteId) setContentGaps(await getContentGaps(websiteId)); }} websiteId={websiteId ?? null} />
-      )}
-      {summary && activeTab === 'links' && (
-        <AdminLinksTab linkSuggestions={linkSuggestions} phase3HasData={phase3HasData} phase3Loading={phase3Loading} onRunPhase3={handleRunPhase3} onRefresh={async () => { if (websiteId) setLinkSuggestions(await getLinkSuggestions(websiteId)); }} websiteId={websiteId ?? null} />
-      )}
-      {summary && activeTab === 'strategy' && (
-        <AdminStrategyTab strategy={strategy} phase3HasData={phase3HasData} phase3Loading={phase3Loading} onRunPhase3={handleRunPhase3} onRefresh={async () => { if (websiteId) setStrategy(await getSeoStrategy(websiteId)); }} websiteId={websiteId ?? null} />
-      )}
-      {summary && activeTab === 'plan' && (
-        <AdminPlanTab contentPlan={contentPlan} phase3HasData={phase3HasData} phase3Loading={phase3Loading} onRunPhase3={handleRunPhase3} onRefresh={async () => { if (websiteId) setContentPlan(await getContentPlan(websiteId)); }} websiteId={websiteId ?? null} />
-      )}
+      {overview && activeTab === 'overview' && <InspectorOverview data={overview} />}
+      {websiteId && activeTab === 'ai_readiness'  && <InspectorAiReadiness websiteId={websiteId} />}
+      {websiteId && activeTab === 'ai_visibility' && <InspectorAiVisibility websiteId={websiteId} />}
+      {websiteId && activeTab === 'articles'      && <InspectorArticles websiteId={websiteId} />}
+      {websiteId && activeTab === 'calendar'      && <InspectorCalendar websiteId={websiteId} />}
+      {websiteId && activeTab === 'restructures'  && <InspectorRestructures websiteId={websiteId} />}
+      {websiteId && activeTab === 'pages'         && <InspectorPages websiteId={websiteId} />}
+      {websiteId && activeTab === 'entities'      && <InspectorEntities websiteId={websiteId} />}
+      {websiteId && activeTab === 'topics'        && <InspectorTopics websiteId={websiteId} />}
+      {websiteId && activeTab === 'authority'     && <InspectorAuthority websiteId={websiteId} />}
+      {websiteId && activeTab === 'gaps'          && <InspectorGaps websiteId={websiteId} />}
+      {websiteId && activeTab === 'strategy'      && <InspectorStrategy websiteId={websiteId} />}
+      {websiteId && activeTab === 'links'         && <InspectorLinks websiteId={websiteId} />}
+      {websiteId && activeTab === 'gsc'           && <InspectorGsc websiteId={websiteId} />}
     </DashboardShell>
   );
 }

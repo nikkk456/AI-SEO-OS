@@ -6,6 +6,7 @@
  * AEO badges (zero-click risk, format, schema, citation strategy) live in a
  * collapsible footer section.
  */
+import { Newspaper, CalendarDays, FileText, Target, type LucideIcon } from 'lucide-react';
 import type { SeoRecommendation } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
 import { PRIORITY_COLORS, FUNNEL_COLORS, REC_TYPE_COLORS } from '../../../../lib/constants';
@@ -167,11 +168,11 @@ function BlogRecCard({ rec, index }: { rec: SeoRecommendation; index: number }) 
 
       {/* News / Event hooks */}
       {newsHook && (
-        <HookBanner icon="📰" text={newsHook}
+        <HookBanner Icon={Newspaper} text={newsHook}
           bg="var(--accent-info-bg)" border="var(--accent-info-border)" fg="var(--accent-cyan-text)" />
       )}
       {eventHook && (
-        <HookBanner icon="📅" text={eventHook}
+        <HookBanner Icon={CalendarDays} text={eventHook}
           bg="var(--accent-ai-bg)" border="var(--accent-info-border)" fg="var(--accent-ai-text)" />
       )}
 
@@ -226,8 +227,9 @@ function BlogRecCard({ rec, index }: { rec: SeoRecommendation; index: number }) 
                 padding: '2px 8px', fontSize: 10, fontWeight: 600,
                 backgroundColor: 'var(--accent-info-bg)', color: 'var(--accent-info-text)',
                 borderRadius: 5,
+                display: 'inline-flex', alignItems: 'center', gap: 4,
               }}>
-                📝 {rec.content_format}
+                <FileText size={11} /> {rec.content_format}
               </span>
             )}
 
@@ -237,8 +239,9 @@ function BlogRecCard({ rec, index }: { rec: SeoRecommendation; index: number }) 
                 <span style={{
                   padding: '2px 8px', fontSize: 10, fontWeight: 600,
                   backgroundColor: cm.bg, color: cm.fg, borderRadius: 5,
+                  display: 'inline-flex', alignItems: 'center', gap: 4,
                 }}>
-                  🎯 {rec.citation_vs_clicks.replace(/_/g, ' ')}
+                  <Target size={11} /> {rec.citation_vs_clicks.replace(/_/g, ' ')}
                 </span>
               );
             })()}
@@ -329,8 +332,8 @@ function Pill({ children, fg, bg, border, uppercase = false }: {
   );
 }
 
-function HookBanner({ icon, text, bg, border, fg }: {
-  icon: string; text: string; bg: string; border: string; fg: string;
+function HookBanner({ Icon, text, bg, border, fg }: {
+  Icon: LucideIcon; text: string; bg: string; border: string; fg: string;
 }) {
   return (
     <div style={{
@@ -339,7 +342,7 @@ function HookBanner({ icon, text, bg, border, fg }: {
       backgroundColor: bg, border: `1px solid ${border}`,
       borderRadius: 7,
     }}>
-      <span style={{ fontSize: 13, flexShrink: 0 }}>{icon}</span>
+      <Icon size={13} style={{ flexShrink: 0, marginTop: 1, color: fg }} />
       <span style={{ fontSize: 11, color: fg, lineHeight: 1.45 }}>{text}</span>
     </div>
   );

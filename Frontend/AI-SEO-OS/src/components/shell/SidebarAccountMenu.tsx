@@ -204,6 +204,7 @@ function MenuItem({ label, icon, onClick, href, accent }: MenuItemProps) {
   if (href) {
     return (
       <a href={href} role="menuitem" onClick={onClick} style={style}
+        target="_blank" rel="noopener noreferrer"
         onMouseEnter={hover} onMouseLeave={unhover}>
         {inner}
       </a>

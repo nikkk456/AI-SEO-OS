@@ -8,6 +8,7 @@
  *
  * A fourth card (Value Propositions) appears when present.
  */
+import { Package, Target, Sparkles, Gem, type LucideIcon } from 'lucide-react';
 import type { BusinessUnderstanding } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
 
@@ -44,7 +45,7 @@ export function ValueArchitecture({ bu }: Props) {
           title="Core Offers"
           subtitle="Products and services the site sells."
           items={offers}
-          icon="📦"
+          Icon={Package}
           accent="var(--accent-info-text)"
         />
         <ItemList
@@ -52,7 +53,7 @@ export function ValueArchitecture({ bu }: Props) {
           title="Pain Points Solved"
           subtitle="The problems this business addresses."
           items={pains}
-          icon="🎯"
+          Icon={Target}
           accent="var(--accent-danger-text)"
         />
         <ItemList
@@ -60,7 +61,7 @@ export function ValueArchitecture({ bu }: Props) {
           title="Conversion Goals"
           subtitle="Primary actions visitors should take."
           items={goals}
-          icon="✨"
+          Icon={Sparkles}
           accent="var(--accent-success-text)"
         />
       </div>
@@ -71,7 +72,7 @@ export function ValueArchitecture({ bu }: Props) {
           title="Value Propositions"
           subtitle="Why a customer should pick this over the alternative."
           items={value}
-          icon="💎"
+          Icon={Gem}
           accent="var(--accent-ai-text)"
           horizontal
         />
@@ -87,12 +88,12 @@ interface ItemListProps {
   title: string;
   subtitle?: string;
   items: string[];
-  icon: string;
+  Icon: LucideIcon;
   accent: string;
   horizontal?: boolean;
 }
 
-function ItemList({ eyebrow, title, subtitle, items, icon, accent, horizontal = false }: ItemListProps) {
+function ItemList({ eyebrow, title, subtitle, items, Icon, accent, horizontal = false }: ItemListProps) {
   if (items.length === 0) return null;
 
   const fixedHeight = !horizontal;
@@ -106,20 +107,32 @@ function ItemList({ eyebrow, title, subtitle, items, icon, accent, horizontal = 
         flexDirection: 'column',
       } : undefined}
     >
-      <SectionHeader
-        eyebrow={eyebrow}
-        title={`${icon} ${title}`}
-        subtitle={subtitle}
-        right={
-          <span style={{
-            padding: '3px 9px', fontSize: 11, fontWeight: 700,
-            backgroundColor: 'var(--surface-mute)', color: 'var(--text-default)',
-            borderRadius: 99, fontVariantNumeric: 'tabular-nums',
-          }}>
-            {items.length}
-          </span>
-        }
-      />
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+        <span style={{
+          width: 34, height: 34, borderRadius: 9, flexShrink: 0,
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+          backgroundColor: 'var(--surface-mute)', border: '1px solid var(--surface-border)',
+          color: accent,
+        }}>
+          <Icon size={17} />
+        </span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <SectionHeader
+            eyebrow={eyebrow}
+            title={title}
+            subtitle={subtitle}
+            right={
+              <span style={{
+                padding: '3px 9px', fontSize: 11, fontWeight: 700,
+                backgroundColor: 'var(--surface-mute)', color: 'var(--text-default)',
+                borderRadius: 99, fontVariantNumeric: 'tabular-nums',
+              }}>
+                {items.length}
+              </span>
+            }
+          />
+        </div>
+      </div>
       <div style={{
         display: horizontal ? 'grid' : 'flex',
         gridTemplateColumns: horizontal ? 'repeat(auto-fill, minmax(220px, 1fr))' : undefined,

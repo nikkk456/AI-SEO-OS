@@ -8,6 +8,8 @@
  * re-dispatched after a failure while the dashboard is already open).
  */
 
+import { LogoLoader } from '../LogoLoader';
+
 interface Props {
   onRefresh: () => void;
 }
@@ -19,13 +21,7 @@ export function PipelinePendingPanel({ onRefresh }: Props) {
       backgroundColor: 'var(--shell-bg-elevated, #101012)',
       border: '1px dashed var(--shell-border, #26262a)', borderRadius: 12,
     }}>
-      <style>{`@keyframes _ppp_spin{to{transform:rotate(360deg)}}`}</style>
-      <div style={{
-        width: 34, height: 34, margin: '0 auto 16px',
-        border: '3px solid var(--shell-border, #26262a)',
-        borderTopColor: '#00d97e', borderRadius: '50%',
-        animation: '_ppp_spin 0.9s linear infinite',
-      }} />
+      <LogoLoader size={48} style={{ marginBottom: 16 }} />
       <h3 style={{ margin: '0 0 8px', fontSize: 17, color: 'var(--text-strong)' }}>
         Generating this section
       </h3>

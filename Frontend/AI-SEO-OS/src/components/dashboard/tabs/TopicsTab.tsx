@@ -1,3 +1,4 @@
+import { FolderOpen } from 'lucide-react';
 import type { TopicsData } from '../../../lib/api';
 
 interface Props {
@@ -10,7 +11,7 @@ export function TopicsTab({ topics, websiteId, onRefresh }: Props) {
   if (!topics || topics.total_topics === 0) {
     return (
       <div style={{ padding: 32, textAlign: 'center', backgroundColor: '#fafafa', border: '1px dashed #d1d5db', borderRadius: 10 }}>
-        <div style={{ fontSize: 32, marginBottom: 12 }}>🗂️</div>
+        <FolderOpen size={32} strokeWidth={1.5} style={{ marginBottom: 12, color: '#64748b' }} />
         <p style={{ color: '#64748b', margin: '0 0 16px' }}>Topics are extracted during AI analysis.</p>
         {websiteId && (
           <button onClick={onRefresh}

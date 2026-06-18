@@ -34,8 +34,8 @@ from core.database.models import (
     Website,
 )
 from core.logging import get_logger
-from modules.billing import razorpay_client
-from modules.billing.entitlements import resolve_tier
+from modules.billing import coupons, razorpay_client
+from modules.billing.entitlements import page_limit, resolve_tier
 
 logger = get_logger(__name__)
 
@@ -120,14 +120,25 @@ async def _apply_subscription_state(
         # The activated subscription is now the source of truth for the user's
         # tier — this is what makes a plan upgrade actually take effect.
         user.plan_tier = subscription.plan_tier
+        # Credit the coupon redemption exactly once, on first activation (so an
+        # abandoned checkout never burns a use, and renewals don't re-count).
+        credit_coupon_id = None
+        if subscription.coupon_id and subscription.coupon_redeemed_at is None:
+            subscription.coupon_redeemed_at = datetime.now(timezone.utc)
+            credit_coupon_id = subscription.coupon_id
         await db.commit()
+        if credit_coupon_id is not None:
+            await coupons.redeem(db, credit_coupon_id)  # commits its own counter bump
         # Retire any *other* still-live subscription so an upgrade doesn't leave
         # the user paying for two plans at once. Idempotent + best-effort.
         await _cancel_other_subscriptions(db, user.id, keep_id=subscription.id)
         if was_free:
-            # Fresh signup → start the crawl (idempotent). Free→paid upgrade →
-            # crawl already ran, so resume the now-unlocked downstream stages.
-            crawl_job_id = await _start_crawl_if_needed(db, user.id)
+            # Fresh signup → start the crawl (idempotent), capped to the new tier's
+            # page limit. Free→paid upgrade → crawl already ran (idempotent no-op),
+            # so resume the now-unlocked downstream stages.
+            crawl_job_id = await _start_crawl_if_needed(
+                db, user.id, max_pages=page_limit(user)
+            )
             await _resume_pipeline_if_analyzed(db, user.id)
         if is_renewal:
             await _grant_period_visibility_run(db, subscription, user.id)
@@ -209,8 +220,14 @@ async def _cancel_other_subscriptions(
     """Cancel every other live subscription for the user except `keep_id`.
 
     Called after an upgrade activates the new plan so the previous plan stops
-    billing. Cancelling at Razorpay is best-effort — a failure there must not
-    block the activation — but we always mark the local row cancelled.
+    billing. This is payment-critical: we must NOT leave a superseded plan
+    charging the customer alongside the new one. So we:
+
+      1. Stamp `cancel_requested_at` FIRST (durable intent), then commit — if the
+         process dies mid-cancel, the reconciliation sweep still picks it up.
+      2. Only set status="cancelled" once Razorpay CONFIRMS the subscription is
+         terminal. If cancellation can't be confirmed, we leave the flag set and
+         log an error; `reconcile_pending_cancellations` keeps retrying.
     """
     others = await db.execute(
         select(Subscription).where(
@@ -220,15 +237,23 @@ async def _cancel_other_subscriptions(
         )
     )
     for sub in others.scalars().all():
-        try:
-            razorpay_client.cancel_subscription(sub.razorpay_subscription_id)
-        except Exception as exc:  # noqa: BLE001 — best-effort cleanup
-            logger.warning(
-                "Failed to cancel superseded subscription",
-                subscription_id=sub.razorpay_subscription_id, error=str(exc),
+        if sub.cancel_requested_at is None:
+            sub.cancel_requested_at = datetime.now(timezone.utc)
+        await db.commit()  # persist intent before the external call
+
+        if razorpay_client.cancel_subscription_confirmed(sub.razorpay_subscription_id):
+            sub.status = "cancelled"
+            sub.cancel_requested_at = None
+            logger.info("Superseded subscription cancelled",
+                        subscription_id=sub.razorpay_subscription_id, user_id=str(user_id))
+        else:
+            # NOT confirmed dead at Razorpay — do NOT mark it cancelled (that would
+            # hide a still-billing plan). Leave the flag; the sweep will retry.
+            logger.error(
+                "Superseded subscription NOT confirmed cancelled — flagged for reconciliation",
+                subscription_id=sub.razorpay_subscription_id, user_id=str(user_id),
             )
-        sub.status = "cancelled"
-    await db.commit()
+        await db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -244,6 +269,13 @@ class VerifyRequest(BaseModel):
 class SubscribeRequest(BaseModel):
     plan_tier: str        # starter | pro | agency
     billing_period: str   # monthly | annual
+    coupon_code: str | None = None  # optional discount code → Razorpay offer
+
+
+class ValidateCouponRequest(BaseModel):
+    code: str
+    plan_tier: str
+    billing_period: str
 
 
 # ---------------------------------------------------------------------------
@@ -280,15 +312,29 @@ async def subscribe(
     )
     latest = latest_result.scalar_one_or_none()
 
-    # Nothing to do if they're already active on this exact plan.
+    # Nothing to do if they're already active on this exact plan. Gate on the
+    # user's EFFECTIVE tier (what actually governs their access), not just the
+    # latest subscription row — that row can be stale (an abandoned/cancelled
+    # upgrade, or a downgrade to free) and would otherwise wrongly block a free
+    # user from subscribing while a leftover paid row lingers.
+    current_effective = resolve_tier(current_user.plan_tier, current_user.subscription_status)
     if (
-        current_user.subscription_status == "active"
+        current_effective == tier
         and latest is not None
         and latest.status in _ACTIVE_STATES
         and latest.plan_tier == tier
         and latest.billing_period == period
     ):
         raise HTTPException(status_code=409, detail="You are already on this plan")
+
+    # Resolve an optional coupon → Razorpay offer (invalid code → 422 before any
+    # Razorpay call).
+    coupon = None
+    if body.coupon_code:
+        try:
+            coupon = await coupons.validate_coupon(db, body.coupon_code, tier, period)
+        except coupons.CouponError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
 
     customer_id = latest.razorpay_customer_id if latest else None
     try:
@@ -300,11 +346,23 @@ async def subscribe(
             tier, period, customer_id,
             notes={"email": current_user.email, "company": current_user.company_name,
                    "upgrade": "true"},
+            offer_id=coupon.offer_id if coupon else None,
         )
     except razorpay_client.BillingConfigError as exc:
         logger.error("Razorpay not configured for subscribe", error=str(exc))
         raise HTTPException(status_code=503, detail="Payments are not available right now")
     except Exception as exc:  # network / Razorpay API error
+        # If the attached coupon/offer is what Razorpay rejected, say so clearly
+        # so the user can remove it or pick an eligible plan (instead of a dead
+        # "could not start checkout").
+        reason = coupons.offer_rejection_message(exc) if coupon else None
+        if reason:
+            logger.warning("Coupon not applicable at checkout", code=coupon.code, tier=tier, reason=reason)
+            raise HTTPException(
+                status_code=422,
+                detail=f'Coupon "{coupon.code}" can\'t be applied to the {tier.capitalize()} plan ({reason}). '
+                       f'Remove the coupon or choose an eligible plan.',
+            )
         logger.error("Razorpay subscription create failed (subscribe)", error=str(exc))
         raise HTTPException(status_code=502, detail="Could not start checkout. Please try again.")
 
@@ -316,6 +374,8 @@ async def subscribe(
         razorpay_subscription_id=rzp_sub["id"],
         status=rzp_sub.get("status", "created"),
         short_url=rzp_sub.get("short_url"),
+        coupon_id=coupon.id if coupon else None,
+        coupon_code=coupon.code if coupon else None,
     )
     db.add(subscription)
     await db.commit()
@@ -330,6 +390,23 @@ async def subscribe(
         "subscription_id": rzp_sub["id"],
         "razorpay_key_id": settings.razorpay_key_id,
     }
+
+
+@router.post("/validate-coupon")
+async def validate_coupon_endpoint(
+    body: ValidateCouponRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Check a coupon code for a plan and return display info (no auth — used on
+    the pre-auth signup form and the in-dashboard upgrade modal). The Razorpay
+    offer id is never returned to the client."""
+    tier = body.plan_tier.strip().lower()
+    period = body.billing_period.strip().lower()
+    try:
+        view = await coupons.validate_coupon(db, body.code, tier, period)
+    except coupons.CouponError as exc:
+        return {"valid": False, "message": str(exc)}
+    return view.display()
 
 
 @router.post("/verify")

@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>AI Search Readiness Report — {{ domain }}</title>
+<style>
+  /* ---------- Page setup ---------- */
+  @page {
+    size: A4;
+    margin: 18mm 16mm 20mm 16mm;
+    @bottom-left  { content: "OPSYRA · {{ domain }}"; font-size: 8pt; color: #9aa3ad; }
+    @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #9aa3ad; }
+    @bottom-center{ content: ""; }
+  }
+  @page :first { margin: 0; }
+
+  :root { --green:#00b56a; --green-soft:#e8faf1; --ink:#11161c; --muted:#5b6571; --faint:#9aa3ad; --line:#e6e9ed; --bg-soft:#f6f8fa; }
+
+  * { box-sizing: border-box; }
+  html, body { padding: 0; margin: 0; }
+  body {
+    font-family: "Liberation Sans", "DejaVu Sans", Arial, sans-serif;
+    color: var(--ink); font-size: 9.6pt; line-height: 1.5;
+    hyphens: none;
+  }
+
+  /* ---------- Cover ---------- */
+  .cover {
+    height: 297mm; width: 210mm; padding: 30mm 24mm;
+    background: linear-gradient(150deg, #0b1f17 0%, #0f2a1e 45%, #0a1411 100%);
+    color: #eaf3ee; position: relative; page-break-after: always;
+    display: flex; flex-direction: column;
+  }
+  .cover::after {
+    content: ""; position: absolute; inset: 0;
+    background: radial-gradient(circle at 78% 18%, rgba(0,217,126,0.22), transparent 45%);
+  }
+  .cover-inner { position: relative; z-index: 1; display: flex; flex-direction: column; height: 100%; }
+  .brand-row { display: flex; align-items: center; gap: 11px; }
+  .logo-mark { width: 42px; height: 42px; }
+  .brand-name { font-size: 17pt; font-weight: 800; letter-spacing: 0.04em; }
+  .cover-tag {
+    display: inline-block; margin-top: 64mm; padding: 5px 13px;
+    border: 1px solid rgba(52,224,143,0.5); border-radius: 999px;
+    font-size: 8.5pt; font-weight: 700; letter-spacing: 0.14em; color: #34e08f; text-transform: uppercase;
+  }
+  .cover-title { font-size: 33pt; font-weight: 800; line-height: 1.05; letter-spacing: -0.02em; margin: 16px 0 8px; }
+  .cover-title em { font-style: normal; color: #34e08f; }
+  .cover-domain { font-size: 15pt; font-weight: 600; color: #bfe9d4; }
+  .cover-meta { margin-top: auto; display: flex; gap: 34px; font-size: 9pt; color: #9fc7b3; }
+  .cover-meta b { display: block; color: #eaf3ee; font-size: 10.5pt; font-weight: 700; margin-top: 2px; }
+
+  /* ---------- Sections ---------- */
+  .section { page-break-inside: avoid; margin: 0 0 22px; }
+  .section.break { page-break-before: always; }
+  h2.sec {
+    font-size: 16pt; font-weight: 800; letter-spacing: -0.01em; margin: 0 0 3px;
+    padding-bottom: 7px; border-bottom: 2px solid var(--green);
+    display: flex; align-items: baseline; gap: 10px;
+  }
+  h2.sec .num { color: var(--green); font-size: 11pt; font-weight: 800; }
+  .sec-sub { color: var(--muted); font-size: 9pt; margin: 6px 0 14px; }
+  h3 { font-size: 11pt; font-weight: 700; margin: 18px 0 8px; }
+
+  /* ---------- Metric cards ---------- */
+  /* Grid (not flex) — WeasyPrint's flex-wrap is unreliable and was clipping the
+     last card off the page edge. auto-fit keeps cards evenly sized and on-page. */
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 9px; }
+  .metric {
+    border: 1px solid var(--line); border-radius: 10px;
+    padding: 11px 12px; background: #fff;
+  }
+  .metric .val { font-size: 19pt; font-weight: 800; letter-spacing: -0.02em; line-height: 1; }
+  .metric .val small { font-size: 11pt; color: var(--faint); font-weight: 700; }
+  .metric .lbl { font-size: 7.6pt; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin-top: 6px; }
+  .metric.accent { background: var(--green-soft); border-color: #bdecd3; }
+  .metric.accent .val { color: #028a51; }
+
+  /* ---------- Tables ---------- */
+  table { width: 100%; border-collapse: collapse; font-size: 8.6pt; }
+  thead th {
+    text-align: left; font-size: 7.6pt; text-transform: uppercase; letter-spacing: 0.05em;
+    color: var(--muted); font-weight: 700; padding: 7px 8px; border-bottom: 1.5px solid var(--line);
+  }
+  tbody td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tbody tr:nth-child(even) { background: var(--bg-soft); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .url { color: var(--muted); font-size: 7.8pt; word-break: break-all; }
+
+  /* ---------- Pills & bars ---------- */
+  .pill {
+    display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 7.6pt; font-weight: 700;
+    background: var(--bg-soft); color: var(--muted); white-space: nowrap;
+  }
+  .pill.good { background: #e8faf1; color: #028a51; }
+  .pill.mid  { background: #fff5e6; color: #b6791f; }
+  .pill.bad  { background: #fdecec; color: #c0392b; }
+  .bar { height: 7px; border-radius: 4px; background: var(--line); overflow: hidden; min-width: 60px; }
+  .bar > span { display: block; height: 100%; background: var(--green); }
+
+  ul.clean { margin: 6px 0; padding-left: 16px; }
+  ul.clean li { margin: 3px 0; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background:#fff; margin-bottom: 10px; page-break-inside: avoid; }
+  .kv { display: flex; gap: 8px; margin: 4px 0; }
+  .kv .k { font-weight: 700; color: var(--muted); min-width: 130px; font-size: 8.6pt; }
+  .lead { color: var(--ink); font-size: 9.4pt; margin: 4px 0 12px; }
+  .empty { color: var(--faint); font-style: italic; font-size: 9pt; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  .footnote { color: var(--faint); font-size: 7.8pt; margin-top: 8px; }
+
+  /* ---------- Priority columns (Needs Attention / Quick Wins) ---------- */
+  .prio-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+  .prio-col { border: 1px solid var(--line); border-radius: 12px; padding: 14px 15px; background: #fff; page-break-inside: avoid; }
+  .prio-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .prio-eyebrow { font-size: 7.4pt; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+  .prio-title { font-size: 11.5pt; font-weight: 800; margin-top: 2px; }
+  .prio-count { font-size: 8pt; font-weight: 800; color: var(--muted); background: var(--bg-soft); border-radius: 999px; padding: 2px 9px; }
+  .prio-item { display: flex; gap: 9px; padding: 9px 0; border-top: 1px solid var(--line); }
+  .prio-item:first-of-type { border-top: none; }
+  .prio-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; margin-top: 4px; background: var(--muted); }
+  .prio-dot.critical { background: #c0392b; }
+  .prio-dot.high { background: #b6791f; }
+  .prio-label { font-size: 8.8pt; font-weight: 700; line-height: 1.35; }
+  .prio-detail { font-size: 8pt; color: var(--muted); line-height: 1.4; margin-top: 2px; }
+  .prio-empty { font-size: 8.8pt; color: var(--faint); font-style: italic; padding: 8px 0; }
+  .effort { flex-shrink: 0; align-self: flex-start; margin-top: 2px; font-size: 7pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; padding: 2px 7px; border-radius: 999px; background: var(--bg-soft); color: var(--muted); }
+  .effort.low { background: #e8faf1; color: #028a51; }
+  .effort.high { background: #fdecec; color: #c0392b; }
+</style>
+</head>
+<body>
+
+{# ----------------------------------------------------------------- Cover #}
+<div class="cover">
+  <div class="cover-inner">
+    <div class="brand-row">
+      {# Real OPSYRA mark (the "knot" glyph from public/animated_logo.svg), inline
+         as vector so it stays crisp at any zoom. #}
+      <svg class="logo-mark" viewBox="0 0 341 349" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="{{ logo_path }}" fill="none" stroke="#34e08f" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="232" cy="243" r="34" fill="none" stroke="#34e08f" stroke-width="14"/>
+      </svg>
+      <div class="brand-name">OPSYRA</div>
+    </div>
+
+    <span class="cover-tag">AI Search Intelligence Report</span>
+    <div class="cover-title">AI Search<br/><em>Readiness</em> Report</div>
+    <div class="cover-domain">{{ domain }}</div>
+
+    <div class="cover-meta">
+      <div>Generated<b>{{ generated_label }}</b></div>
+      <div>Plan<b>{{ tier|titleize }}</b></div>
+      {% if summary and summary.summary %}
+      <div>Pages analysed<b>{{ summary.summary.total_pages|fmt_int }}</b></div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{# ------------------------------------------------------ Executive summary #}
+<div class="section">
+  <h2 class="sec"><span class="num">01</span> Executive Summary</h2>
+  <p class="sec-sub">A snapshot of how ready {{ domain }} is to be found, cited and recommended by AI search engines.</p>
+  <div class="metrics">
+    {% set cs = (ai_readiness or {}).get('citability_summary') %}
+    {% if cs and cs.computed %}
+    <div class="metric accent">
+      <div class="val">{{ cs.avg_score|r0 }}<small>/100</small></div>
+      <div class="lbl">AEO Citability</div>
+    </div>
+    {% endif %}
+    {% set eeat = (ai_readiness or {}).get('eeat') %}
+    {% if eeat and eeat.score is not none %}
+    <div class="metric">
+      <div class="val">{{ eeat.score|r0 }}<small>/100</small></div>
+      <div class="lbl">E-E-A-T Score</div>
+    </div>
+    {% endif %}
+    {% set run = (ai_visibility or {}).get('latest_run') %}
+    {% if run %}
+    <div class="metric">
+      <div class="val">{{ run.share_of_voice|pct }}</div>
+      <div class="lbl">AI Share of Voice</div>
+    </div>
+    <div class="metric">
+      <div class="val">{{ run.queries_cited|fmt_int }}<small>/{{ run.queries_total|fmt_int }}</small></div>
+      <div class="lbl">Queries Cited</div>
+    </div>
+    {% endif %}
+    {% if authority and authority.topics_scored %}
+    <div class="metric">
+      <div class="val">{{ authority.topics_scored|fmt_int }}</div>
+      <div class="lbl">Topics Scored</div>
+    </div>
+    {% endif %}
+    {% if validated_gaps and validated_gaps.total_available %}
+    <div class="metric">
+      <div class="val">{{ validated_gaps.total_available|fmt_int }}</div>
+      <div class="lbl">Content Gaps</div>
+    </div>
+    {% endif %}
+    {% if summary and summary.summary %}
+    <div class="metric">
+      <div class="val">{{ summary.summary.total_pages|fmt_int }}</div>
+      <div class="lbl">Pages Crawled</div>
+    </div>
+    {% endif %}
+  </div>
+
+  {# Priorities — the same "Needs Attention" + "Quick Wins" the Overview tab shows #}
+  {% if priorities or quick_wins %}
+  <div class="prio-grid">
+    <div class="prio-col">
+      <div class="prio-head">
+        <div>
+          <div class="prio-eyebrow">Needs Attention</div>
+          <div class="prio-title">Critical Actions</div>
+        </div>
+        <span class="prio-count">{{ priorities|length }}</span>
+      </div>
+      {% if priorities %}
+        {% for p in priorities %}
+        <div class="prio-item">
+          <span class="prio-dot {{ p.severity }}"></span>
+          <div>
+            <div class="prio-label">{{ p.label }}</div>
+            {% if p.detail %}<div class="prio-detail">{{ p.detail }}</div>{% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      {% else %}
+        <div class="prio-empty">No critical issues. Excellent.</div>
+      {% endif %}
+    </div>
+
+    <div class="prio-col">
+      <div class="prio-head">
+        <div>
+          <div class="prio-eyebrow">Easy Lifts</div>
+          <div class="prio-title">Quick Wins</div>
+        </div>
+        <span class="prio-count">{{ quick_wins|length }}</span>
+      </div>
+      {% if quick_wins %}
+        {% for w in quick_wins %}
+        <div class="prio-item">
+          <div style="flex:1; min-width:0;">
+            <div class="prio-label">{{ w.title }}</div>
+            {% if w.url %}<div class="url">{{ w.url }}</div>{% endif %}
+          </div>
+          {% if w.effort %}<span class="effort {{ w.effort }}">{{ w.effort }}</span>{% endif %}
+        </div>
+        {% endfor %}
+      {% else %}
+        <div class="prio-empty">No quick wins available yet.</div>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+{# ----------------------------------------------------------- AEO Audit #}
+{% if ai_readiness and ai_readiness.computed %}
+{% set cs = ai_readiness.citability_summary %}
+<div class="section break">
+  <h2 class="sec"><span class="num">02</span> AEO Audit — AI Citability</h2>
+  <p class="sec-sub">How likely each page is to be quoted directly by an AI answer engine, scored on structure, schema, answer-first formatting and authority signals.</p>
+
+  {% if cs and cs.band_counts %}
+  <div class="metrics">
+    <div class="metric accent"><div class="val">{{ cs.avg_score|r0 }}<small>/100</small></div><div class="lbl">Site Average</div></div>
+    <div class="metric"><div class="val">{{ cs.band_counts.get('highly_citable', 0) }}</div><div class="lbl">Highly Citable</div></div>
+    <div class="metric"><div class="val">{{ cs.band_counts.get('partially_citable', 0) }}</div><div class="lbl">Partially Citable</div></div>
+    <div class="metric"><div class="val">{{ cs.band_counts.get('needs_work', 0) }}</div><div class="lbl">Needs Work</div></div>
+    <div class="metric"><div class="val">{{ cs.band_counts.get('not_ai_ready', 0) }}</div><div class="lbl">Not AI Ready</div></div>
+  </div>
+  {% endif %}
+
+  {% set sa = (ai_readiness.schema_audit or {}).get('summary') %}
+  {% if sa %}
+  <h3>Structured data coverage</h3>
+  <div class="metrics">
+    <div class="metric"><div class="val">{{ sa.schema_coverage_percent|r0 }}<small>%</small></div><div class="lbl">Schema Coverage</div></div>
+    <div class="metric"><div class="val">{{ sa.pages_with_valid_schema|fmt_int }}</div><div class="lbl">Valid Schema</div></div>
+    <div class="metric"><div class="val">{{ sa.pages_needing_faq_schema|fmt_int }}</div><div class="lbl">Need FAQ Schema</div></div>
+    <div class="metric"><div class="val">{{ sa.pages_needing_article_schema|fmt_int }}</div><div class="lbl">Need Article Schema</div></div>
+  </div>
+  {% endif %}
+</div>
+
+{% set issues = ai_readiness.get('top_issues') or [] %}
+{% if issues %}
+<div class="section">
+  <h3>Top issues holding back citability</h3>
+  <ul class="clean">
+    {% for it in issues[:8] %}
+    <li>{% if it is mapping %}{{ it.get('title') or it.get('issue') or it.get('label') or it.get('message') or it }}{% else %}{{ it }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+{% set pages = ai_readiness.get('pages') or [] %}
+{% if pages %}
+<div class="section">
+  <h3>Lowest-scoring pages</h3>
+  <table>
+    <thead><tr><th>Page</th><th>Type</th><th class="num">Words</th><th class="num">Score</th><th>Band</th></tr></thead>
+    <tbody>
+      {% for p in (pages | sort(attribute='citability_score'))[:14] %}
+      <tr>
+        <td>{{ p.title or '—' }}<div class="url">{{ p.url }}</div></td>
+        <td>{{ p.page_classification|titleize }}</td>
+        <td class="num">{{ p.word_count|fmt_int }}</td>
+        <td class="num"><b>{{ p.citability_score if p.citability_score is not none else '—' }}</b></td>
+        <td>
+          {% set b = p.citability_band %}
+          <span class="pill {{ 'good' if b=='highly_citable' else 'mid' if b in ['partially_citable','needs_work'] else 'bad' }}">{{ b|titleize }}</span>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endif %}
+
+{# --------------------------------------------------------- AI Visibility #}
+{% if ai_visibility and ai_visibility.computed and ai_visibility.latest_run %}
+{% set run = ai_visibility.latest_run %}
+<div class="section break">
+  <h2 class="sec"><span class="num">03</span> AI Visibility</h2>
+  <p class="sec-sub">Measured citations of {{ domain }} across live AI answer engines — the real test of whether AI search recommends you.</p>
+  <div class="metrics">
+    <div class="metric accent"><div class="val">{{ run.share_of_voice|pct }}</div><div class="lbl">Share of Voice</div></div>
+    <div class="metric"><div class="val">{{ run.queries_cited|fmt_int }}<small>/{{ run.queries_total|fmt_int }}</small></div><div class="lbl">Queries Citing You</div></div>
+  </div>
+
+  {% set queries = ai_visibility.get('queries') or [] %}
+  {% if queries %}
+  <h3>Query-level evidence</h3>
+  <table>
+    <thead><tr><th>Query</th><th>Category</th><th class="num">Cited</th></tr></thead>
+    <tbody>
+      {% for q in queries[:22] %}
+      <tr>
+        <td>{{ q.query }}</td>
+        <td>{{ q.category|titleize }}</td>
+        <td class="num">
+          {% if q.cited_by_any %}<span class="pill good">Yes</span>{% else %}<span class="pill bad">No</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+{% endif %}
+
+{# ----------------------------------------------------- Business Intel #}
+{% if intelligence and intelligence.analysis_ready %}
+{% set bu = intelligence.business_understanding %}
+<div class="section break">
+  <h2 class="sec"><span class="num">04</span> Business Intelligence</h2>
+  <p class="sec-sub">What our AI understands about your business — the foundation every recommendation is built on.</p>
+  <div class="card">
+    {% if bu.business_model %}<div class="kv"><span class="k">Business model</span><span>{{ bu.business_model }}</span></div>{% endif %}
+    {% if bu.target_audience %}<div class="kv"><span class="k">Target audience</span><span>{{ bu.target_audience }}</span></div>{% endif %}
+    {% if bu.monetization_model %}<div class="kv"><span class="k">Monetization</span><span>{{ bu.monetization_model }}</span></div>{% endif %}
+    {% if bu.entity_type %}<div class="kv"><span class="k">Entity type</span><span>{{ bu.entity_type }}</span></div>{% endif %}
+    {% if bu.brand_entity_strength %}<div class="kv"><span class="k">Brand strength</span><span>{{ bu.brand_entity_strength|titleize }}{% if bu.brand_entity_strength_reason %} — {{ bu.brand_entity_strength_reason }}{% endif %}</span></div>{% endif %}
+  </div>
+
+  {% if bu.core_offers %}
+  <h3>Core offers</h3>
+  <ul class="clean">
+    {% for o in bu.core_offers[:8] %}<li>{% if o is mapping %}{{ o.get('name') or o.get('title') or o }}{% if o.get('description') %} — {{ o.description }}{% endif %}{% else %}{{ o }}{% endif %}</li>{% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if bu.pain_points %}
+  <h3>Customer pain points</h3>
+  <ul class="clean">{% for p in bu.pain_points[:8] %}<li>{{ p }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  {% if bu.competitors %}
+  <h3>Competitors</h3>
+  <div class="chips">{% for c in bu.competitors[:14] %}<span class="pill">{% if c is mapping %}{{ c.get('name') or c }}{% else %}{{ c }}{% endif %}</span>{% endfor %}</div>
+  {% endif %}
+
+  {% if intelligence.get('entity_count') %}
+  <p class="footnote">{{ intelligence.entity_count|fmt_int }} entities extracted across your content.</p>
+  {% endif %}
+</div>
+{% endif %}
+
+{# --------------------------------------------------------- Authority #}
+{% if authority and authority.topics_scored %}
+<div class="section break">
+  <h2 class="sec"><span class="num">05</span> Topical Authority</h2>
+  <p class="sec-sub">How deeply and completely you cover each topic — and where the gaps in your authority lie.</p>
+  {% set zm = authority.zone_matrix %}
+  {% if zm and zm.computed and zm.counts %}
+  <div class="metrics">
+    {% for zone, n in zm.counts.items() %}
+    <div class="metric"><div class="val">{{ n }}</div><div class="lbl">{{ zone|titleize }}</div></div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <h3>Authority by topic</h3>
+  <table>
+    <thead><tr><th>Topic</th><th class="num">Pages</th><th class="num">Coverage</th><th class="num">Depth</th><th class="num">Overall</th><th>Missing subtopics</th></tr></thead>
+    <tbody>
+      {% for s in (authority.authority_scores | rejectattr('overall_score', 'none') | list | sort(attribute='overall_score'))[:16] %}
+      <tr>
+        <td><b>{{ s.topic_name }}</b></td>
+        <td class="num">{{ s.page_count|fmt_int }}</td>
+        <td class="num">{{ s.coverage_score|r0 }}</td>
+        <td class="num">{{ s.depth_score|r0 }}</td>
+        <td class="num"><b>{{ s.overall_score|r0 }}</b></td>
+        <td>{% if s.missing_subtopics %}<span class="url">{{ s.missing_subtopics[:5]|join(', ') }}</span>{% else %}—{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{# --------------------------------------------------------- Gap Analysis #}
+{% if (validated_gaps and validated_gaps.computed) or (funnel_risk and funnel_risk.computed) %}
+<div class="section break">
+  <h2 class="sec"><span class="num">06</span> Gap Analysis</h2>
+  <p class="sec-sub">High-value topics your audience searches for that you don't yet rank or get cited for — validated against real demand signals.</p>
+
+  {% set gaps = (validated_gaps or {}).get('top_gaps') or [] %}
+  {% if gaps %}
+  <h3>Top content gaps {% if validated_gaps.total_available %}<span class="pill">{{ validated_gaps.total_available }} found</span>{% endif %}</h3>
+  <table>
+    <thead><tr><th>Topic</th><th>Intent</th><th class="num">Volume</th><th class="num">Score</th></tr></thead>
+    <tbody>
+      {% for g in gaps[:16] %}
+      <tr>
+        <td><b>{{ g.get('topic') or g.get('canonical_name') or g.get('name') }}</b>
+          {% if g.get('rationale') %}<div class="url">{{ g.rationale }}</div>{% endif %}</td>
+        <td>{{ (g.get('intent') or '')|titleize }}</td>
+        <td class="num">{{ g.get('search_volume')|fmt_int if g.get('search_volume') is not none else '—' }}</td>
+        <td class="num"><b>{{ g.get('unified_score')|r1 }}</b></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if funnel_risk and funnel_risk.computed %}
+  {% set st = funnel_risk.stats %}
+  <h3>Funnel risk</h3>
+  {% if funnel_risk.urgent_message %}<p class="lead">{{ funnel_risk.urgent_message }}</p>{% endif %}
+  <div class="metrics">
+    <div class="metric"><div class="val">{{ st.total_tofu_pages|fmt_int }}</div><div class="lbl">TOFU Pages</div></div>
+    <div class="metric"><div class="val">{{ st.high_risk_tofu_pages|fmt_int }}</div><div class="lbl">High-risk TOFU</div></div>
+    <div class="metric"><div class="val">{{ st.tofu_citation_ready|fmt_int }}</div><div class="lbl">Citation Ready</div></div>
+    {% if funnel_risk.mofu_bofu_protection_score is not none %}
+    <div class="metric accent"><div class="val">{{ funnel_risk.mofu_bofu_protection_score|r0 }}</div><div class="lbl">MOFU/BOFU Protection</div></div>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{# --------------------------------------------------------- SEO Strategy #}
+{% if strategy and (strategy.get('recommendations') or strategy.get('strategic_summary')) %}
+<div class="section break">
+  <h2 class="sec"><span class="num">07</span> SEO Strategy</h2>
+  <p class="sec-sub">Your prioritised action plan — what to publish, fix and strengthen to win AI citations.</p>
+
+  {% if strategy.strategic_summary %}<p class="lead">{{ strategy.strategic_summary }}</p>{% endif %}
+
+  {% if strategy.focus_areas %}
+  <h3>Focus areas</h3>
+  <div class="chips">{% for f in strategy.focus_areas[:10] %}<span class="pill good">{% if f is mapping %}{{ f.get('title') or f.get('name') or f }}{% else %}{{ f }}{% endif %}</span>{% endfor %}</div>
+  {% endif %}
+
+  {% set recs = strategy.get('recommendations') or [] %}
+  {% if recs %}
+  <h3>Recommendations</h3>
+  <table>
+    <thead><tr><th>Priority</th><th>Recommendation</th><th>Type</th><th class="num">Volume</th></tr></thead>
+    <tbody>
+      {% for r in recs[:18] %}
+      <tr>
+        <td>{% set pr = r.priority %}<span class="pill {{ 'bad' if pr=='critical' else 'mid' if pr=='high' else 'good' if pr=='low' else '' }}">{{ pr|titleize }}</span></td>
+        <td><b>{{ r.title }}</b>{% if r.recommended_angle %}<div class="url">{{ r.recommended_angle }}</div>{% endif %}</td>
+        <td>{{ r.get('content_format') or r.type|titleize }}</td>
+        <td class="num">{{ r.search_volume|fmt_int if r.search_volume is not none else '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+{% endif %}
+
+{# ------------------------------------------------------ Content Schedule #}
+{% if calendar and calendar.get('weeks') %}
+<div class="section break">
+  <h2 class="sec"><span class="num">08</span> Content Schedule</h2>
+  <p class="sec-sub">Your {{ calendar.get('month') or 'upcoming' }} publishing plan — {{ calendar.total_items|fmt_int }} pieces sequenced by impact.</p>
+  {% for wk in calendar.weeks %}
+  {% if wk.get('items') %}
+  <h3>Week {{ wk.week_number }}</h3>
+  <table>
+    <thead><tr><th>Title</th><th>Format</th><th>Funnel</th><th>Keyword</th></tr></thead>
+    <tbody>
+      {% for it in wk['items'] %}
+      <tr>
+        <td><b>{{ it.title }}</b>{% if it.recommended_angle %}<div class="url">{{ it.recommended_angle }}</div>{% endif %}</td>
+        <td>{{ (it.content_format or it.content_type or '')|titleize }}</td>
+        <td>{{ (it.funnel_stage or '')|upper }}</td>
+        <td><span class="url">{{ it.target_keyword or '—' }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="section break">
+  <p class="footnote" style="margin-top:0;">Generated by OPSYRA on {{ generated_label }} for {{ domain }}. This report reflects the data available at generation time; re-run after your next crawl for the latest figures.</p>
+</div>
+
+</body>
+</html>

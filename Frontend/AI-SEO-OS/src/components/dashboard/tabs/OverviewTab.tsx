@@ -221,7 +221,7 @@ interface Props {
   onConnectGsc?: () => void;
   onSelectGscProperty?: (property: string) => void;
   onJumpToTab?: (tab: JumpTab) => void;
-  isFreeUser?: boolean;
+  showGsc?: boolean;
 }
 
 export function OverviewTab({
@@ -239,7 +239,7 @@ export function OverviewTab({
   onConnectGsc = () => {},
   onSelectGscProperty = () => {},
   onJumpToTab = () => {},
-  isFreeUser = false,
+  showGsc = false,
 }: Props) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -267,7 +267,7 @@ export function OverviewTab({
         onJumpToTab={onJumpToTab}
       />
 
-      {!isFreeUser && (
+      {showGsc && (
         <GscPanel
           connected={gscConnected}
           oauthDone={gscOauthDone}

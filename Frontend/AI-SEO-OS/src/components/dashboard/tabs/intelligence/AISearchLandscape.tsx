@@ -2,8 +2,8 @@
  * AISearchLandscape — the AEO-aware view of the business.
  *
  *   - Industry queries that TRIGGER AI Overviews   (numbered list)
- *   - Content formats AI cites in this industry    (✅ checked list)
- *   - Click-safe queries (AI can't fully answer)   (🛡 protected list)
+ *   - Content formats AI cites in this industry    (checked list)
+ *   - Click-safe queries (AI can't fully answer)   (protected list)
  *
  * All three lists are produced by Phase 3 Module 1 (Business Analysis upgrade).
  */

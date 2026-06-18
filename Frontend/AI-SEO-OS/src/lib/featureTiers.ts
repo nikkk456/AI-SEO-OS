@@ -23,16 +23,42 @@ export const FEATURE_MIN_TIER: Record<string, Tier> = {
   audit_full: 'audit',
   authority: 'audit',
   gaps_view: 'audit',
+  // AI Visibility: free accounts can VIEW the measured diagnostic (the hook);
+  // the "how to fix it" action plan + manual re-runs stay paid (audit+).
+  ai_visibility_view: 'free',
   ai_visibility: 'audit',
   exports: 'audit',
   // Full product (rank 2+) — the "cure".
-  intelligence: 'starter',
+  intelligence: 'audit',    // pre-computed data, unlocked alongside audit features
   strategy: 'starter',
   calendar: 'starter',
   generation: 'starter',
   competitor: 'starter',
   monitoring: 'starter',
+  // Manual on-demand re-crawl / re-analyse. Starter and below only get the
+  // automatic background cadence; the button is a Pro+ benefit.
+  manual_recrawl: 'pro',
 };
+
+/**
+ * Per-tier cap on content recommendation items (validated gaps, SEO blog
+ * recommendations, gap-plan roadmap, topical-authority clusters). null =
+ * unlimited. MUST mirror RECOMMENDATION_LIMITS in
+ * modules/billing/entitlements.py — the backend is the real enforcement; this
+ * is for UI cosmetics (e.g. how many authority clusters to render).
+ */
+export const RECOMMENDATION_LIMITS: Record<Tier, number | null> = {
+  free: 3,
+  audit: 3,
+  starter: 3,
+  pro: 5,
+  agency: null,
+};
+
+/** Max recommendation items this user's tier may see (null = unlimited). */
+export function recommendationLimit(user: AuthUser | null | undefined): number | null {
+  return RECOMMENDATION_LIMITS[effectiveTier(user)] ?? null;
+}
 
 /** Effective tier of a user. Paid tiers only count while active; free is free. */
 export function effectiveTier(user: AuthUser | null | undefined): Tier {
@@ -63,7 +89,7 @@ export const TAB_FEATURE: Record<string, string> = {
   intelligence: 'intelligence',
   authority: 'authority',
   gaps: 'gaps_view',
-  ai_visibility: 'ai_visibility',
+  ai_visibility: 'ai_visibility_view',   // free can open it; the fix plan is gated inside
   strategy: 'strategy',
   calendar: 'calendar',
 };

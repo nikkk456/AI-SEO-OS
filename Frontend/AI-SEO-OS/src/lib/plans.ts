@@ -79,7 +79,7 @@ export const PLAN_TIERS: PlanTierInfo[] = [
     rank: 3,
     bullets: [
       '3 websites tracked',
-      'Up to 1,000 pages per site',
+      'Up to 1,500 pages per site',
       '14-day automatic recrawl',
       '20 AI articles per month',
       'AI Visibility — all 3 engines',

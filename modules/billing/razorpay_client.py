@@ -79,8 +79,18 @@ def create_customer(name: str, email: str) -> str | None:
         return None
 
 
-def create_subscription(tier: str, period: str, customer_id: str | None, notes: dict) -> dict:
-    """Create a Razorpay subscription for the chosen plan. Returns the raw subscription."""
+def create_subscription(
+    tier: str,
+    period: str,
+    customer_id: str | None,
+    notes: dict,
+    offer_id: str | None = None,
+) -> dict:
+    """Create a Razorpay subscription for the chosen plan. Returns the raw subscription.
+
+    `offer_id` (a Razorpay Offer id, offer_xxx) attaches a coupon discount — the
+    offer is what actually reduces the charge on Razorpay's side.
+    """
     plan_id = plan_id_for(tier, period)
     payload: dict = {
         "plan_id": plan_id,
@@ -90,8 +100,11 @@ def create_subscription(tier: str, period: str, customer_id: str | None, notes: 
     }
     if customer_id:
         payload["customer_id"] = customer_id
+    if offer_id:
+        payload["offer_id"] = offer_id
     sub = _client().subscription.create(payload)
-    logger.info("razorpay subscription created", subscription_id=sub.get("id"), tier=tier, period=period)
+    logger.info("razorpay subscription created", subscription_id=sub.get("id"),
+                tier=tier, period=period, offer_id=offer_id or None)
     return sub
 
 
@@ -103,6 +116,40 @@ def cancel_subscription(subscription_id: str, cancel_at_cycle_end: bool = False)
     return _client().subscription.cancel(
         subscription_id, {"cancel_at_cycle_end": 1 if cancel_at_cycle_end else 0}
     )
+
+
+# Razorpay subscription states in which the subscription will NOT bill again.
+TERMINAL_STATES = {"cancelled", "completed", "expired"}
+
+
+def cancel_subscription_confirmed(subscription_id: str) -> bool:
+    """Cancel a subscription and CONFIRM it can no longer bill.
+
+    Returns True only when Razorpay reports a terminal state (cancelled/completed/
+    expired) — either because the cancel succeeded or because the subscription was
+    already terminal. Returns False on any unconfirmed outcome (network error,
+    unexpected state) so the caller does NOT assume billing stopped and can flag
+    the row for a later reconciliation retry. This is the safety-critical guard
+    against a superseded plan continuing to charge after an upgrade.
+    """
+    if not subscription_id:
+        return False
+    try:
+        res = cancel_subscription(subscription_id)  # immediate (not at cycle end)
+        if isinstance(res, dict) and res.get("status") in TERMINAL_STATES:
+            return True
+    except Exception as exc:  # noqa: BLE001 — verify the real state below before giving up
+        logger.warning("razorpay cancel raised; verifying current state",
+                       subscription_id=subscription_id, error=str(exc))
+    # Verify by fetching — covers 'already cancelled' (cancel raises) and the rare
+    # case where the cancel response body wasn't terminal.
+    try:
+        cur = fetch_subscription(subscription_id)
+        return isinstance(cur, dict) and cur.get("status") in TERMINAL_STATES
+    except Exception as exc:  # noqa: BLE001 — unconfirmed; caller will retry later
+        logger.warning("razorpay fetch-after-cancel failed",
+                       subscription_id=subscription_id, error=str(exc))
+        return False
 
 
 def verify_payment_signature(payment_id: str, subscription_id: str, signature: str) -> bool:

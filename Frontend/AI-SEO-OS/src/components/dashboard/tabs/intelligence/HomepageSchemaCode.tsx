@@ -6,6 +6,7 @@
  * frame around it adapts to the theme.
  */
 import { useState } from 'react';
+import { Check, AlertTriangle } from 'lucide-react';
 import type { HomepageOrgSchema } from '../../../../lib/api';
 import { Card, SectionHeader, useFadeIn } from '../_primitives';
 
@@ -42,9 +43,10 @@ export function HomepageSchemaCode({ schema }: Props) {
                 borderRadius: 7,
                 cursor: 'pointer',
                 transition: 'background 0.15s, border-color 0.15s, color 0.15s',
+                display: 'inline-flex', alignItems: 'center', gap: 5,
               }}
             >
-              {copied ? '✓ Copied' : 'Copy JSON-LD'}
+              {copied ? <><Check size={13} /> Copied</> : 'Copy JSON-LD'}
             </button>
           }
         />
@@ -102,7 +104,7 @@ export function HomepageSchemaCode({ schema }: Props) {
                   fontSize: 11, color: 'var(--accent-warning-text)', lineHeight: 1.55,
                 }}
               >
-                <span style={{ flexShrink: 0 }}>⚠</span>
+                <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
                 <span>{n}</span>
               </div>
             ))}

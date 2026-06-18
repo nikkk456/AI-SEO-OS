@@ -9,6 +9,7 @@
 import { useState } from 'react';
 import type { AiVisibilityQueryRow } from '../../../../lib/api';
 import { Card, SectionHeader } from '../_primitives';
+import { Markdown } from '../plan/Markdown';
 
 const CATEGORY_META: Record<string, { label: string; fg: string; bg: string }> = {
   brand:         { label: 'Brand',        fg: 'var(--accent-purple-text, #c084fc)', bg: 'rgba(192,132,252,0.12)' },
@@ -143,15 +144,7 @@ export function QueryEvidenceSection({ queries }: { queries: AiVisibilityQueryRo
                         )}
                       </div>
 
-                      {r.answer_text && (
-                        <div style={{
-                          fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.55,
-                          display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical',
-                          overflow: 'hidden',
-                        }}>
-                          {r.answer_text}
-                        </div>
-                      )}
+                      {r.answer_text && <EngineAnswer text={r.answer_text} />}
 
                       {r.citations.length > 0 && (
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
@@ -187,5 +180,47 @@ export function QueryEvidenceSection({ queries }: { queries: AiVisibilityQueryRo
         })}
       </div>
     </Card>
+  );
+}
+
+/**
+ * EngineAnswer — renders an engine's answer as markdown (so `**bold**`, lists,
+ * and links display properly instead of raw syntax). Long answers collapse to a
+ * fixed height with a "Show full answer" toggle.
+ */
+const COLLAPSED_MAX_HEIGHT = 132;
+
+function EngineAnswer({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const long = text.length > 320;
+
+  return (
+    <div style={{ marginTop: 2 }}>
+      <div style={{
+        position: 'relative',
+        maxHeight: !expanded && long ? COLLAPSED_MAX_HEIGHT : undefined,
+        overflow: !expanded && long ? 'hidden' : undefined,
+      }}>
+        <Markdown muted>{text}</Markdown>
+        {!expanded && long && (
+          <div style={{
+            position: 'absolute', bottom: 0, left: 0, right: 0, height: 48,
+            background: 'linear-gradient(to bottom, transparent, var(--surface-mute))',
+            pointerEvents: 'none',
+          }} />
+        )}
+      </div>
+      {long && (
+        <button
+          onClick={() => setExpanded(v => !v)}
+          style={{
+            marginTop: 4, padding: 0, border: 'none', background: 'none', cursor: 'pointer',
+            fontSize: 11, fontWeight: 600, color: 'var(--shell-green)',
+          }}
+        >
+          {expanded ? 'Show less' : 'Show full answer'}
+        </button>
+      )}
+    </div>
   );
 }

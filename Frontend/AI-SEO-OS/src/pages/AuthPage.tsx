@@ -12,11 +12,13 @@ import { useAuth } from '../contexts/AuthContext';
 import { ThemeToggle } from '../components/shell';
 import { BrandLogo } from '../components/BrandLogo';
 import { BrandWordmark } from '../components/BrandWordmark';
+import { LogoMark } from '../components/LogoMark';
 import {
-  openRazorpayCheckout, verifyPayment, getBillingStatus,
+  openRazorpayCheckout, verifyPayment, getBillingStatus, requestSignupOtp,
   type PlanTier, type BillingPeriod, type RegisterRequest,
 } from '../lib/api';
 import { RegisterFlow } from './auth/RegisterFlow';
+import { OtpStep } from './auth/OtpStep';
 
 const PLAN_LABELS: Record<PlanTier, string> = { audit: 'Audit Unlock', starter: 'Starter', pro: 'Pro', agency: 'Agency' };
 const PLAN_TIERS: PlanTier[] = ['starter', 'pro', 'agency'];
@@ -273,9 +275,28 @@ export default function AuthPage() {
   const [freeEmail, setFreeEmail] = useState('');
   const [freePassword, setFreePassword] = useState('');
   const [freeUrl, setFreeUrl] = useState('');
+  const [freeStep, setFreeStep] = useState<'form' | 'verify'>('form');
+  const [freeSending, setFreeSending] = useState(false);
 
+  // Free form → validate + email the code BEFORE leaving the form, so a
+  // non-business email (or any send error) shows here rather than on the OTP
+  // screen. Only advance to verify once the code is actually on its way; the
+  // account + crawl start only after the OTP is confirmed (finishFree).
   const onFreeSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setAuthError(null);
+    setFreeSending(true);
+    try {
+      await requestSignupOtp({ email: freeEmail, company_name: freeCompany });
+      setFreeStep('verify');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Could not send the code.');
+    } finally {
+      setFreeSending(false);
+    }
+  };
+
+  const finishFree = async () => {
     setAuthError(null);
     try {
       await handleRegisterFree({
@@ -283,7 +304,11 @@ export default function AuthPage() {
         password: freePassword, website_url: freeUrl,
       });
       navigate('/dashboard');
-    } catch { /* error shown via authError */ }
+    } catch {
+      // Verification already passed; drop back to the form so the user can fix
+      // whatever the register call rejected (e.g. duplicate email).
+      setFreeStep('form');
+    }
   };
 
   // Plan + billing period are prefilled from the Pricing page CTA
@@ -293,6 +318,8 @@ export default function AuthPage() {
   const qpBilling = (searchParams.get('billing') ?? '').toLowerCase();
   const initialPlan: PlanTier = PLAN_TIERS.includes(qpPlan as PlanTier) ? (qpPlan as PlanTier) : 'pro';
   const initialBilling: BillingPeriod = qpBilling === 'annual' ? 'annual' : 'monthly';
+  // Coupon can be deep-linked from the promo banner (?coupon=LAUNCH50).
+  const initialCoupon = (searchParams.get('coupon') ?? '').toUpperCase() || null;
 
   const [paying, setPaying] = useState(false);
 
@@ -463,7 +490,7 @@ export default function AuthPage() {
                   <div className="ax-error"><span className="ax-mono" style={{ fontWeight: 700, flexShrink: 0 }}>ERR</span><span>{authError}</span></div>
                 )}
                 <button onClick={resumeCheckout} disabled={paying} className="ax-submit">
-                  {paying ? <><span className="ax-spinner" />Opening checkout…</> : 'Complete Payment  →'}
+                  {paying ? <><LogoMark size={16} mode="loop" color="currentColor" style={{ display: 'inline-block', verticalAlign: '-3px', marginRight: 9 }} />Opening checkout…</> : 'Complete Payment  →'}
                 </button>
                 <p style={{ marginTop: 20, marginBottom: 0, textAlign: 'center', fontSize: 13, color: 'var(--shell-text-muted)' }}>
                   <button className="ax-switch" onClick={handleLogout}>Use a different account →</button>
@@ -497,7 +524,7 @@ export default function AuthPage() {
                       <input required type="password" className="ax-input" placeholder="Your password" value={loginPassword} onChange={e => setLoginPassword(e.target.value)} />
                     </div>
                     <button type="submit" disabled={authLoading} className="ax-submit">
-                      {authLoading ? <><span className="ax-spinner" />Signing in…</> : 'Sign In  →'}
+                      {authLoading ? <><LogoMark size={16} mode="loop" color="currentColor" style={{ display: 'inline-block', verticalAlign: '-3px', marginRight: 9 }} />Signing in…</> : 'Sign In  →'}
                     </button>
                   </form>
                 </div>
@@ -507,6 +534,17 @@ export default function AuthPage() {
                 </p>
               </>
             ) : freeMode ? (
+              freeStep === 'verify' ? (
+                <OtpStep
+                  email={freeEmail}
+                  company={freeCompany}
+                  sendOnMount={false}
+                  onVerified={finishFree}
+                  onBack={() => { setFreeStep('form'); setAuthError(null); }}
+                  busy={authLoading}
+                  busyLabel="Starting your audit…"
+                />
+              ) : (
               <div key="free" style={{ animation: 'ax-rise .5s cubic-bezier(.16,1,.3,1) both' }}>
                 <div className="ax-mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'var(--ax-green-tint)', border: '1px solid var(--ax-green-border)', borderRadius: 999, padding: '6px 14px', fontSize: 10, fontWeight: 700, color: 'var(--shell-green)', letterSpacing: 1.6, marginBottom: 18 }}>
                   FREE AUDIT · NO CARD
@@ -540,8 +578,10 @@ export default function AuthPage() {
                     <label className="ax-label ax-mono">PASSWORD</label>
                     <input required type="password" minLength={6} className="ax-input" placeholder="Create a password" value={freePassword} onChange={e => setFreePassword(e.target.value)} />
                   </div>
-                  <button type="submit" disabled={authLoading} className="ax-submit">
-                    {authLoading ? <><span className="ax-spinner" />Starting your audit…</> : 'Run my free audit  →'}
+                  <button type="submit" disabled={freeSending} className="ax-submit">
+                    {freeSending
+                      ? <><LogoMark size={16} mode="loop" color="currentColor" style={{ display: 'inline-block', verticalAlign: '-3px', marginRight: 9 }} />Sending code…</>
+                      : 'Continue  →'}
                   </button>
                 </form>
                 <p style={{ marginTop: 20, marginBottom: 0, textAlign: 'center', fontSize: 13, color: 'var(--shell-text-muted)' }}>
@@ -549,11 +589,13 @@ export default function AuthPage() {
                   <button className="ax-switch" onClick={() => { setFreeMode(false); setAuthError(null); }}>See paid plans →</button>
                 </p>
               </div>
+              )
             ) : (
               <>
                 <RegisterFlow
                   initialPlan={initialPlan}
                   initialBilling={initialBilling}
+                  initialCoupon={initialCoupon}
                   loading={authLoading || paying}
                   loadingLabel={authLoading ? 'Creating account…' : 'Opening checkout…'}
                   error={authError}

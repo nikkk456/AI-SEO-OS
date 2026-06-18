@@ -498,13 +498,30 @@ class AIVisibilityEngine:
             + ("\n".join(lb_lines) or "- (none captured)") + "\n\n"
             "Produce the action JSON from the system prompt."
         )
-        parsed = self._client.chat_json(
-            prompt,
-            system=_RECO_SYSTEM,
-            model=settings.model_premium,
-            temperature=0.4,
-            max_tokens=1500,
-        )
+        # Premium model first; on failure (most often a RateLimitError when the
+        # nightly batch fans many sites at the same model at once) fall back to
+        # the structured model — a separate quota pool — so a transient rate
+        # limit doesn't leave the run with no action plan.
+        try:
+            parsed = self._client.chat_json(
+                prompt,
+                system=_RECO_SYSTEM,
+                model=settings.model_premium,
+                temperature=0.4,
+                max_tokens=1500,
+            )
+        except Exception as exc:
+            logger.warning(
+                "ai_visibility_recommendations_premium_failed_fallback",
+                error=str(exc), fallback_model=settings.model_structured,
+            )
+            parsed = self._client.chat_json(
+                prompt,
+                system=_RECO_SYSTEM,
+                model=settings.model_structured,
+                temperature=0.4,
+                max_tokens=1500,
+            )
         actions = []
         for a in parsed.get("actions") or []:
             if not isinstance(a, dict) or not a.get("title"):

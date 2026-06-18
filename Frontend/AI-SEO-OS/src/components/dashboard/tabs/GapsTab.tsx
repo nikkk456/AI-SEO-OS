@@ -13,6 +13,7 @@
  */
 import type { StrategicContentGapsData, CompetitorGapData, ValidatedGapsData } from '../../../lib/api';
 import { PipelinePendingPanel } from '../PipelinePendingPanel';
+import { UpgradeCallout } from '../UpgradeCallout';
 
 import { GapsHero }              from './gaps/GapsHero';
 import { ValidatedGapsSection }  from './gaps/ValidatedGapsSection';
@@ -29,11 +30,13 @@ interface Props {
   phase3HasData: boolean;
   onRefresh: () => void;
   websiteId: string | null;
+  /** Present only for capped tiers — shows the "unlock all gaps" CTA. */
+  onUpgrade?: () => void;
 }
 
 export function GapsTab({
   validatedGaps, strategicGaps, competitorGaps,
-  phase3HasData, onRefresh, websiteId,
+  phase3HasData, onRefresh, websiteId, onUpgrade,
 }: Props) {
   if (!phase3HasData) {
     return <PipelinePendingPanel onRefresh={onRefresh} />;
@@ -81,6 +84,21 @@ export function GapsTab({
       {hasValidated && validatedGaps && (
         <ValidatedGapsSection data={validatedGaps} />
       )}
+
+      {/* Tier cap — nudge to unlock the gaps hidden behind the plan limit. */}
+      {hasValidated && validatedGaps?.capped && onUpgrade && (() => {
+        const hidden = Math.max(
+          (validatedGaps.total_available ?? 0) - validatedGaps.top_gaps.length,
+          1,
+        );
+        return (
+          <UpgradeCallout
+            onUpgrade={onUpgrade}
+            title={`${hidden} more validated content ${hidden === 1 ? 'gap is' : 'gaps are'} waiting`}
+            subtitle="Your plan reveals only your highest-priority gaps. Upgrade your plan to unlock every validated gap and its full content brief."
+          />
+        );
+      })()}
 
       {/* Fallback for pre-architecture data: old hero + competitor keyword gaps */}
       {!hasValidated && (

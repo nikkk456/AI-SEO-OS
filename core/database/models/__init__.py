@@ -1,5 +1,7 @@
 from core.database.models.user import User
+from core.database.models.admin_user import AdminUser, AdminLoginLog
 from core.database.models.subscription import Subscription, PaymentEvent
+from core.database.models.promo import Coupon, PromoBanner
 from core.database.models.website import Website
 from core.database.models.crawl_job import CrawlJob, CrawlStatus
 from core.database.models.page import Page, PageStatus
@@ -44,12 +46,20 @@ from core.database.models.pipeline_run import (
     DONE_STATUSES,
 )
 
+# Web Push subscriptions (analysis-complete notifications)
+from core.database.models.push_subscription import PushSubscription
+
 __all__ = [
     # Auth
     "User",
+    "AdminUser",
+    "AdminLoginLog",
     # Billing
     "Subscription",
     "PaymentEvent",
+    # Promotions
+    "Coupon",
+    "PromoBanner",
     # Phase 1 & 2
     "Website",
     "CrawlJob",
@@ -89,4 +99,6 @@ __all__ = [
     "PipelineRun",
     "PIPELINE_STAGES",
     "DONE_STATUSES",
+    # Web Push
+    "PushSubscription",
 ]

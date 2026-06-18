@@ -18,6 +18,8 @@ export interface SidebarTab<K extends string> {
   label: string;
   badge?: number;
   locked?: boolean;
+  /** Optional leading icon (e.g. a lucide icon element). */
+  icon?: ReactNode;
 }
 
 interface SidebarProps<K extends string> {
@@ -113,6 +115,7 @@ export function Sidebar<K extends string>({
             <SidebarTabItem
               key={tab.key}
               label={tab.label}
+              icon={tab.icon}
               badge={tab.badge}
               locked={tab.locked}
               active={activeTab === tab.key}

@@ -238,6 +238,128 @@ def chain_stage(engine, website_id: str, next_stage: str) -> None:
         "Pipeline gated by tier", website_id=website_id,
         stopped_before=next_stage, tier=tier,
     )
+    # The tier just hit its terminal stage — the analysis the account is entitled
+    # to is complete, so this is the moment to notify the user.
+    notify_pipeline_complete(engine, website_id)
+
+    # Free accounts never reach the `gaps` stage (where audit/paid tiers get their
+    # visibility run) and are excluded from the weekly sweep — so this terminal
+    # point is their ONE and ONLY shot at an AI Visibility snapshot. Fire it now,
+    # exactly once, at registration-time analysis.
+    if tier == "free":
+        enqueue_free_visibility_once(website_id)
+
+
+def _latest_crawl_job(session, website_id: str):
+    """Most recent crawl_job row for the website (the run that just finished)."""
+    from sqlalchemy import select as _select
+    from core.database.models import CrawlJob
+
+    return session.execute(
+        _select(CrawlJob)
+        .where(CrawlJob.website_id == _uuid.UUID(website_id))
+        .order_by(CrawlJob.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def notify_pipeline_complete(engine, website_id: str) -> bool:
+    """Notify the user that their analysis is done — email always, plus Web Push
+    to every browser they enabled. Best-effort; never raises.
+
+    Called at every pipeline terminal point (tier-gated stop in `chain_stage`,
+    and natural completion in the planning task). The notification body is chosen
+    by how the run was triggered — `initial` (first sign-up), `manual` (requested
+    re-crawl) or `auto` (scheduled re-crawl) — read off the latest crawl_job.
+
+    Idempotency is per-run via ``crawl_jobs.notified_at`` (NOT per-account) so a
+    re-crawl notifies again, while the planning end + tier-gated stop can't both
+    fire for one run. ``users.welcome_email_sent_at`` is still stamped on the
+    first run for back-compat.
+    """
+    from datetime import datetime, timezone
+    from sqlalchemy import select as _select
+
+    from core.database.models import PushSubscription, User, Website
+
+    try:
+        own_engine = engine is None
+        if own_engine:
+            engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
+        try:
+            with Session(engine) as session:
+                row = session.execute(
+                    _select(User, Website.domain)
+                    .join(Website, Website.user_id == User.id)
+                    .where(Website.id == _uuid.UUID(website_id))
+                    .limit(1)
+                ).first()
+                if row is None:
+                    return False
+                user, domain = row
+
+                crawl_job = _latest_crawl_job(session, website_id)
+                if crawl_job is not None and crawl_job.notified_at is not None:
+                    return False  # this run was already notified
+                run_type = (crawl_job.trigger if crawl_job is not None else "initial") or "initial"
+
+                from modules.notifications import (
+                    EmailError, send_email, send_web_push, templates,
+                )
+
+                dashboard_url = f"{settings.app_public_url.rstrip('/')}/dashboard"
+                now = datetime.now(timezone.utc)
+
+                # 1) Email — always, regardless of push opt-in (decision: email + push).
+                subject, html, text = templates.completion_email(
+                    run_type, user.company_name, domain, dashboard_url
+                )
+                try:
+                    send_email(user.email, subject, html, text=text, to_name=user.company_name)
+                except EmailError as exc:
+                    logger.warning("Completion email send failed (non-fatal)",
+                                   website_id=website_id, error=str(exc))
+
+                # 2) Web Push — to every browser the user opted in on. Prune dead subs.
+                push_payload = templates.completion_push(run_type, domain, dashboard_url)
+                subs = session.execute(
+                    _select(PushSubscription).where(PushSubscription.user_id == user.id)
+                ).scalars().all()
+                pushed = 0
+                for sub in subs:
+                    result = send_web_push(
+                        endpoint=sub.endpoint, p256dh=sub.p256dh, auth=sub.auth,
+                        payload=push_payload,
+                    )
+                    if result == "ok":
+                        sub.last_used_at = now
+                        pushed += 1
+                    elif result == "gone":
+                        session.delete(sub)  # expired/unsubscribed at the browser
+
+                # 3) Stamp the per-run guard (and the legacy per-account guard on first run).
+                if crawl_job is not None:
+                    crawl_job.notified_at = now
+                if run_type == "initial" and user.welcome_email_sent_at is None:
+                    user.welcome_email_sent_at = now
+                session.commit()
+
+                logger.info("Pipeline-complete notification sent",
+                            website_id=website_id, run_type=run_type,
+                            email=user.email, push_count=pushed, subs=len(subs))
+                return True
+        finally:
+            if own_engine:
+                engine.dispose()
+    except Exception as exc:  # pragma: no cover — best-effort; never block pipeline
+        logger.warning("notify_pipeline_complete failed (non-fatal)",
+                       website_id=website_id, error=str(exc))
+        return False
+
+
+# Back-compat alias — older call sites / imports used this name.
+def maybe_send_welcome_email(engine, website_id: str) -> bool:
+    return notify_pipeline_complete(engine, website_id)
 
 
 # Razorpay states that count as a live (paying) subscription. Mirrors
@@ -290,4 +412,50 @@ def enqueue_audit_visibility_if_due(website_id: str) -> bool:
     from apps.worker.tasks.ai_visibility import run_ai_visibility
     run_ai_visibility.delay(website_id)
     logger.info("Audit-tier AI Visibility run enqueued (once per period)", website_id=website_id)
+    return True
+
+
+def enqueue_free_visibility_once(website_id: str) -> bool:
+    """Fire ONE AI Visibility run for a FREE account, exactly once — ever.
+
+    Free accounts get a single visibility snapshot at registration-time analysis
+    (this is their terminal stage) and are deliberately excluded from the weekly
+    re-run sweep — engine calls are the only expensive external cost, so a free
+    account never re-runs. The guard is the existence of any prior run for the
+    website (free accounts have no Subscription row to stamp), which also stops a
+    14-day auto re-crawl from re-triggering it. Returns True if a run was enqueued.
+    """
+    from sqlalchemy import select as _select
+
+    from modules.billing.entitlements import effective_tier
+    from core.database.models import AIVisibilityRun, User, Website
+
+    try:
+        engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
+        try:
+            with Session(engine) as s:
+                user = s.execute(
+                    _select(User).join(Website, Website.user_id == User.id)
+                    .where(Website.id == _uuid.UUID(website_id)).limit(1)
+                ).scalar_one_or_none()
+                if user is None or effective_tier(user) != "free":
+                    return False  # only free accounts get the one-time run here
+                existing = s.execute(
+                    _select(AIVisibilityRun.id)
+                    .where(AIVisibilityRun.website_id == _uuid.UUID(website_id))
+                    .limit(1)
+                ).scalar_one_or_none()
+                if existing is not None:
+                    return False  # already ran once — never again for free
+        finally:
+            engine.dispose()
+    except Exception as exc:  # pragma: no cover — best-effort; never block the pipeline
+        logger.warning("enqueue_free_visibility_once failed",
+                       website_id=website_id, error=str(exc))
+        return False
+
+    from apps.worker.tasks.ai_visibility import run_ai_visibility
+    run_ai_visibility.delay(website_id)
+    logger.info("Free-tier AI Visibility run enqueued (one-time, at registration)",
+                website_id=website_id)
     return True

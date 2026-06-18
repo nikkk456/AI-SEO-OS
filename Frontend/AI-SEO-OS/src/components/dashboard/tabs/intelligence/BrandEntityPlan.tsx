@@ -89,7 +89,7 @@ export function BrandEntityPlan({ data }: Props) {
             maxHeight={620}
             header={
               <SectionHeader
-                title="🔗 sameAs Links to Add"
+                title="sameAs Links to Add"
                 subtitle="Connect the brand to authoritative external profiles."
               />
             }

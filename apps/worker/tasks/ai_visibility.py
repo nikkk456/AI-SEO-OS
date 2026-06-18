@@ -3,9 +3,10 @@ Celery tasks: AI Visibility tracking runs.
 
 Triggered:
   - On-demand via POST /api/v1/websites/{id}/ai-visibility/run
-  - Weekly via Celery Beat (configured in celery_app.py) for every website
+  - Weekly via Celery Beat (configured in celery_app.py) for every PAID website
     that has completed business analysis — visibility trends only mean
-    something when measured on a steady cadence.
+    something when measured on a steady cadence. Free accounts are excluded from
+    the weekly sweep; they get a single one-time snapshot at registration.
 
 Each run asks the live answer engines (Perplexity / OpenAI web search /
 Tavily) the website's query panel and stores measured citation results.
@@ -84,24 +85,38 @@ def run_ai_visibility(self, website_id: str, rebuild_panel: bool = False) -> dic
 
 @celery_app.task(name="apps.worker.tasks.ai_visibility.run_all_ai_visibility")
 def run_all_ai_visibility() -> dict:
-    """Weekly beat task — track visibility for every analyzed website."""
+    """Weekly beat task — track visibility for every analyzed PAID website.
+
+    Free accounts are deliberately excluded: they get a single one-time snapshot
+    at registration (see pipeline_state.enqueue_free_visibility_once) and never
+    re-run, since the answer-engine calls are the only expensive external cost.
+    """
     from sqlalchemy import create_engine, select
     from sqlalchemy.orm import Session
 
-    from core.database.models import BusinessUnderstanding
+    from core.database.models import BusinessUnderstanding, User, Website
+    from modules.billing.entitlements import effective_tier
 
     engine = create_engine(settings.database_url_sync)
     with Session(engine) as db:
         # Business understanding exists ⇒ the pipeline ran ⇒ a query panel can
-        # be built. Websites still mid-crawl are skipped until next week.
-        website_ids = db.execute(
-            select(BusinessUnderstanding.website_id)
-        ).scalars().all()
+        # be built. Websites still mid-crawl are skipped until next week. Join the
+        # owner so we can resolve tier and skip free accounts (one-time only).
+        rows = db.execute(
+            select(BusinessUnderstanding.website_id, User)
+            .join(Website, Website.id == BusinessUnderstanding.website_id)
+            .join(User, User.id == Website.user_id)
+        ).all()
 
     triggered = 0
-    for wid in website_ids:
+    skipped_free = 0
+    for wid, user in rows:
+        if effective_tier(user) == "free":
+            skipped_free += 1
+            continue
         run_ai_visibility.delay(str(wid))
         triggered += 1
 
-    logger.info("AI visibility weekly sweep triggered", count=triggered)
-    return {"triggered": triggered}
+    logger.info("AI visibility weekly sweep triggered",
+                count=triggered, skipped_free=skipped_free)
+    return {"triggered": triggered, "skipped_free": skipped_free}

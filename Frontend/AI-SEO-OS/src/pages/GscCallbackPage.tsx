@@ -7,6 +7,7 @@
  */
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { CheckCircle2 } from 'lucide-react';
 
 export default function GscCallbackPage() {
   const navigate = useNavigate();
@@ -23,7 +24,7 @@ export default function GscCallbackPage() {
       minHeight: '100vh', background: '#0f172a', fontFamily: 'system-ui, sans-serif',
     }}>
       <div style={{ textAlign: 'center', color: '#e2e8f0' }}>
-        <div style={{ fontSize: 40, marginBottom: 16 }}>✓</div>
+        <CheckCircle2 size={40} style={{ marginBottom: 16, color: '#34d399' }} />
         <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 8 }}>
           Google Search Console connected
         </div>

@@ -62,7 +62,60 @@ class Settings(BaseSettings):
 
     # Auth
     jwt_secret: str = "changeme"
-    admin_password: str = "admin_dev_2024"
+    admin_password: str = "admin_dev_2024"  # DEPRECATED — legacy single-password admin (no longer used for login)
+
+    # ---- Admin panel security (email + password + TOTP, httpOnly cookie) ----
+    # The admin session JWT is signed with a SECRET DISTINCT from the user
+    # `jwt_secret`, so a leak of the user-signing key can never forge an admin
+    # session. MUST be overridden in production with a long random value.
+    admin_jwt_secret: str = "changeme_admin_session_secret"
+    # Fernet key used to encrypt each admin's TOTP secret at rest in the DB.
+    # Generate once with:  python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    # MUST be set in production; if it ever changes, existing TOTP secrets can no
+    # longer be decrypted and every admin must re-enrol.
+    admin_totp_enc_key: str = ""
+    # Admin session lifetime (idle/absolute) in hours.
+    admin_session_hours: int = 2
+    # Brute-force lockout: N failed attempts (per email+IP) → lock for M minutes.
+    admin_max_login_attempts: int = 5
+    admin_lockout_minutes: int = 15
+    # Issuer label shown in the user's Authenticator app entry.
+    admin_totp_issuer: str = "OPSYRA Admin"
+
+    # Transactional email (Brevo) — OTP verification + welcome mail.
+    # brevo_api_key empty => email is a no-op (logged, never sent), so dev
+    # signup still works. The sender address MUST be a Brevo-verified sender /
+    # authenticated domain (support@opsyra.in) or Brevo rejects the send.
+    brevo_api_key: str = ""
+    email_sender_name: str = "OPSYRA"
+    email_sender_address: str = "support@opsyra.in"
+    email_reply_to: str = "support@opsyra.in"
+    # Public HTTPS URL of the brand logo shown in emails. Must be reachable by
+    # the recipient's mail client (a local/staging URL won't render) — host it
+    # on the live site or upload to Brevo's media library and paste that URL.
+    # Empty => the email falls back to the text wordmark.
+    email_logo_url: str = ""
+    # OTP signup verification
+    otp_ttl_minutes: int = 10          # how long a code stays valid
+    otp_max_attempts: int = 5          # wrong-code tries before the code is burned
+    otp_resend_cooldown_seconds: int = 60
+    # Verified-email pass: how long a verified email may be used to register
+    otp_verified_ttl_minutes: int = 30
+    # Public app URL used in email links (welcome mail "open dashboard" CTA).
+    app_public_url: str = "http://localhost:5173"
+
+    # Web Push (VAPID) — "your analysis is ready" browser push notifications.
+    # Empty keys => push is a no-op (logged, never sent), so signup/dev still
+    # work and users just get the email. Generate a keypair once with:
+    #     docker compose run --rm api python scripts/gen_vapid_keys.py
+    # and paste the printed VAPID_* values into the environment. The PUBLIC key
+    # is also served to the browser (GET /api/v1/push/vapid-public-key); the
+    # PRIVATE key stays server-side only. `vapid_subject` must be a mailto: URL.
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = "mailto:support@opsyra.in"
+    # When true, only business-domain emails may register (free providers blocked).
+    enforce_business_email: bool = True
 
     # DataForSEO
     dataforseo_login: str = ""

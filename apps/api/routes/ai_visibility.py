@@ -27,7 +27,7 @@ from core.database.models import (
 )
 from core.logging import get_logger
 from modules.ai_visibility.engines import ENGINE_LABELS
-from modules.billing.entitlements import effective_tier
+from modules.billing.entitlements import effective_tier, has_feature
 
 logger = get_logger(__name__)
 
@@ -62,7 +62,7 @@ def _engines_available() -> list[dict]:
     ]
 
 
-def _run_payload(run: AIVisibilityRun) -> dict:
+def _run_payload(run: AIVisibilityRun, reco_fallback: list | None = None) -> dict:
     return {
         "run_id": str(run.id),
         "status": run.status,
@@ -77,7 +77,7 @@ def _run_payload(run: AIVisibilityRun) -> dict:
         ],
         "engine_breakdown": run.engine_breakdown or {},
         "category_breakdown": run.category_breakdown or {},
-        "recommendations": run.recommendations or [],
+        "recommendations": run.recommendations or reco_fallback or [],
         "error": run.error,
         "started_at": run.started_at.isoformat() if run.started_at else None,
         "completed_at": run.completed_at.isoformat() if run.completed_at else None,
@@ -87,14 +87,18 @@ def _run_payload(run: AIVisibilityRun) -> dict:
 @router.get("/{website_id}/ai-visibility")
 async def get_ai_visibility(
     website_id: uuid.UUID,
-    current_user: User = Depends(require_feature("ai_visibility")),
+    current_user: User | None = Depends(require_feature("ai_visibility_view")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Latest visibility run + per-query citation evidence + run trend.
 
-    Gated to Audit-Unlock+ — AI Visibility is the paid measurement; free accounts
-    never have data here and the dashboard locks the tab for them.
+    Viewable by any logged-in account (the weekly sweep tracks every analysed
+    site regardless of tier). The measured diagnostic — who AI engines cite — is
+    a free conversion hook; the "how to fix it" action plan is paid, so the
+    recommendations are stripped for accounts below Audit Unlock (`current_user`
+    is None for admin tokens → full access).
     """
+    reco_locked = current_user is not None and not has_feature(current_user, "ai_visibility")
     exists = await db.execute(select(Website.id).where(Website.id == website_id))
     if exists.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Website not found")
@@ -109,6 +113,17 @@ async def get_ai_visibility(
 
     latest = runs[0] if runs else None
     latest_completed = next((r for r in runs if r.status == "completed"), None)
+
+    # Recommendations are a best-effort premium-model call (visibility_engine
+    # ._recommendations) and can be left empty by a transient RateLimitError —
+    # especially when the nightly batch hits the model from many sites at once.
+    # Don't blank the action plan in that case: fall back to the most recent
+    # completed run that DID produce recommendations.
+    reco_fallback = next(
+        (r.recommendations for r in runs
+         if r.status == "completed" and r.recommendations),
+        None,
+    )
 
     # Trend: completed runs oldest → newest, headline numbers only.
     trend = [
@@ -166,12 +181,21 @@ async def get_ai_visibility(
                 "results": engine_results,
             })
 
+    latest_run_payload = (
+        _run_payload(latest_completed, reco_fallback) if latest_completed else None
+    )
+    # Paywall the action plan for free accounts — the diagnostic stays free, the
+    # fix is the upsell. Strip server-side so it can't be read from the response.
+    if latest_run_payload is not None and reco_locked:
+        latest_run_payload["recommendations"] = []
+
     return {
         "website_id": str(website_id),
         "computed": latest_completed is not None,
         "running": latest is not None and latest.status == "running",
+        "recommendations_locked": reco_locked,
         "engines_available": _engines_available(),
-        "latest_run": _run_payload(latest_completed) if latest_completed else None,
+        "latest_run": latest_run_payload,
         "queries": queries_payload,
         "trend": trend,
     }

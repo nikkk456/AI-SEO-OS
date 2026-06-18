@@ -15,23 +15,39 @@
  * While a run is in flight the tab polls onRefresh until it completes.
  */
 import { useEffect, useState } from 'react';
+import { Radio } from 'lucide-react';
 import type { AiVisibilityData } from '../../../lib/api';
 import { Card } from './_primitives';
+import { LogoMark } from '../../LogoMark';
+import { PremiumBlur } from '../PremiumBlur';
 
 import { VisibilityHero }       from './aivisibility/VisibilityHero';
 import { LeaderboardSection }   from './aivisibility/LeaderboardSection';
 import { QueryEvidenceSection } from './aivisibility/QueryEvidenceSection';
 import { VisibilityActionPlan } from './aivisibility/VisibilityActionPlan';
+import { LockedActionPlan }     from './aivisibility/LockedActionPlan';
 
 interface Props {
   visibility: AiVisibilityData | null;
   onRun: () => Promise<void>;
   onRefresh: () => Promise<void>;
+  /** False on free — manual on-demand runs are a paid (audit+) trigger. */
+  canRun?: boolean;
+  /** True on free — the fix action plan is gated behind the upgrade CTA. */
+  lockRecommendations?: boolean;
+  onUpgrade?: () => void;
 }
 
 const POLL_MS = 10_000;
 
-export function AiVisibilityTab({ visibility, onRun, onRefresh }: Props) {
+export function AiVisibilityTab({
+  visibility,
+  onRun,
+  onRefresh,
+  canRun = true,
+  lockRecommendations = false,
+  onUpgrade,
+}: Props) {
   const [starting, setStarting] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
 
@@ -51,7 +67,6 @@ export function AiVisibilityTab({ visibility, onRun, onRefresh }: Props) {
       await onRun();
       await onRefresh();
     } catch (e) {
-      // Most common case: the cost-control cooldown (HTTP 429) — show why.
       setRunError(e instanceof Error ? e.message : 'Could not start the check');
     } finally {
       setStarting(false);
@@ -69,7 +84,7 @@ export function AiVisibilityTab({ visibility, onRun, onRefresh }: Props) {
         border: '1px solid var(--surface-border)',
         borderRadius: 14,
       }}>
-        <div style={{ fontSize: 40, marginBottom: 14 }}>📡</div>
+        <Radio size={40} strokeWidth={1.5} style={{ marginBottom: 14, color: 'var(--text-muted)' }} />
         <h3 style={{ margin: '0 0 10px', fontSize: 20, fontWeight: 700, color: 'var(--text-strong)' }}>
           AI Visibility
         </h3>
@@ -102,20 +117,28 @@ export function AiVisibilityTab({ visibility, onRun, onRefresh }: Props) {
           </div>
         )}
 
-        <button
-          onClick={handleRun}
-          disabled={starting || !anyEngine}
-          style={{
-            padding: '10px 24px', fontSize: 13, fontWeight: 700,
-            backgroundColor: anyEngine ? 'var(--shell-green)' : 'var(--surface-mute)',
-            color: anyEngine ? '#000' : 'var(--text-muted)',
-            border: 'none', borderRadius: 8,
-            cursor: anyEngine && !starting ? 'pointer' : 'default',
-          }}
-        >
-          {starting ? 'Starting…' : 'Run first visibility check'}
-        </button>
-        {!anyEngine && (
+        {canRun ? (
+          <button
+            onClick={handleRun}
+            disabled={starting || !anyEngine}
+            style={{
+              padding: '10px 24px', fontSize: 13, fontWeight: 700,
+              backgroundColor: anyEngine ? 'var(--shell-green)' : 'var(--surface-mute)',
+              color: anyEngine ? '#000' : 'var(--text-muted)',
+              border: 'none', borderRadius: 8,
+              cursor: anyEngine && !starting ? 'pointer' : 'default',
+            }}
+          >
+            {starting ? 'Starting…' : 'Run first visibility check'}
+          </button>
+        ) : (
+          <div style={{ fontSize: 12.5, color: 'var(--text-muted)', maxWidth: 460, margin: '0 auto' }}>
+            We're running your one-time AI visibility snapshot as part of your free
+            analysis. Results appear here automatically in a few minutes — come back
+            to see whether AI engines are citing you.
+          </div>
+        )}
+        {canRun && !anyEngine && (
           <div style={{ marginTop: 10, fontSize: 12, color: 'var(--text-muted)' }}>
             Configure at least one engine key (PERPLEXITY_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY or TAVILY_API_KEY).
           </div>
@@ -133,12 +156,7 @@ export function AiVisibilityTab({ visibility, onRun, onRefresh }: Props) {
   const runningBanner = running && (
     <Card padding={16}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 13, color: 'var(--text-muted)' }}>
-        <style>{`@keyframes _aiv_spin{to{transform:rotate(360deg)}}`}</style>
-        <span style={{
-          width: 16, height: 16, flexShrink: 0,
-          border: '2px solid var(--surface-border)', borderTopColor: 'var(--shell-green)',
-          borderRadius: '50%', animation: '_aiv_spin 0.8s linear infinite',
-        }} />
+        <LogoMark size={22} mode="loop" />
         <span>
           <strong style={{ color: 'var(--text-strong)' }}>Asking AI engines your buyers' questions…</strong>{' '}
           A full panel takes a few minutes. Results appear here automatically.
@@ -159,41 +177,28 @@ export function AiVisibilityTab({ visibility, onRun, onRefresh }: Props) {
 
       <VisibilityHero data={visibility} />
 
-      <VisibilityActionPlan actions={run.recommendations} />
+      {lockRecommendations
+        ? (
+          <PremiumBlur
+            onUpgrade={onUpgrade ?? (() => {})}
+            badge="AI fix plan"
+            title="Want to know what's stopping AI engines from citing you — and how to fix it?"
+            subtitle="We've measured exactly which buyer questions you're invisible for. Unlock the step-by-step action plan to start earning AI citations."
+            minHeight={360}
+          >
+            <LockedActionPlan />
+          </PremiumBlur>
+        )
+        : <VisibilityActionPlan actions={run.recommendations} />}
 
       <LeaderboardSection entries={run.competitor_leaderboard} />
 
       <QueryEvidenceSection queries={visibility.queries} />
 
-      {/* Footer: run again + last-checked metadata */}
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        gap: 12, flexWrap: 'wrap',
-      }}>
-        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-          Last checked {run.completed_at ? new Date(run.completed_at).toLocaleString() : '—'} ·
-          re-checks automatically every week
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          {runError && (
-            <span style={{ fontSize: 12, color: 'var(--accent-warning-text)', maxWidth: 480 }}>
-              {runError}
-            </span>
-          )}
-          <button
-            onClick={handleRun}
-            disabled={starting || running}
-            style={{
-              padding: '7px 16px', fontSize: 12, fontWeight: 600,
-              backgroundColor: 'transparent',
-              color: starting || running ? 'var(--text-muted)' : 'var(--shell-green)',
-              border: `1px solid ${starting || running ? 'var(--surface-border)' : 'rgba(0,217,126,0.35)'}`,
-              borderRadius: 7, cursor: starting || running ? 'default' : 'pointer',
-            }}
-          >
-            {running ? 'Run in progress…' : starting ? 'Starting…' : 'Re-check now'}
-          </button>
-        </div>
+      {/* Footer: last-checked metadata */}
+      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+        Last checked {run.completed_at ? new Date(run.completed_at).toLocaleString() : '—'} ·
+        re-checks automatically every week
       </div>
     </div>
   );

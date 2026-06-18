@@ -6,6 +6,7 @@
  *   3. TOFU action plan (4 bucket cards, scrollable URL lists)
  *   4. MOFU/BOFU protection card
  */
+import { AlertTriangle } from 'lucide-react';
 import type { FunnelRiskData, TofuActionPlan } from '../../../../lib/api';
 import {
   Card, ScrollArea, SectionHeader, StackedCard, useFadeIn,
@@ -83,7 +84,7 @@ export function FunnelRiskSection({ funnelRisk }: Props) {
             border: '1px solid var(--accent-orange-border)',
             borderRadius: 10,
           }}>
-            <span style={{ fontSize: 16, lineHeight: 1.2 }}>⚠</span>
+            <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1, color: 'var(--accent-orange-text)' }} />
             <div style={{
               flex: 1, fontSize: 13, color: 'var(--accent-orange-text)',
               lineHeight: 1.55,

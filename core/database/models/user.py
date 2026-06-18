@@ -30,6 +30,13 @@ class User(Base):
     # Chosen tier: starter | pro | agency (nullable until first checkout).
     plan_tier: Mapped[str | None] = mapped_column(String(24), nullable=True)
 
+    # Set once the post-analysis welcome/congrats email has been sent, so the
+    # pipeline never emails the same account twice (it can finish more than once
+    # on re-crawls). NULL = not yet sent.
+    welcome_email_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

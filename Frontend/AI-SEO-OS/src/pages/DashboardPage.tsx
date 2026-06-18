@@ -14,6 +14,7 @@
  */
 import { useState, useEffect, useRef, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AlertTriangle } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { sleep } from '../lib/utils';
 import type {
@@ -26,17 +27,18 @@ import type {
 } from '../lib/api';
 import {
   submitWebsite, getCrawlJobs, getWebsiteSummary, getIntelligence,
-  getTopics, resumePipeline, getPipelineStatus,
+  resumePipeline, getPipelineStatus,
   getAuthorityScores, getValidatedGaps, getStrategicContentGaps, getCompetitorGaps, getFunnelRisk,
   getContentRoadmap,
-  getLinkSuggestions, getSeoStrategy,
+  getSeoStrategy,
   getMe, getAiReadiness, getEntityOptimization,
   getAiVisibility, runAiVisibility,
   getGscStatus, getGscInsights, getGscAuthUrl,
   getGscProperties, connectGscProperty,
   getContentCalendar, rebuildCalendar,
-  recrawlWebsite,
-  type GscInsights, type ContentCalendarData,
+  recrawlWebsite, getRecrawlStatus, RecrawlLimitError,
+  exportReportPdf,
+  type GscInsights, type ContentCalendarData, type RecrawlStatus,
 } from '../lib/api';
 
 import {
@@ -51,10 +53,13 @@ import {
 
 import { BrandLogo } from '../components/BrandLogo';
 import { BrandWordmark } from '../components/BrandWordmark';
+import { NotifyMeButton } from '../components/NotifyMeButton';
+import { LogoLoader } from '../components/LogoLoader';
+import { LogoMark } from '../components/LogoMark';
 import { UpgradePlanModal } from '../components/dashboard/UpgradePlanModal';
 import { PremiumBlur } from '../components/dashboard/PremiumBlur';
 import { AuditTeaser } from '../components/dashboard/tabs/aireadiness/AuditTeaser';
-import { canAccess, canAccessTab, isFree } from '../lib/featureTiers';
+import { canAccess, canAccessTab, isFree, recommendationLimit } from '../lib/featureTiers';
 
 import { OverviewTab }     from '../components/dashboard/tabs/OverviewTab';
 import { IntelligenceTab } from '../components/dashboard/tabs/IntelligenceTab';
@@ -760,22 +765,26 @@ function PipelineStepper({
               </div>
             </div>
 
-            {/* ── Footer note ─────────────────────────────────── */}
+            {/* ── Footer note + notification opt-in ───────────── */}
             <div style={{
               marginTop: 26,
-              padding: '11px 15px',
+              padding: '13px 15px',
               backgroundColor: 'rgba(255,255,255,0.02)',
               border: '1px solid rgba(255,255,255,0.05)',
               borderRadius: 10,
-              display: 'flex', gap: 10, alignItems: 'center',
+              display: 'flex', gap: 10, alignItems: 'flex-start',
             }}>
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" style={{ flexShrink: 0 }}>
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" style={{ flexShrink: 0, marginTop: 3 }}>
                 <circle cx="7" cy="7" r="5.5" stroke="rgba(0,217,126,0.4)" strokeWidth="1.2"/>
                 <path d="M7 6.5v3M7 4.5v.5" stroke="rgba(0,217,126,0.4)" strokeWidth="1.3" strokeLinecap="round"/>
               </svg>
-              <span style={{ fontSize: 12, color: T.textMuted, lineHeight: 1.6 }}>
-                This typically takes 5–15 minutes depending on site size. You can safely leave this tab open — we'll keep going in the background.
-              </span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 11, minWidth: 0 }}>
+                <span style={{ fontSize: 12, color: T.textMuted, lineHeight: 1.6 }}>
+                  This typically takes 5–15 minutes depending on site size. No need to wait here —
+                  turn on notifications and we'll ping you the moment your analysis is ready.
+                </span>
+                <NotifyMeButton />
+              </div>
             </div>
           </div>
         </div>
@@ -931,7 +940,14 @@ export default function DashboardPage() {
   // `recrawlDone` shows the one-time success note after scores refresh.
   const [recrawling, setRecrawling] = useState(false);
   const [recrawlDone, setRecrawlDone] = useState(false);
+  // Per-tier manual re-crawl entitlement + usage (Pro is capped at 1/site). Drives
+  // the "X left" hint and the upgrade CTA once the cap is reached.
+  const [recrawlStatus, setRecrawlStatus] = useState<RecrawlStatus | null>(null);
   const [showUpgrade, setShowUpgrade] = useState(false);  // plan upgrade modal
+
+  // PDF report export. `exporting` drives the button's loading state; the server
+  // compiles every accessible dashboard section into a branded PDF.
+  const [exporting, setExporting] = useState(false);
 
   // Content calendar state
   const [contentCalendar, setContentCalendar] = useState<ContentCalendarData | null>(null);
@@ -1026,27 +1042,28 @@ export default function DashboardPage() {
   // -----------------------------------------------------------------------
 
   const loadPhase3Data = async (wId: string) => {
+    const ok = (f: string) => canAccess(currentUser, f);
     try {
-      const [auth, validatedG, roadmapG, strategicG, competitorG, funnelR, links, strat, cal] = await Promise.allSettled([
-        getAuthorityScores(wId),
-        getValidatedGaps(wId),
-        getContentRoadmap(wId),
-        getStrategicContentGaps(wId),
-        getCompetitorGaps(wId),
-        getFunnelRisk(wId),
-        getLinkSuggestions(wId),
-        getSeoStrategy(wId),
-        getContentCalendar(wId),
+      // Link suggestions are not surfaced in the client dashboard (Links is an
+      // admin-only tab), so we don't fetch them here.
+      const [auth, validatedG, roadmapG, strategicG, competitorG, funnelR, strat, cal] = await Promise.allSettled([
+        ok('authority')   ? getAuthorityScores(wId)        : Promise.resolve(null),
+        ok('gaps_view')   ? getValidatedGaps(wId)          : Promise.resolve(null),
+        ok('gaps_view')   ? getContentRoadmap(wId)         : Promise.resolve(null),
+        ok('gaps_view')   ? getStrategicContentGaps(wId)   : Promise.resolve(null),
+        ok('competitor')  ? getCompetitorGaps(wId)         : Promise.resolve(null),
+        ok('gaps_view')   ? getFunnelRisk(wId)             : Promise.resolve(null),
+        ok('strategy')    ? getSeoStrategy(wId)            : Promise.resolve(null),
+        ok('calendar')    ? getContentCalendar(wId)        : Promise.resolve(null),
       ]);
-      if (auth.status === 'fulfilled') setAuthority(auth.value);
+      if (auth.status === 'fulfilled' && auth.value) setAuthority(auth.value);
       if (validatedG.status === 'fulfilled' && validatedG.value) setValidatedGaps(validatedG.value);
       if (roadmapG.status === 'fulfilled' && roadmapG.value) setContentPlan(roadmapG.value);
       if (strategicG.status === 'fulfilled' && strategicG.value) setStrategicGaps(strategicG.value);
       if (competitorG.status === 'fulfilled' && competitorG.value) setCompetitorGaps(competitorG.value);
       if (funnelR.status === 'fulfilled' && funnelR.value) setFunnelRisk(funnelR.value);
-      if (links.status === 'fulfilled') setLinkSuggestions(links.value);
-      if (strat.status === 'fulfilled') setStrategy(strat.value);
-      if (cal.status === 'fulfilled') setContentCalendar(cal.value);
+      if (strat.status === 'fulfilled' && strat.value) setStrategy(strat.value);
+      if (cal.status === 'fulfilled' && cal.value) setContentCalendar(cal.value);
     } catch { /* silent */ }
   };
 
@@ -1144,18 +1161,22 @@ export default function DashboardPage() {
 
   /** Loads every dashboard dataset once the pipeline is fully complete. */
   const loadAllData = async (wId: string): Promise<void> => {
-    const [s, intel, t] = await Promise.allSettled([
+    // Topics are not surfaced in the client dashboard (Topics is an admin-only
+    // tab), so we don't fetch them here.
+    const [s, intel] = await Promise.allSettled([
       getWebsiteSummary(wId),
-      getIntelligence(wId),
-      getTopics(wId),
+      canAccess(currentUser, 'intelligence') ? getIntelligence(wId) : Promise.resolve(null),
     ]);
     if (s.status === 'fulfilled') setSummary(s.value);
-    if (intel.status === 'fulfilled') setIntelligence(intel.value);
-    if (t.status === 'fulfilled') setTopics(t.value);
+    if (intel.status === 'fulfilled' && intel.value) setIntelligence(intel.value);
     await loadPhase3Data(wId);
     getAiReadiness(wId).then(d => { if (d) setAiReadiness(d); }).catch(() => {});
+    // Viewable on every tier — the weekly sweep tracks all analysed sites, and
+    // the diagnostic is a free conversion hook. The fix plan is gated inside.
     getAiVisibility(wId).then(d => { if (d) setAiVisibility(d); }).catch(() => {});
     getEntityOptimization(wId).then(d => { if (d) setEntityOptimization(d); }).catch(() => {});
+    if (canAccess(currentUser, 'manual_recrawl'))
+      getRecrawlStatus(wId).then(setRecrawlStatus).catch(() => {});
     getGscStatus().then(gs => {
       setGscConnected(gs.connected);
       setGscOauthDone(gs.oauth_done);
@@ -1186,6 +1207,7 @@ export default function DashboardPage() {
         try { setSummary(await getWebsiteSummary(wId)); } catch { /* non-fatal */ }
         try { setIntelligence(await getIntelligence(wId)); } catch { /* non-fatal */ }
         await loadPhase3Data(wId);
+        getRecrawlStatus(wId).then(setRecrawlStatus).catch(() => {});
         setRecrawling(false);
         setRecrawlDone(true);
         return;
@@ -1206,14 +1228,44 @@ export default function DashboardPage() {
   // to the automatic one: same endpoint-dispatched crawl + pipeline cascade.
   const handleRecrawl = async () => {
     if (!websiteId || recrawling) return;
+    // Cap reached (e.g. Pro = 1/site) — send the user to the upgrade modal
+    // instead of firing a request we know will be rejected.
+    if (recrawlStatus && recrawlStatus.remaining === 0) {
+      setShowUpgrade(true);
+      return;
+    }
     setRecrawlDone(false);
     const beforeDate = aiReadiness?.progress?.current_date ?? null;
     try {
       const job = await recrawlWebsite(websiteId);
       setRecrawling(true);
       void pollRecrawl(websiteId, job.id, beforeDate);
-    } catch {
+    } catch (err) {
       setRecrawling(false);   // non-fatal — user can retry
+      if (err instanceof RecrawlLimitError) {
+        // Server-enforced cap (our local count was stale) — refresh + upsell.
+        getRecrawlStatus(websiteId).then(setRecrawlStatus).catch(() => {});
+        setShowUpgrade(true);
+      }
+    }
+  };
+
+  const handleExportPdf = async () => {
+    if (!websiteId || exporting) return;
+    // Gated to the Audit-Unlock tier+ — free accounts get the upgrade modal
+    // instead of a 403 they can't act on.
+    if (!canAccess(currentUser, 'exports')) {
+      setShowUpgrade(true);
+      return;
+    }
+    setExporting(true);
+    try {
+      await exportReportPdf(websiteId);
+    } catch (err) {
+      if (err instanceof Error && /upgrade/i.test(err.message)) setShowUpgrade(true);
+      else alert(err instanceof Error ? err.message : 'Could not generate the PDF report.');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -1362,16 +1414,7 @@ export default function DashboardPage() {
         minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
         fontFamily: 'system-ui, sans-serif', backgroundColor: T.bg, color: T.textPrimary,
       }}>
-        <div style={{ textAlign: 'center', color: T.textSecondary }}>
-          <div style={{
-            width: 36, height: 36,
-            border: `3px solid ${T.border}`, borderTopColor: T.green,
-            borderRadius: '50%', animation: 'spin 0.8s linear infinite',
-            margin: '0 auto 12px',
-          }} />
-          <div style={{ fontSize: 14 }}>Loading…</div>
-          <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
-        </div>
+        <LogoLoader size={64} label="Loading…" />
       </div>
     );
   }
@@ -1407,7 +1450,7 @@ export default function DashboardPage() {
             backgroundColor: 'var(--shell-bg-elevated, #101012)',
             border: `1px solid ${T.dangerBorder}`, borderRadius: 16, padding: '36px 32px',
           }}>
-            <div style={{ fontSize: 34, marginBottom: 12 }}>⚠️</div>
+            <AlertTriangle size={34} strokeWidth={1.75} style={{ marginBottom: 12, color: T.dangerBorder }} />
             <h2 style={{ margin: '0 0 10px', fontSize: 20, color: T.textStrong }}>
               Analysis hit a snag
             </h2>
@@ -1464,23 +1507,6 @@ export default function DashboardPage() {
 
   // ─── Dashboard (shell-based) ──────────────────────────────────────────────
   // Sidebar slots
-  const websiteInfo = summary ? (
-    <>
-      <div style={{
-        fontSize: 14, fontWeight: 700, color: T.textStrong,
-        marginBottom: 4, wordBreak: 'break-all', lineHeight: 1.3,
-      }}>
-        {summary.website.domain}
-      </div>
-      <a href={summary.website.root_url} target="_blank" rel="noreferrer"
-        style={{ fontSize: 11, color: T.greenFaded, textDecoration: 'none', wordBreak: 'break-all' }}>
-        {summary.website.root_url}
-      </a>
-    </>
-  ) : (
-    <div style={{ fontSize: 13, color: T.textMuted }}>—</div>
-  );
-
   // Pipeline phases shown in the sidebar as a technical processing log — each
   // row is just a stage name + a completed/pending dot (no counts), so it reads
   // as engine status rather than navigation that mirrors the tabs.
@@ -1510,7 +1536,7 @@ export default function DashboardPage() {
       planLabel={planLabel}
       planActive={planActive}
       onUpgrade={() => setShowUpgrade(true)}
-      contactHref="mailto:support@opsyra.in?subject=Plan%20enquiry"
+      contactHref="/contact"
       onSignOut={handleLogoutClick}
     />
   );
@@ -1528,23 +1554,70 @@ export default function DashboardPage() {
         { label: 'Words',    value: `${(summary.summary.total_words / 1000).toFixed(0)}k` },
         { label: 'Entities', value: intelligence?.entity_count ?? '—' },
       ]} />
-      {/* TEMPORARY: manual re-crawl button — pre-production fallback. Remove
-          before production launch; the automatic 14-day re-crawl is permanent. */}
+      {/* Export the whole dashboard as a branded PDF. Shown to every account;
+          free users are routed to the upgrade modal on click (export is an
+          Audit-Unlock+ benefit). The server is the real gate. */}
       <button
-        onClick={handleRecrawl}
-        disabled={recrawling}
-        title="Re-crawl your site and refresh all scores"
+        onClick={handleExportPdf}
+        disabled={exporting}
+        title="Export the full dashboard as a structured PDF report"
         style={{
+          display: 'flex', alignItems: 'center', gap: 6,
           padding: '6px 14px', fontSize: 12, fontWeight: 600,
           backgroundColor: 'transparent',
-          color: recrawling ? T.textMuted : T.green,
-          border: `1px solid ${recrawling ? T.border : 'rgba(0,217,126,0.35)'}`,
-          borderRadius: 7, cursor: recrawling ? 'default' : 'pointer',
+          color: exporting ? T.textMuted : T.green,
+          border: `1px solid ${exporting ? T.border : 'rgba(0,217,126,0.35)'}`,
+          borderRadius: 7, cursor: exporting ? 'default' : 'pointer',
           whiteSpace: 'nowrap',
         }}
       >
-        {recrawling ? 'Re-crawling…' : 'Re-crawl'}
+        <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden>
+          <path d="M7 1v8m0 0L4 6m3 3l3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
+          <path d="M2 10v2.5h10V10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+        </svg>
+        {exporting ? 'Preparing PDF…' : 'Export PDF'}
       </button>
+
+      {/* TEMPORARY: manual re-crawl button — pre-production fallback. Remove
+          before production launch; the automatic re-crawl is permanent.
+          Manual re-crawl/re-analyse is a Pro+ benefit; Starter and below only
+          get the automatic background cadence, so the button is hidden for them.
+          The backend gates the endpoint too — hiding it is purely UX. */}
+      {canAccess(currentUser, 'manual_recrawl') && (() => {
+        // remaining === null means unlimited (Agency); a number is the cap left.
+        const remaining = recrawlStatus?.remaining ?? null;
+        const exhausted = remaining === 0;
+        const capped = typeof remaining === 'number';   // a finite per-tier cap
+        return (
+          <button
+            onClick={handleRecrawl}
+            disabled={recrawling}
+            title={
+              exhausted
+                ? 'You have used the manual re-crawl included in your plan — upgrade for more.'
+                : capped
+                  ? `Re-crawl your site and refresh all scores · ${remaining} left on your plan`
+                  : 'Re-crawl your site and refresh all scores'
+            }
+            style={{
+              padding: '6px 14px', fontSize: 12, fontWeight: 600,
+              backgroundColor: 'transparent',
+              color: recrawling ? T.textMuted : exhausted ? T.textMuted : T.green,
+              border: `1px solid ${recrawling || exhausted ? T.border : 'rgba(0,217,126,0.35)'}`,
+              borderRadius: 7, cursor: recrawling ? 'default' : 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {recrawling
+              ? 'Re-crawling…'
+              : exhausted
+                ? 'Re-crawl · Upgrade'
+                : capped
+                  ? `Re-crawl (${remaining} left)`
+                  : 'Re-crawl'}
+          </button>
+        );
+      })()}
       <ThemeToggle />
     </div>
   ) : (
@@ -1556,7 +1629,6 @@ export default function DashboardPage() {
     <DashboardShell
       brand="OPSYRA"
       brandSubtitle={currentUser?.company_name ?? undefined}
-      websiteInfo={websiteInfo}
       pipelineStatus={pipelineStatus}
       tabs={TABS}
       activeTab={activeTab}
@@ -1575,14 +1647,10 @@ export default function DashboardPage() {
           border: `1px solid ${recrawling ? 'rgba(0,217,126,0.22)' : 'var(--accent-success-border, rgba(0,217,126,0.3))'}`,
           fontSize: 13, color: T.textSecondary,
         }}>
-          <style>{`@keyframes _rc_spin{to{transform:rotate(360deg)}}`}</style>
           {recrawling ? (
             <>
-              <span style={{
-                width: 16, height: 16, flexShrink: 0,
-                border: `2px solid ${T.border}`, borderTopColor: T.green,
-                borderRadius: '50%', animation: '_rc_spin 0.8s linear infinite',
-              }} />
+              <LogoMark size={22} mode="loop" />
+
               <span>
                 <strong style={{ color: T.textStrong }}>Re-crawling your site</strong> to refresh
                 your scores — keep working, we'll update everything automatically when it's done.
@@ -1627,7 +1695,7 @@ export default function DashboardPage() {
           onConnectGsc={handleConnectGsc}
           onSelectGscProperty={handleSelectGscProperty}
           onJumpToTab={setActiveTab}
-          isFreeUser={isFree(currentUser)}
+          showGsc={canAccess(currentUser, 'strategy')}
         />
       )}
       {summary && activeTab === 'intelligence' && gate(
@@ -1645,6 +1713,8 @@ export default function DashboardPage() {
             if (eo) setEntityOptimization(eo);
           }}
           onResumePipeline={retryPipeline}
+          brandPlanLocked={canAccess(currentUser, 'intelligence') && !canAccess(currentUser, 'strategy')}
+          onUpgrade={() => setShowUpgrade(true)}
         />
       )}
       {summary && activeTab === 'authority' && gate(
@@ -1656,6 +1726,11 @@ export default function DashboardPage() {
           funnelRisk={funnelRisk}
           phase3HasData={phase3HasData}
           onRefresh={() => websiteId && loadPhase3Data(websiteId)}
+          maxClusters={recommendationLimit(currentUser) ?? 5}
+          // Only capped tiers (recommendationLimit !== null) get the upsell. Free/
+          // Audit/Starter cap at 3 and Pro at 5; Agency is uncapped (null) so the
+          // 5 it renders is a display default, not a plan limit — no upsell there.
+          onUpgrade={recommendationLimit(currentUser) != null ? () => setShowUpgrade(true) : undefined}
         />
       )}
       {summary && activeTab === 'gaps' && gate(
@@ -1677,30 +1752,64 @@ export default function DashboardPage() {
             if (cg) setCompetitorGaps(cg);
           }}
           websiteId={websiteId}
+          onUpgrade={() => setShowUpgrade(true)}
         />
       )}
-      {summary && activeTab === 'strategy' && gate(
-        'strategy',
-        'SEO Strategy is a paid feature',
-        'Upgrade to a full plan for your roadmap, recommendations and content strategy.',
-        <StrategyTab
-          strategy={strategy}
-          phase3HasData={phase3HasData}
-          onRefresh={async () => { if (websiteId) setStrategy(await getSeoStrategy(websiteId)); }}
-          websiteId={websiteId}
-        />
+      {summary && activeTab === 'strategy' && (
+        canAccess(currentUser, 'strategy') ? (
+          <StrategyTab
+            strategy={strategy}
+            phase3HasData={phase3HasData}
+            onRefresh={async () => { if (websiteId) setStrategy(await getSeoStrategy(websiteId)); }}
+            websiteId={websiteId}
+            onUpgrade={() => setShowUpgrade(true)}
+          />
+        ) : (
+          <PremiumBlur
+            onUpgrade={() => setShowUpgrade(true)}
+            badge="Starter & above"
+            title="Your 30-day SEO roadmap is ready. You're just not seeing it."
+            subtitle="We've already analysed your site, mapped your ranking gaps, and built a prioritised content strategy. Unlock to see exactly what to publish, in what order, and why — tailored to your niche."
+            ctaLabel="Unlock my Strategy — ₹3,299/mo"
+            minHeight={420}
+          >
+            <StrategyTab
+              strategy={strategy}
+              phase3HasData={phase3HasData}
+              onRefresh={() => {}}
+              websiteId={websiteId}
+            />
+          </PremiumBlur>
+        )
       )}
-      {summary && activeTab === 'calendar' && gate(
-        'calendar',
-        'Content Schedule is a paid feature',
-        'Upgrade to a full plan to generate and schedule AI-ready articles.',
-        <UnifiedScheduleTab
-          calendar={contentCalendar}
-          roadmap={contentPlan}
-          websiteId={websiteId}
-          onRebuild={handleRebuildCalendar}
-          rebuilding={calendarRebuilding}
-        />
+      {summary && activeTab === 'calendar' && (
+        canAccess(currentUser, 'calendar') ? (
+          <UnifiedScheduleTab
+            calendar={contentCalendar}
+            roadmap={contentPlan}
+            websiteId={websiteId}
+            onRebuild={handleRebuildCalendar}
+            rebuilding={calendarRebuilding}
+            onUpgrade={() => setShowUpgrade(true)}
+          />
+        ) : (
+          <PremiumBlur
+            onUpgrade={() => setShowUpgrade(true)}
+            badge="Starter & above"
+            title="AEO-optimised articles, pre-drafted for your gaps — waiting to publish."
+            subtitle="Based on your crawl we've identified the exact topics your site is missing and drafted a month of AI-ready content. The schedule is built. One click publishes it."
+            ctaLabel="Start Publishing — ₹3,299/mo"
+            minHeight={420}
+          >
+            <UnifiedScheduleTab
+              calendar={contentCalendar}
+              roadmap={contentPlan}
+              websiteId={websiteId}
+              onRebuild={() => {}}
+              rebuilding={false}
+            />
+          </PremiumBlur>
+        )
       )}
       {summary && activeTab === 'ai_readiness' && (
         isFree(currentUser) ? (
@@ -1711,15 +1820,16 @@ export default function DashboardPage() {
             websiteId={websiteId}
             onRefresh={async () => { if (websiteId) { const d = await getAiReadiness(websiteId); if (d) setAiReadiness(d); } }}
             gscCtrCitability={gscInsights?.ctr_vs_citability}
+            onUpgrade={() => setShowUpgrade(true)}
           />
         )
       )}
-      {summary && activeTab === 'ai_visibility' && gate(
-        'ai_visibility',
-        'Unlock your AI Visibility report',
-        'Measure whether AI answer engines actually cite you — one run included with Audit Unlock.',
+      {summary && activeTab === 'ai_visibility' && (
         <AiVisibilityTab
           visibility={aiVisibility}
+          canRun={canAccess(currentUser, 'ai_visibility')}
+          lockRecommendations={!canAccess(currentUser, 'ai_visibility')}
+          onUpgrade={() => setShowUpgrade(true)}
           onRun={async () => { if (websiteId) await runAiVisibility(websiteId); }}
           onRefresh={async () => { if (websiteId) { const d = await getAiVisibility(websiteId); if (d) setAiVisibility(d); } }}
         />

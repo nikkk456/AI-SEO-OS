@@ -4,6 +4,7 @@ from urllib.robotparser import RobotFileParser
 import httpx
 
 from core.logging import get_logger
+from modules.crawling.fetcher import DEFAULT_HEADERS
 
 logger = get_logger(__name__)
 
@@ -20,7 +21,9 @@ class RobotsParser:
     def fetch(self) -> None:
         """Fetch and parse the robots.txt file."""
         try:
-            response = httpx.get(self.robots_url, timeout=10, follow_redirects=True)
+            response = httpx.get(
+                self.robots_url, timeout=10, follow_redirects=True, headers=DEFAULT_HEADERS
+            )
             if response.status_code == 200:
                 self._parser.parse(response.text.splitlines())
                 self._fetched = True

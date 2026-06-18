@@ -2,6 +2,7 @@
  * Sidebar building blocks — section labels, dividers, status rows, tab items.
  * Shared by the admin and client dashboard sidebars so we maintain ONE look.
  */
+import type { ReactNode } from 'react';
 import { shellTheme as T } from './theme';
 
 // ---------------------------------------------------------------------------
@@ -75,9 +76,10 @@ interface SidebarTabItemProps {
   locked?: boolean;
   active: boolean;
   onClick: () => void;
+  icon?: ReactNode;
 }
 
-export function SidebarTabItem({ label, badge, locked, active, onClick }: SidebarTabItemProps) {
+export function SidebarTabItem({ label, badge, locked, active, onClick, icon }: SidebarTabItemProps) {
   return (
     <button
       onClick={onClick}
@@ -99,11 +101,17 @@ export function SidebarTabItem({ label, badge, locked, active, onClick }: Sideba
       onMouseLeave={e => { if (!active) e.currentTarget.style.background = 'transparent'; }}
     >
       <span style={{
+        display: 'flex', alignItems: 'center', gap: 10, minWidth: 0,
         fontSize: 13,
         fontWeight: active ? 600 : 400,
         color: active ? T.green : T.textSecondary,
       }}>
-        {label}
+        {icon && (
+          <span style={{ display: 'inline-flex', flexShrink: 0, color: active ? T.green : T.textMuted }}>
+            {icon}
+          </span>
+        )}
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
       </span>
       {locked ? (
         <svg

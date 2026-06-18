@@ -4,6 +4,7 @@
  * News cards have a cyan accent border.
  * Calendar cards show urgency badges and funnel stage pills.
  */
+import { Lightbulb } from 'lucide-react';
 import type { NewsInsight, CalendarOpportunity } from '../../../../lib/api';
 import { Card, SectionHeader, ScrollArea, useFadeIn } from '../_primitives';
 import { FUNNEL_COLORS } from '../../../../lib/constants';
@@ -79,8 +80,9 @@ function NewsCard({ items }: { items: NewsInsight[] }) {
                 borderRadius: 6,
                 fontSize: 11, color: 'var(--accent-cyan-text)',
                 lineHeight: 1.4,
+                display: 'flex', alignItems: 'flex-start', gap: 5,
               }}>
-                💡 {item.content_opportunity}
+                <Lightbulb size={12} style={{ flexShrink: 0, marginTop: 1 }} /> {item.content_opportunity}
               </div>
             </div>
           ))}

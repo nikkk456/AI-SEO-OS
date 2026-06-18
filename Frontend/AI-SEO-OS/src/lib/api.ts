@@ -1,6 +1,30 @@
 const API_BASE = '/api/v1/websites';
 const AUTH_BASE = '/api/v1/auth';
 
+// Public read of the site-wide screenshot-ban flag (no auth). Returns false on
+// any error so a backend hiccup never blacks out the site.
+export async function getScreenshotBanEnabled(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/v1/screenshot-ban');
+    if (!res.ok) return false;
+    return (await res.json()).enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+// Public read of the site-wide devtools/inspect-ban flag (no auth). Returns
+// false on any error so a backend hiccup never blacks out the site.
+export async function getDevtoolsBanEnabled(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/v1/devtools-ban');
+    if (!res.ok) return false;
+    return (await res.json()).enabled === true;
+  } catch {
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Auth helpers
 // ---------------------------------------------------------------------------
@@ -10,10 +34,12 @@ export function getToken(): string | null {
 }
 
 function authHeaders(): Record<string, string> {
-  // Prefer the user token; fall back to the admin token so the admin website
-  // page (which reuses these client endpoints) carries credentials too. The
-  // backend's require_feature recognises the admin token and bypasses gating.
-  const token = getToken() ?? localStorage.getItem('aiseo_admin_token');
+  // Normal users authenticate with the bearer token. The admin panel reuses
+  // these client endpoints to inspect any site, but authenticates via its
+  // httpOnly admin-session cookie (scoped to /api/v1) — sent automatically on
+  // these same-origin requests; require_feature recognises it and bypasses
+  // entitlement gating. So no admin token is ever held in JS.
+  const token = getToken();
   return token
     ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
     : { 'Content-Type': 'application/json' };
@@ -44,6 +70,7 @@ export interface RegisterRequest {
   website_url: string;
   plan_tier: PlanTier;
   billing_period: BillingPeriod;
+  coupon_code?: string | null;
 }
 
 export interface RegisterFreeRequest {
@@ -116,6 +143,39 @@ export async function registerFree(data: RegisterFreeRequest): Promise<AuthRespo
   return res.json();
 }
 
+/** Step 1 of signup — validate the business email + email a 6-digit code.
+ *  Throws with the server's message on a non-business email / cooldown / etc. */
+export async function requestSignupOtp(
+  data: { email: string; company_name?: string },
+): Promise<{ status: string; email: string }> {
+  const res = await fetch(`${AUTH_BASE}/request-otp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Could not send code: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+/** Step 2 of signup — confirm the code; unlocks register/register-free. */
+export async function verifySignupOtp(
+  data: { email: string; code: string },
+): Promise<{ status: string; email: string }> {
+  const res = await fetch(`${AUTH_BASE}/verify-otp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Verification failed: ${res.statusText}`);
+  }
+  return res.json();
+}
+
 export async function loginUser(data: LoginRequest): Promise<AuthResponse> {
   const res = await fetch(`${AUTH_BASE}/login`, {
     method: 'POST',
@@ -168,10 +228,114 @@ export async function getBillingStatus(): Promise<BillingStatus> {
   return res.json();
 }
 
+// --- Coupons -----------------------------------------------------------------
+
+export interface CouponResult {
+  valid: boolean;
+  code?: string;
+  label?: string | null;
+  discount_type?: 'percent' | 'flat';
+  discount_value?: number;
+  message?: string;  // present when invalid
+}
+
+/** Validate a coupon code for a plan (no auth — works pre-signup). The server
+ *  never returns the Razorpay offer id; only display info. */
+export async function validateCoupon(
+  data: { code: string; plan_tier: PlanTier; billing_period: BillingPeriod },
+): Promise<CouponResult> {
+  const res = await fetch(`${BILLING_BASE}/validate-coupon`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) return { valid: false, message: 'Could not check coupon' };
+  return res.json();
+}
+
+/** Discounted per-month price for display, given a coupon. Razorpay applies the
+ *  real discount via the offer; this is purely cosmetic on the order summary. */
+export function applyCouponToPrice(price: number, c: CouponResult | null): number {
+  if (!c || !c.valid || !c.discount_value) return price;
+  const off = c.discount_type === 'flat' ? c.discount_value : Math.round(price * c.discount_value / 100);
+  return Math.max(0, price - off);
+}
+
+// --- Promotional banner (FOMO) -----------------------------------------------
+
+export interface ActiveOffer {
+  enabled: boolean;
+  id?: string;
+  headline?: string;
+  subtext?: string | null;
+  coupon_code?: string | null;
+  image_url?: string | null;
+  cta_text?: string | null;
+  cta_link?: string | null;
+  starts_at?: string | null;
+  ends_at?: string | null;
+}
+
+/** The currently-live promo banner (no auth). Returns {enabled:false} on any
+ *  error so a backend hiccup never breaks the marketing pages. */
+export async function getActiveOffer(): Promise<ActiveOffer> {
+  try {
+    const res = await fetch('/api/v1/active-offer');
+    if (!res.ok) return { enabled: false };
+    return res.json();
+  } catch {
+    return { enabled: false };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Web Push — "your analysis is ready" notifications
+// ---------------------------------------------------------------------------
+
+const PUSH_BASE = '/api/v1/push';
+
+export interface VapidKeyResponse {
+  public_key: string | null;
+  enabled: boolean;
+}
+
+/** Public VAPID key the browser needs to subscribe. `enabled` is false when the
+ *  server has no keypair configured (push off — caller falls back to email). */
+export async function getVapidPublicKey(): Promise<VapidKeyResponse> {
+  const res = await fetch(`${PUSH_BASE}/vapid-public-key`);
+  if (!res.ok) return { public_key: null, enabled: false };
+  return res.json();
+}
+
+export interface PushSubscriptionPayload {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  user_agent?: string;
+}
+
+/** Persist this browser's push subscription against the signed-in user. */
+export async function savePushSubscription(payload: PushSubscriptionPayload): Promise<void> {
+  const res = await fetch(`${PUSH_BASE}/subscribe`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error('Could not save notification subscription');
+}
+
+/** Drop a push subscription (user disabled notifications). Best-effort. */
+export async function removePushSubscription(endpoint: string): Promise<void> {
+  await fetch(`${PUSH_BASE}/unsubscribe`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ endpoint }),
+  }).catch(() => {});
+}
+
 /** Create a new subscription for the logged-in user (in-dashboard plan change).
  *  Returns the Razorpay subscription id + key to drive Checkout. */
 export async function createSubscription(
-  data: { plan_tier: PlanTier; billing_period: BillingPeriod },
+  data: { plan_tier: PlanTier; billing_period: BillingPeriod; coupon_code?: string | null },
 ): Promise<{ subscription_id: string; razorpay_key_id: string }> {
   const res = await fetch(`${BILLING_BASE}/subscribe`, {
     method: 'POST',
@@ -460,6 +624,10 @@ export interface ContentGapItem {
 export interface ContentGapsData {
   website_id: string;
   total_gaps: number;
+  /** Items a Pro+ account would see (before the tier cap). */
+  total_available?: number;
+  /** True when the tier cap is hiding items — drives the upgrade CTA. */
+  capped?: boolean;
   content_gaps: ContentGapItem[];
 }
 
@@ -554,18 +722,8 @@ export interface ValidatedGap {
   topic_id: string;
   rank: number;
   topic: string;
-  intent: string | null;
   unified_score: number | null;
-  business_fit: number | null;
-  market_demand_score: number | null;
   signals: string[];
-  score_breakdown: {
-    demand?: number;
-    kd?: number;
-    business_fit_points?: number;
-    signal_bonus?: number;
-  };
-  demand_provenance: { present_signals?: string[]; coverage_weight?: number };
   brief: ContentBrief | null;
 }
 
@@ -579,6 +737,10 @@ export interface EnhancementGap {
 export interface ValidatedGapsData {
   website_id: string;
   computed: boolean;
+  /** True when the tier cap is hiding gaps — drives the upgrade CTA. */
+  capped?: boolean;
+  /** Total gaps a Pro+ account would unlock (brief + reserve), before the cap. */
+  total_available?: number;
   top_gaps: ValidatedGap[];
   reserve_gaps: ValidatedGap[];
   enhancement_gaps: EnhancementGap[];
@@ -714,6 +876,10 @@ export interface FunnelDistribution {
 export interface SeoStrategyData {
   website_id: string;
   total_recommendations: number;
+  /** Recommendations a Pro+ account would see (before the tier cap). */
+  total_available?: number;
+  /** True when the tier cap is hiding recommendations — drives the upgrade CTA. */
+  capped?: boolean;
   strategic_summary: string | null;
   focus_areas: string[];
   business_deep_dive: BusinessDeepDive | null;
@@ -765,6 +931,10 @@ export interface ContentPlanData {
   website_id: string;
   source?: 'validated_gaps' | 'content_plan_engine';
   total_items: number;
+  /** Roadmap items a Pro+ account would see (before the tier cap). */
+  total_available?: number;
+  /** True when the tier cap is hiding roadmap items — drives the upgrade CTA. */
+  capped?: boolean;
   weeks: Array<{ week_number: number; items: ContentPlanItem[] }>;
 }
 
@@ -775,7 +945,7 @@ export interface ContentPlanData {
 export async function submitWebsite(url: string): Promise<SubmitResponse> {
   const res = await fetch(`${API_BASE}/submit`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders(),
     body: JSON.stringify({ url }),
   });
   if (!res.ok) throw new Error(`Submit failed: ${res.statusText}`);
@@ -793,8 +963,38 @@ export async function getCrawlJobs(websiteId: string): Promise<CrawlJobInfo[]> {
 // crawl job so the caller can poll it like a first crawl.
 // NOTE: the manual trigger backing this is a TEMPORARY pre-production fallback;
 // the permanent path is the automatic 14-day re-crawl on the backend.
+export interface RecrawlStatus {
+  /** Whether this tier may manually re-crawl at all (Pro+). */
+  allowed: boolean;
+  /** Lifetime manual re-crawl cap; null = unlimited (Agency). */
+  limit: number | null;
+  /** Manual re-crawls already used on this website. */
+  used: number;
+  /** Re-crawls left; null = unlimited. */
+  remaining: number | null;
+}
+
+// Error thrown when the manual re-crawl cap is hit (HTTP 403 upgrade_required).
+export class RecrawlLimitError extends Error {
+  constructor(message: string) { super(message); this.name = 'RecrawlLimitError'; }
+}
+
+export async function getRecrawlStatus(websiteId: string): Promise<RecrawlStatus> {
+  const res = await fetch(`${API_BASE}/${websiteId}/recrawl-status`);
+  if (!res.ok) throw new Error('Failed to fetch re-crawl status');
+  return res.json();
+}
+
 export async function recrawlWebsite(websiteId: string): Promise<CrawlJobInfo> {
   const res = await fetch(`${API_BASE}/${websiteId}/recrawl`, { method: 'POST' });
+  if (res.status === 403) {
+    let msg = 'You have used all the manual re-crawls included in your plan.';
+    try {
+      const body = await res.json();
+      if (body?.detail?.message) msg = body.detail.message;
+    } catch { /* keep default */ }
+    throw new RecrawlLimitError(msg);
+  }
   if (!res.ok) throw new Error(`Re-crawl failed`);
   return res.json();
 }
@@ -815,6 +1015,32 @@ export async function getWebsiteSummary(websiteId: string): Promise<WebsiteSumma
   const res = await fetch(`${API_BASE}/${websiteId}/summary`);
   if (!res.ok) throw new Error(`Failed to fetch summary`);
   return res.json();
+}
+
+/**
+ * Download the full dashboard report as a PDF. The server compiles every
+ * section the account can access into a branded document; we stream the blob
+ * and trigger a browser download. Gated to the `exports` feature server-side.
+ */
+export async function exportReportPdf(websiteId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/${websiteId}/export/pdf`, { headers: authHeaders() });
+  if (res.status === 403) throw new Error('Upgrade your plan to export PDF reports.');
+  if (!res.ok) throw new Error('Could not generate the PDF report. Please try again.');
+
+  const blob = await res.blob();
+  // Prefer the server-provided filename; fall back to a sensible default.
+  const disposition = res.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || 'opsyra-report.pdf';
+
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(objectUrl);
 }
 
 export async function getIntelligence(websiteId: string): Promise<IntelligenceData> {
@@ -1106,7 +1332,18 @@ export interface AiReadinessData {
   eeat: EEATReport | null;
   schema_audit: SchemaAuditReport;
   progress: AiReadinessProgress | null;
+  /** Per-tier cap on AI page restructures. Absent on the free teaser payload. */
+  restructure_quota?: RestructureQuota;
   pages: CitabilityPage[];
+}
+
+export interface RestructureQuota {
+  /** Max pages this tier may restructure. null = unlimited (Agency). */
+  limit: number | null;
+  /** How many distinct pages have already been restructured. */
+  used: number;
+  /** page_ids that already have a restructure record (count toward the cap). */
+  page_ids: string[];
 }
 
 export async function getAiReadiness(websiteId: string): Promise<AiReadinessData | null> {
@@ -1679,6 +1916,8 @@ export interface AiVisibilityData {
   website_id: string;
   computed: boolean;
   running: boolean;
+  /** True when the caller's tier can't see the fix recommendations (free). */
+  recommendations_locked?: boolean;
   engines_available: AiVisibilityEngineInfo[];
   latest_run: AiVisibilityRun | null;
   queries: AiVisibilityQueryRow[];

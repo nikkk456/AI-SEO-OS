@@ -10,10 +10,10 @@
 import { useEffect, useState } from 'react';
 import {
   createSubscription, openRazorpayCheckout, verifyPayment, getBillingStatus,
-  type BillingPeriod,
+  validateCoupon, type BillingPeriod, type PlanTier,
 } from '../../lib/api';
 import { PLAN_TIERS, changeLabel, type PlanTierInfo } from '../../lib/plans';
-import { Check, X, Sparkles, ArrowRight } from 'lucide-react';
+import { Check, X, Sparkles, ArrowRight, Tag } from 'lucide-react';
 
 interface Props {
   companyName: string;
@@ -36,6 +36,11 @@ export function UpgradePlanModal({
   // Renewal date + the period the current plan is billed on (defaults the toggle).
   const [currentPeriod, setCurrentPeriod] = useState<BillingPeriod | null>(null);
   const [renewsOn, setRenewsOn] = useState<string | null>(null);
+
+  // Coupon — staged here, validated against the chosen tier at selection time.
+  const [couponInput, setCouponInput] = useState('');
+  const [couponCode, setCouponCode] = useState<string | null>(null);
+  const [couponNote, setCouponNote] = useState<string | null>(null);
 
   const isActive = subscriptionStatus === 'active';
   const isFree = !currentTier;
@@ -63,7 +68,7 @@ export function UpgradePlanModal({
       // Monthly-only tiers (e.g. Audit Unlock) ignore the annual toggle.
       const period: BillingPeriod = tier.monthlyOnly ? 'monthly' : billing;
       const { subscription_id, razorpay_key_id } = await createSubscription({
-        plan_tier: tier.id, billing_period: period,
+        plan_tier: tier.id, billing_period: period, coupon_code: couponCode,
       });
       await openRazorpayCheckout({
         keyId: razorpay_key_id, subscriptionId: subscription_id,
@@ -89,6 +94,28 @@ export function UpgradePlanModal({
       setError(e instanceof Error ? e.message : 'Could not start checkout');
     }
   };
+
+  const applyCoupon = async () => {
+    const code = couponInput.trim().toUpperCase();
+    if (!code) return;
+    setCouponNote(null);
+    // Confirm the code exists/active against the suggested (featured) tier; the
+    // exact tier eligibility is re-checked by the backend at selection time.
+    const featured = PLAN_TIERS.find(t => t.featured) ?? PLAN_TIERS[0];
+    const res = await validateCoupon({
+      code, plan_tier: featured.id as PlanTier,
+      billing_period: featured.monthlyOnly ? 'monthly' : billing,
+    });
+    if (res.valid) {
+      setCouponCode(code);
+      setCouponNote(`✓ ${code} — ${res.label || (res.discount_type === 'flat' ? `₹${res.discount_value} off` : `${res.discount_value}% off`)}. Applied at checkout.`);
+    } else {
+      setCouponCode(null);
+      setCouponNote(res.message ?? 'That coupon is not valid');
+    }
+  };
+
+  const clearCoupon = () => { setCouponCode(null); setCouponInput(''); setCouponNote(null); };
 
   const renewDateLabel = renewsOn
     ? new Date(renewsOn).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -181,7 +208,7 @@ export function UpgradePlanModal({
                       padding: '7px 18px', borderRadius: 8, fontSize: 13, fontWeight: 600,
                       border: 'none', cursor: 'pointer', textTransform: 'capitalize',
                       background: billing === b ? 'var(--shell-green)' : 'transparent',
-                      color: billing === b ? '#03130b' : 'var(--text-muted)',
+                      color: billing === b ? 'var(--on-green)' : 'var(--text-muted)',
                     }}
                   >
                     {b}
@@ -197,6 +224,49 @@ export function UpgradePlanModal({
               }}>
                 SAVE 20%
               </span>
+            </div>
+
+            {/* Coupon */}
+            <div style={{ marginBottom: 16 }}>
+              {couponCode ? (
+                <div style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+                  padding: '10px 14px', borderRadius: 10, fontSize: 13,
+                  background: 'var(--accent-success-bg)', border: '1px solid var(--accent-success-border)',
+                  color: 'var(--text-default)',
+                }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Tag size={14} style={{ color: 'var(--shell-green)' }} />
+                    {couponNote}
+                  </span>
+                  <button onClick={clearCoupon} style={{
+                    background: 'none', border: 'none', cursor: 'pointer', fontSize: 12.5,
+                    fontWeight: 700, color: 'var(--shell-green)',
+                  }}>Remove</button>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'stretch' }}>
+                  <input
+                    value={couponInput}
+                    onChange={e => setCouponInput(e.target.value.toUpperCase())}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); applyCoupon(); } }}
+                    placeholder="Have a coupon code?"
+                    style={{
+                      flex: 1, maxWidth: 280, padding: '9px 12px', borderRadius: 9, fontSize: 13,
+                      textTransform: 'uppercase', background: 'var(--surface-2)',
+                      border: '1px solid var(--surface-border)', color: 'var(--text-strong)', outline: 'none',
+                    }}
+                  />
+                  <button onClick={applyCoupon} disabled={!couponInput.trim()} style={{
+                    padding: '9px 18px', borderRadius: 9, fontSize: 13, fontWeight: 700, cursor: 'pointer',
+                    background: 'var(--surface-3)', color: 'var(--text-strong)',
+                    border: '1px solid var(--surface-border)', opacity: couponInput.trim() ? 1 : 0.5,
+                  }}>Apply</button>
+                </div>
+              )}
+              {!couponCode && couponNote && (
+                <div style={{ fontSize: 12, color: 'var(--accent-danger-text)', marginTop: 6 }}>{couponNote}</div>
+              )}
             </div>
 
             {/* Error */}
@@ -285,7 +355,7 @@ export function UpgradePlanModal({
                           : tier.featured ? 'var(--shell-green)' : 'var(--surface-3)',
                         color: isCurrent
                           ? 'var(--text-muted)'
-                          : tier.featured ? '#03130b' : 'var(--text-strong)',
+                          : tier.featured ? 'var(--on-green)' : 'var(--text-strong)',
                         opacity: (anyBusy && !busy) ? 0.5 : 1,
                         border: (!isCurrent && !tier.featured) ? '1px solid var(--surface-border)' : 'none',
                       }}
@@ -316,30 +386,61 @@ function SuccessPanel({ tier, onClose }: { tier: PlanTierInfo; onClose: () => vo
   return (
     <div style={{
       display: 'flex', flexDirection: 'column', alignItems: 'center',
-      textAlign: 'center', padding: '32px 16px 8px',
+      textAlign: 'center', padding: '24px 24px 16px',
     }}>
+      {/* Success badge — concentric green rings around a check mark */}
       <div style={{
-        width: 60, height: 60, borderRadius: 16, marginBottom: 20,
+        position: 'relative', width: 96, height: 96, marginBottom: 24,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
+      }}>
+        <span style={{
+          position: 'absolute', inset: 0, borderRadius: '50%',
+          background: 'var(--shell-green-soft)',
+        }} />
+        <span style={{
+          position: 'absolute', inset: 14, borderRadius: '50%',
+          background: 'var(--shell-green-softer)',
+        }} />
+        <div style={{
+          position: 'relative', width: 54, height: 54, borderRadius: '50%',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          background: 'var(--shell-green)',
+        }}>
+          <Check size={28} strokeWidth={3} style={{ color: 'var(--on-green)' }} />
+        </div>
+      </div>
+
+      <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--text-strong)', marginBottom: 10 }}>
+        You're all set
+      </div>
+
+      {/* Plan pill */}
+      <div style={{
+        display: 'inline-flex', alignItems: 'center', gap: 6,
+        padding: '6px 14px', borderRadius: 99, marginBottom: 16,
         background: 'var(--accent-success-bg)', border: '1px solid var(--accent-success-border)',
       }}>
-        <Check size={28} strokeWidth={2.5} style={{ color: 'var(--shell-green)' }} />
+        <Sparkles size={13} style={{ color: 'var(--shell-green)' }} />
+        <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--shell-green)' }}>
+          Now on {tier.name}
+        </span>
       </div>
-      <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--text-strong)', marginBottom: 8 }}>
-        You're now on {tier.name}!
-      </div>
-      <div style={{ fontSize: 13.5, color: 'var(--text-muted)', maxWidth: 360, lineHeight: 1.6, marginBottom: 28 }}>
+
+      <div style={{ fontSize: 13.5, color: 'var(--text-muted)', maxWidth: 380, lineHeight: 1.6, marginBottom: 28 }}>
         Your subscription is active and your plan has been upgraded. All your existing data and analysis remain in place — nothing was reset.
       </div>
+
       <button
         onClick={onClose}
         style={{
-          padding: '11px 32px', borderRadius: 10, border: 'none',
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+          padding: '12px 30px', borderRadius: 11, border: 'none',
           fontSize: 14, fontWeight: 700, cursor: 'pointer',
-          background: 'var(--shell-green)', color: '#03130b',
+          background: 'var(--shell-green)', color: 'var(--on-green)',
         }}
       >
         Back to dashboard
+        <ArrowRight size={16} strokeWidth={2.5} />
       </button>
     </div>
   );

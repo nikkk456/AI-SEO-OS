@@ -12,7 +12,7 @@ import type { ArticleDraft, ArticleSection, ArticleFaq, PublishScore } from '../
 import { generateDraft, getDraft } from '../../../../lib/api';
 import { sleep } from '../../../../lib/utils';
 import { Markdown } from './Markdown';
-import { PenLine, AlertTriangle, RotateCcw } from 'lucide-react';
+import { PenLine, AlertTriangle, RotateCcw, Check } from 'lucide-react';
 
 interface Props {
   planId: string;
@@ -449,7 +449,7 @@ function PublishGate({ ps, acknowledged, onAcknowledge }: { ps: PublishScore; ac
           </button>
         )}
         {ps.recommendation !== 'publish' && acknowledged && (
-          <div style={{ fontSize: 11, fontWeight: 700, color: s.color, flexShrink: 0 }}>✓ Acknowledged</div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: s.color, flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 4 }}><Check size={12} /> Acknowledged</div>
         )}
       </div>
 
