@@ -167,6 +167,16 @@ export function PageFooter() {
               <div onClick={() => navigate('/contact')} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, cursor: 'pointer' }}>Contact</div>
               <a href={`mailto:${SUPPORT_EMAIL}`} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, display: 'block', textDecoration: 'none' }}>{SUPPORT_EMAIL}</a>
             </div>
+            <div>
+              <div style={{ fontSize: 10, fontWeight: 700, color: T.textMuted, letterSpacing: '.1em', marginBottom: 16 }}>LEGAL</div>
+              {[
+                { label: 'Terms & Conditions',  path: '/terms' },
+                { label: 'Privacy Policy',      path: '/privacy' },
+                { label: 'Cancellation & Refund', path: '/refund-policy' },
+              ].map(l => (
+                <div key={l.label} onClick={() => navigate(l.path)} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, cursor: 'pointer' }}>{l.label}</div>
+              ))}
+            </div>
           </div>
         </div>
 

@@ -1185,6 +1185,16 @@ function Footer() {
               <div className="lx-foot-link" onClick={() => navigate('/contact')}>Contact</div>
               <a className="lx-foot-link" href="mailto:support@opsyra.in" style={{ display: 'block', textDecoration: 'none' }}>support@opsyra.in</a>
             </div>
+            <div>
+              <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>LEGAL</div>
+              {[
+                { label: 'Terms & Conditions',      path: '/terms' },
+                { label: 'Privacy Policy',          path: '/privacy' },
+                { label: 'Cancellation & Refund',   path: '/refund-policy' },
+              ].map(l => (
+                <div key={l.label} className="lx-foot-link" onClick={() => navigate(l.path)}>{l.label}</div>
+              ))}
+            </div>
           </div>
         </div>
 
