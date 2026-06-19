@@ -15,10 +15,18 @@ from apps.api.schema.website import (
 from fastapi import Query
 from sqlalchemy import func as sa_func, text
 
+from apps.api.routes.auth import get_current_user, require_feature
 from core.config import settings
 from core.database import get_db
-from core.database.models import CrawlJob, CrawlStatus, Page, PageStatus, Website, BusinessUnderstanding, Entity, Topic, PageTopic
+from core.database.models import CrawlJob, CrawlStatus, Page, PageStatus, Website, BusinessUnderstanding, Entity, Topic, PageTopic, User
 from core.logging import get_logger
+from modules.billing.entitlements import (
+    effective_tier,
+    page_limit,
+    recrawl_limit,
+    resolve_tier,
+    website_limit,
+)
 from modules.classification.classifier import PageClassifier
 from modules.extraction.content_extractor import ContentExtractor
 
@@ -30,25 +38,60 @@ router = APIRouter()
 @router.post("/submit", response_model=WebsiteSubmitResponse, status_code=201)
 async def submit_website(
     request: WebsiteSubmitRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> WebsiteSubmitResponse:
-    """Submit a website URL for crawling and analysis."""
+    """Submit a website URL for crawling and analysis.
+
+    Scoped to the authenticated user: we only ever find/create a website row
+    owned by THIS user. We never create ownerless rows or reuse another
+    account's row by domain — that was the cross-tenant data-inheritance bug.
+    """
     url_str = str(request.url)
     parsed = urlparse(url_str)
     domain = parsed.netloc
     root_url = f"{parsed.scheme}://{parsed.netloc}"
 
-    # Check if website already exists
-    result = await db.execute(select(Website).where(Website.domain == domain))
+    # Only this user's own website for this domain — never another account's.
+    result = await db.execute(
+        select(Website).where(
+            Website.domain == domain, Website.user_id == current_user.id
+        )
+    )
     website = result.scalar_one_or_none()
 
     if website is None:
-        website = Website(domain=domain, root_url=root_url)
+        # Enforce the per-tier website cap BEFORE creating a new row. Re-submitting
+        # an already-owned domain (website is not None) is always allowed; only a
+        # genuinely new website counts against the cap.
+        cap = website_limit(current_user)
+        owned = (
+            await db.execute(
+                select(sa_func.count(Website.id)).where(Website.user_id == current_user.id)
+            )
+        ).scalar() or 0
+        if owned >= cap:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error": "upgrade_required",
+                    "feature": "additional_website",
+                    "current_tier": effective_tier(current_user),
+                    "limit": cap,
+                    "message": (
+                        f"Your plan includes {cap} website{'s' if cap != 1 else ''}. "
+                        "Upgrade to track more."
+                    ),
+                },
+            )
+        website = Website(domain=domain, root_url=root_url, user_id=current_user.id)
         db.add(website)
         await db.flush()
-        logger.info("Created new website", domain=domain, website_id=str(website.id))
+        logger.info("Created new website", domain=domain, website_id=str(website.id),
+                    user_id=str(current_user.id))
     else:
-        logger.info("Website already exists", domain=domain, website_id=str(website.id))
+        logger.info("Website already exists", domain=domain, website_id=str(website.id),
+                    user_id=str(current_user.id))
 
     # Check for existing in-progress or pending crawl jobs
     active_job_result = await db.execute(
@@ -74,17 +117,22 @@ async def submit_website(
             message="A crawl job is already in progress for this website.",
         )
 
-    # Create a new crawl job
-    crawl_job = CrawlJob(website_id=website.id, status=CrawlStatus.PENDING)
+    # Create a new crawl job (the first/sign-up crawl for this website).
+    crawl_job = CrawlJob(website_id=website.id, status=CrawlStatus.PENDING, trigger="initial")
     db.add(crawl_job)
     await db.flush()
 
-    # Dispatch Celery task
+    # Dispatch Celery task, capped to the user's tier page limit. Free uses the
+    # small teaser cap; paid tiers use their PAGE_LIMITS value.
     from apps.worker.tasks.crawl import start_crawl_job
 
-    start_crawl_job.delay(str(crawl_job.id), str(website.id), root_url)
+    if resolve_tier(current_user.plan_tier, current_user.subscription_status) == "free":
+        max_pages = settings.free_tier_max_pages
+    else:
+        max_pages = page_limit(current_user)
+    start_crawl_job.delay(str(crawl_job.id), str(website.id), root_url, max_pages)
 
-    logger.info("Crawl job created", crawl_job_id=str(crawl_job.id))
+    logger.info("Crawl job created", crawl_job_id=str(crawl_job.id), max_pages=max_pages)
 
     return WebsiteSubmitResponse(
         website=WebsiteResponse.model_validate(website),
@@ -98,6 +146,162 @@ async def submit_website(
         ),
         message="Website submitted for crawling. Use the crawl job ID to track progress.",
     )
+
+
+# ---------------------------------------------------------------------------
+# TEMPORARY: manual re-crawl trigger for the pre-production fallback. Remove
+# this ENDPOINT before production launch — the permanent path is the automatic
+# 14-day re-crawl driven by the Celery beat task
+# `apps.worker.tasks.recrawl.enqueue_due_recrawls`. The crawl it dispatches
+# behaves identically to the automatic one (same task, same pipeline cascade).
+# ---------------------------------------------------------------------------
+@router.post("/{website_id}/recrawl", response_model=CrawlJobResponse, status_code=202)
+async def recrawl_website(
+    website_id: uuid.UUID,
+    current_user: User | None = Depends(require_feature("manual_recrawl")),
+    db: AsyncSession = Depends(get_db),
+) -> CrawlJobResponse:
+    """Re-crawl an already-registered website and re-run the full pipeline.
+
+    The crawl orchestrator clears the website's previous pages before crawling,
+    and every downstream stage (analysis → authority → gaps → strategy →
+    planning) is clear-and-rebuild, so this produces a fresh `update` snapshot
+    while preserving the original baseline.
+
+    Gated on `manual_recrawl` (Pro+): lower tiers (incl. Starter) get the
+    automatic background re-crawl cadence only, never the on-demand trigger.
+    `current_user` is None for admin tokens (full access). Non-admin callers may
+    only re-crawl a website they own.
+    """
+    result = await db.execute(select(Website).where(Website.id == website_id))
+    website = result.scalar_one_or_none()
+    if website is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    # Ownership: a non-admin caller may only re-crawl their own site. 404 (not
+    # 403) so we never confirm another tenant's website exists.
+    if current_user is not None and website.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    # Don't double-dispatch if a crawl is already running/queued.
+    active_job_result = await db.execute(
+        select(CrawlJob).where(
+            CrawlJob.website_id == website.id,
+            CrawlJob.status.in_([CrawlStatus.PENDING, CrawlStatus.IN_PROGRESS]),
+        )
+    )
+    active_job = active_job_result.scalar_one_or_none()
+    if active_job:
+        return CrawlJobResponse(
+            id=active_job.id,
+            website_id=active_job.website_id,
+            status=active_job.status.value,
+            total_pages_found=active_job.total_pages_found or 0,
+            total_pages_crawled=active_job.total_pages_crawled or 0,
+            created_at=active_job.created_at,
+        )
+
+    # Enforce the per-tier lifetime manual re-crawl cap (Pro = 1, Agency = none).
+    # Admin callers (current_user None) are uncapped. Only `manual` jobs count —
+    # the initial sign-up crawl and the automatic 14-day re-crawl are excluded.
+    cap = recrawl_limit(current_user)
+    if cap is not None:
+        used = (
+            await db.execute(
+                select(sa_func.count(CrawlJob.id)).where(
+                    CrawlJob.website_id == website.id,
+                    CrawlJob.trigger == "manual",
+                )
+            )
+        ).scalar() or 0
+        if used >= cap:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error": "upgrade_required",
+                    "feature": "manual_recrawl",
+                    "current_tier": effective_tier(current_user) if current_user else None,
+                    "limit": cap,
+                    "message": (
+                        f"Your plan includes {cap} manual re-crawl"
+                        f"{'s' if cap != 1 else ''} per site. "
+                        "Upgrade for more on-demand re-crawls."
+                    ),
+                },
+            )
+
+    crawl_job = CrawlJob(website_id=website.id, status=CrawlStatus.PENDING, trigger="manual")
+    db.add(crawl_job)
+    await db.flush()
+
+    # Apply the owner's per-tier page cap on re-crawls. Free uses the small teaser
+    # cap (the tier gate in analyze.py also stops free accounts after analysis);
+    # paid tiers use their PAGE_LIMITS value (Starter 500, Pro 1000, Agency 2000).
+    owner = (
+        await db.execute(select(User).where(User.id == website.user_id))
+    ).scalar_one_or_none() if website.user_id else None
+    if owner and resolve_tier(owner.plan_tier, owner.subscription_status) == "free":
+        max_pages = settings.free_tier_max_pages
+    else:
+        max_pages = page_limit(owner)  # None for admin/ownerless → uncapped
+
+    from apps.worker.tasks.crawl import start_crawl_job
+
+    start_crawl_job.delay(str(crawl_job.id), str(website.id), website.root_url, max_pages)
+    logger.info("Re-crawl dispatched", website_id=str(website.id),
+                crawl_job_id=str(crawl_job.id), max_pages=max_pages)
+
+    return CrawlJobResponse(
+        id=crawl_job.id,
+        website_id=crawl_job.website_id,
+        status=crawl_job.status.value,
+        total_pages_found=crawl_job.total_pages_found,
+        total_pages_crawled=crawl_job.total_pages_crawled,
+        created_at=crawl_job.created_at,
+    )
+
+
+@router.get("/{website_id}/recrawl-status")
+async def get_recrawl_status(
+    website_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Manual re-crawl entitlement + usage for this website (for the owner).
+
+    Lets the dashboard show the Re-crawl button with an accurate "X left" state
+    and surface the upgrade CTA once the cap is hit, rather than only learning
+    about the cap from a 403 after the user clicks. `limit`/`remaining` are null
+    when unlimited (Agency). A user who can't manually re-crawl at all (below Pro)
+    gets allowed=false with limit 0.
+    """
+    result = await db.execute(
+        select(Website).where(
+            Website.id == website_id, Website.user_id == current_user.id
+        )
+    )
+    website = result.scalar_one_or_none()
+    if website is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    cap = recrawl_limit(current_user)  # int | None (None = unlimited)
+    used = (
+        await db.execute(
+            select(sa_func.count(CrawlJob.id)).where(
+                CrawlJob.website_id == website.id,
+                CrawlJob.trigger == "manual",
+            )
+        )
+    ).scalar() or 0
+
+    remaining = None if cap is None else max(cap - used, 0)
+    allowed = cap is None or cap > 0
+    return {
+        "allowed": allowed,
+        "limit": cap,
+        "used": used,
+        "remaining": remaining,
+    }
 
 
 @router.get("/{website_id}", response_model=WebsiteResponse)
@@ -395,7 +599,21 @@ async def get_intelligence(
             "brand_tone": bu.brand_tone if bu else None,
             "conversion_goals": bu.conversion_goals if bu else [],
             "core_offers": bu.core_offers if bu else [],
-            "raw_analysis": bu.raw_analysis if bu else {},
+            # Phase 3 — AEO/GEO fields (spec Module 2)
+            "entity_type": bu.entity_type if bu else None,
+            "ai_search_query_types": bu.ai_search_query_types if bu else [],
+            "citation_content_types": bu.citation_content_types if bu else [],
+            "brand_entity_strength": bu.brand_entity_strength if bu else None,
+            "brand_entity_strength_reason": bu.brand_entity_strength_reason if bu else None,
+            "ai_protected_query_types": bu.ai_protected_query_types if bu else [],
+            "competitors": bu.competitors if bu else [],
+            # raw_analysis is the full LLM business-analysis blob; the UI only reads
+            # these three keys (client BusinessIntel + admin), so we ship only those
+            # and keep the rest of the blob out of the response.
+            "raw_analysis": {
+                k: (bu.raw_analysis or {}).get(k)
+                for k in ("industry_vertical", "competitive_positioning", "value_propositions")
+            } if bu else {},
         } if bu else None,
         "entities": entity_groups,
         "entity_count": len(entities),
@@ -463,69 +681,21 @@ async def get_pipeline_status(
     website_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Return the completion status of each pipeline step for resume logic."""
+    """
+    Full pipeline progress for the onboarding loader.
+
+    Reports the crawl plus every auto-chain stage
+    (analysis → authority → gaps → links → strategy → planning) with
+    per-stage status: pending | queued | in_progress | completed | skipped |
+    failed | stalled. The frontend keeps the user on the loading screen until
+    `all_complete` is true, so the dashboard never renders empty.
+    """
     result = await db.execute(select(Website.id).where(Website.id == website_id))
     if result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Website not found")
 
-    # Latest crawl job
-    cj_result = await db.execute(
-        select(CrawlJob)
-        .where(CrawlJob.website_id == website_id)
-        .order_by(CrawlJob.created_at.desc())
-        .limit(1)
-    )
-    crawl_job = cj_result.scalar_one_or_none()
-
-    crawl_done = crawl_job is not None and crawl_job.status == CrawlStatus.COMPLETED
-
-    # Page counts
-    total_pages_r = await db.execute(
-        select(sa_func.count(Page.id)).where(Page.website_id == website_id)
-    )
-    total_pages = total_pages_r.scalar() or 0
-
-    classified_r = await db.execute(
-        select(sa_func.count(Page.id))
-        .where(Page.website_id == website_id, Page.page_classification.isnot(None))
-    )
-    classified = classified_r.scalar() or 0
-
-    extracted_r = await db.execute(
-        select(sa_func.count(Page.id))
-        .where(Page.website_id == website_id, Page.processing_status == PageStatus.COMPLETED.value)
-    )
-    extracted = extracted_r.scalar() or 0
-
-    bu_r = await db.execute(
-        select(sa_func.count(BusinessUnderstanding.id))
-        .where(BusinessUnderstanding.website_id == website_id)
-    )
-    analysis_done = (bu_r.scalar() or 0) > 0
-
-    intent_r = await db.execute(
-        select(sa_func.count(Page.id))
-        .where(Page.website_id == website_id, Page.intent.isnot(None))
-    )
-    intent_done = (intent_r.scalar() or 0) > 0
-
-    return {
-        "website_id": str(website_id),
-        "crawl_job_id": str(crawl_job.id) if crawl_job else None,
-        "crawl_job_status": crawl_job.status.value if crawl_job else None,
-        "steps": {
-            "crawl": crawl_done,
-            "classify": classified > 0 and classified >= total_pages,
-            "extract": extracted > 0 and extracted >= total_pages,
-            "analyze": analysis_done,
-            "intent": intent_done,
-        },
-        "counts": {
-            "total_pages": total_pages,
-            "classified": classified,
-            "extracted": extracted,
-        },
-    }
+    from apps.api.pipeline_status import compute_pipeline_state
+    return await compute_pipeline_state(db, website_id)
 
 
 @router.post("/{website_id}/resume")
@@ -533,7 +703,12 @@ async def resume_pipeline(
     website_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Resume the pipeline from the first incomplete step after crawl."""
+    """
+    Idempotent pipeline recovery: re-runs any synchronous repair steps
+    (classify/extract) and kicks the FIRST incomplete chain stage — but only
+    if that stage is not already queued or running. Safe to call repeatedly;
+    a healthy in-flight pipeline is never double-queued.
+    """
     result = await db.execute(select(Website).where(Website.id == website_id))
     website = result.scalar_one_or_none()
     if website is None:
@@ -612,26 +787,39 @@ async def resume_pipeline(
             await asyncio.sleep(0)
         steps_run.append("extract")
 
-    # --- Step: Analyze (Celery) ---
-    intent_r = await db.execute(
-        select(sa_func.count(Page.id))
-        .where(Page.website_id == website_id, Page.intent.isnot(None))
+    # --- Chain stages (Celery) ---
+    # Find the first incomplete stage. Only (re)dispatch it when it is NOT
+    # already queued or running — this is what used to double-queue analysis
+    # (the old check used Page.intent, which the analyze task only writes near
+    # the end, so a mid-flight analysis looked "not started" and got queued a
+    # second time, spawning two parallel Phase-3 chains).
+    from apps.api.pipeline_status import (
+        ACTIVE_STATUSES,
+        compute_pipeline_state,
+        first_incomplete_stage,
     )
-    intent_done = (intent_r.scalar() or 0) > 0
+    from apps.worker.pipeline_state import trigger_stage
+
+    state = await compute_pipeline_state(db, website_id)
+    stage = first_incomplete_stage(state)
 
     analysis_queued = False
-    if not intent_done:
-        from apps.worker.tasks.analyze import start_analysis
-        start_analysis.delay(str(website_id))
-        analysis_queued = True
-        steps_run.append("analyze")
+    if stage is None:
+        message = "Pipeline already complete. No steps needed."
+    elif stage["status"] in ACTIVE_STATUSES:
+        message = f"Stage '{stage['stage']}' is already {stage['status']} — nothing queued."
+    else:
+        # pending / failed / stalled → (re)dispatch; the stage's own auto-chain
+        # then carries the pipeline through to the content plan.
+        trigger_stage(None, str(website_id), stage["stage"])
+        steps_run.append(stage["stage"])
+        analysis_queued = stage["stage"] == "analysis"
+        message = f"Resumed from: {', '.join(steps_run)}"
 
     return {
         "resumed_from": steps_run[0] if steps_run else "complete",
         "steps_run": steps_run,
         "analysis_queued": analysis_queued,
-        "message": (
-            f"Resumed from: {', '.join(steps_run)}" if steps_run
-            else "Pipeline already complete. No steps needed."
-        ),
+        "current_stage": stage["stage"] if stage else None,
+        "message": message,
     }

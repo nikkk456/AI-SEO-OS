@@ -45,6 +45,19 @@ class TopicalAuthorityScore(Base):
     # Raw LLM reasoning for transparency
     llm_assessment: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # Phase 3 — AEO/GEO Zone Matrix (spec Module 4)
+    # Zone classification of this cluster's relationship to AI search:
+    #   A — high coverage, AI cites this site  → optimise for citation
+    #   B — high coverage, AI answers itself   → add unique data to protect clicks
+    #   C — low coverage, AI answers itself    → skip or rebuild with unique angle
+    #   D — low coverage, AI cannot fully answer → build content — high opportunity
+    zone: Mapped[str | None] = mapped_column(String(1), nullable=True)
+    zone_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # high | medium | low — likelihood AI engines will cite content in this cluster
+    citability_potential: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # 1 (most urgent) .. 5 (least)
+    action_priority: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     computed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

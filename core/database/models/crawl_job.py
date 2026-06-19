@@ -31,6 +31,18 @@ class CrawlJob(Base):
     )
     total_pages_found: Mapped[int] = mapped_column(Integer, default=0)
     total_pages_crawled: Mapped[int] = mapped_column(Integer, default=0)
+    # What dispatched this crawl: "initial" (first sign-up crawl), "manual" (the
+    # on-demand re-crawl button, a Pro+ benefit capped by RECRAWL_LIMITS) or
+    # "auto" (the 14-day background re-crawl beat task). Used to count manual
+    # re-crawls against the per-tier cap without counting initial/auto crawls.
+    trigger: Mapped[str] = mapped_column(
+        String(16), default="initial", server_default="initial", nullable=False
+    )
+    # Stamped once the post-pipeline completion notification (email + any Web
+    # Push) has been delivered for THIS run, so a run is never notified twice
+    # (planning end and the tier-gated stop both call the dispatcher). Per-run
+    # rather than per-account because re-crawls must notify again. NULL = pending.
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error_message: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

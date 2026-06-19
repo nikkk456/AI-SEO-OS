@@ -1,20 +1,29 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
-import type { AuthUser } from '../lib/api';
-import { getMe, getToken, registerUser, loginUser } from '../lib/api';
+import type { AuthUser, PlanTier, BillingPeriod } from '../lib/api';
+import { getMe, getToken, registerUser, registerFree, loginUser } from '../lib/api';
 
 interface RegisterPayload {
   company_name: string;
   email: string;
   password: string;
   website_url: string;
+  plan_tier: PlanTier;
+  billing_period: BillingPeriod;
 }
 
 interface RegisterResult {
   token: string;
   user: AuthUser;
   website_id: string | null;
-  crawl_job_id?: string | null;
-  already_crawled?: boolean;
+  subscription_id?: string;
+  razorpay_key_id?: string;
+}
+
+interface RegisterFreePayload {
+  company_name: string;
+  email: string;
+  password: string;
+  website_url: string;
 }
 
 interface LoginResult {
@@ -33,8 +42,10 @@ interface AuthContextValue {
   authError: string | null;
   setAuthError: (e: string | null) => void;
   handleRegister: (data: RegisterPayload) => Promise<RegisterResult>;
+  handleRegisterFree: (data: RegisterFreePayload) => Promise<LoginResult>;
   handleLogin: (email: string, password: string) => Promise<LoginResult>;
   handleLogout: () => void;
+  refreshUser: () => Promise<AuthUser | null>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -77,6 +88,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const handleRegisterFree = async (data: RegisterFreePayload): Promise<LoginResult> => {
+    setAuthError(null);
+    setAuthLoading(true);
+    try {
+      const res = await registerFree(data);
+      localStorage.setItem('aiseo_token', res.token);
+      setToken(res.token);
+      setCurrentUser(res.user);
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sign-up failed';
+      setAuthError(msg);
+      throw err;
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
   const handleLogin = async (email: string, password: string): Promise<LoginResult> => {
     setAuthError(null);
     setAuthLoading(true);
@@ -101,12 +130,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setCurrentUser(null);
   };
 
+  // Re-fetch the current user (e.g. after payment flips subscription_status to active).
+  const refreshUser = async (): Promise<AuthUser | null> => {
+    try {
+      const { user } = await getMe();
+      setCurrentUser(user);
+      return user;
+    } catch {
+      return null;
+    }
+  };
+
   return (
     <AuthContext.Provider value={{
       token, currentUser, authChecking,
       authView, setAuthView,
       authLoading, authError, setAuthError,
-      handleRegister, handleLogin, handleLogout,
+      handleRegister, handleRegisterFree, handleLogin, handleLogout, refreshUser,
     }}>
       {children}
     </AuthContext.Provider>

@@ -18,7 +18,38 @@ services:
 
   worker:
     build: .
-    command: celery -A apps.worker.celery_app worker --loglevel=info --queues=crawl,extraction,classification,analysis,authority,gaps,links,strategy,audit --concurrency=4 -I apps.worker.tasks.crawl,apps.worker.tasks.analyze,apps.worker.tasks.authority,apps.worker.tasks.gaps,apps.worker.tasks.links,apps.worker.tasks.strategy,apps.worker.tasks.planning,apps.worker.tasks.audit
+    # Auto-restart on .py changes (like the API's --reload). watchmedo watches the
+    # mounted source and restarts celery when any module changes, so edits to the
+    # generation/task pipeline take effect WITHOUT a manual `docker compose restart worker`.
+    command: >
+      sh -c "pip install --no-cache-dir watchdog >/dev/null 2>&1 &&
+      watchmedo auto-restart --directory=/app --pattern='*.py' --recursive
+      --ignore-patterns='*/.*;*/node_modules/*;*/__pycache__/*' --
+      celery -A apps.worker.celery_app worker --loglevel=info --queues=crawl,extraction,classification,analysis,authority,gaps,links,strategy --concurrency=4 -I apps.worker.tasks.crawl,apps.worker.tasks.recrawl,apps.worker.tasks.analyze,apps.worker.tasks.authority,apps.worker.tasks.gaps,apps.worker.tasks.links,apps.worker.tasks.strategy,apps.worker.tasks.planning,apps.worker.tasks.gsc_sync,apps.worker.tasks.draft_generation,apps.worker.tasks.article_performance,apps.worker.tasks.ai_visibility,apps.worker.tasks.billing_reconcile"
+    environment:
+      - PYTHONPATH=/app
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Celery beat — fires the scheduled tasks defined in celery_app.beat_schedule
+  # (GSC weekly sync, article-performance daily, and the 14-day auto re-crawl).
+  # Without this service NONE of the periodic tasks run. Beat only dispatches by
+  # task name, so it needs the schedule config (celery_app) but not the task
+  # module includes the worker carries.
+  beat:
+    build: .
+    command: >
+      sh -c "pip install --no-cache-dir watchdog >/dev/null 2>&1 &&
+      watchmedo auto-restart --directory=/app --pattern='*.py' --recursive
+      --ignore-patterns='*/.*;*/node_modules/*;*/__pycache__/*' --
+      celery -A apps.worker.celery_app beat --loglevel=info"
     environment:
       - PYTHONPATH=/app
     volumes:

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Bug, TrendingUp, ScanSearch, Link as LinkIcon, KeyRound, CalendarDays } from 'lucide-react';
 
 interface Props { onGetStarted: () => void; onSignIn: () => void; }
 
@@ -111,7 +112,7 @@ export default function LandingPage({ onGetStarted, onSignIn }: Props) {
         <nav style={{ position: 'sticky', top: 0, zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 40px', height: 60, background: 'rgba(8,8,8,.92)', backdropFilter: 'blur(10px)', borderBottom: '1px solid rgba(255,255,255,.06)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <div style={{ width: 18, height: 18, borderRadius: '50%', background: G, flexShrink: 0 }} />
-            <span style={{ fontWeight: 700, fontSize: 15, letterSpacing: '.5px' }}>AI_SEO_OS</span>
+            <span style={{ fontWeight: 700, fontSize: 15, letterSpacing: '.5px' }}>OPSYRA</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
             <button className="lp-nav-btn">Engine</button>
@@ -284,15 +285,15 @@ export default function LandingPage({ onGetStarted, onSignIn }: Props) {
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: 14 }}>
             {[
-              { icon: '🕷️', title: 'Deep Crawler',      desc: '500+ pages crawled automatically. Page type, funnel stage, and intent detected — no manual tagging.', stat: null },
-              { icon: '📈', title: 'Authority Scorer',   desc: 'Coverage × Depth model scores every topic cluster. Pinpoints exactly where your authority is thin.', stat: { label: 'AVG AUTHORITY GAIN', val: '+34 pts', pct: 70 } },
-              { icon: '🕳️', title: 'Gap Detector',       desc: 'Finds every missing TOFU/MOFU/BOFU page your competitors rank for. No more guessing what to write.', stat: { label: 'CONTENT RELEVANCE', val: '91.2%', pct: 91 } },
-              { icon: '🔗', title: 'Link Architect',     desc: 'Cosine similarity + PageRank surfaces every internal linking opportunity you\'re leaving on the table.', stat: null },
-              { icon: '🔑', title: 'Keyword Engine',     desc: 'DataForSEO Labs + autocomplete. Real search volume + difficulty + CPC for every content gap. ~$0.08/run.', stat: { label: 'KEYWORD ACCURACY', val: '85.4%', pct: 85 } },
-              { icon: '📅', title: 'Content Planner',    desc: '12-week keyword-backed publishing calendar. TOFU → MOFU → BOFU funnel built in. One GPT-4o-mini call.', stat: null },
+              { icon: Bug, title: 'Deep Crawler',      desc: '500+ pages crawled automatically. Page type, funnel stage, and intent detected — no manual tagging.', stat: null },
+              { icon: TrendingUp, title: 'Authority Scorer',   desc: 'Coverage × Depth model scores every topic cluster. Pinpoints exactly where your authority is thin.', stat: { label: 'AVG AUTHORITY GAIN', val: '+34 pts', pct: 70 } },
+              { icon: ScanSearch, title: 'Gap Detector',       desc: 'Finds every missing TOFU/MOFU/BOFU page your competitors rank for. No more guessing what to write.', stat: { label: 'CONTENT RELEVANCE', val: '91.2%', pct: 91 } },
+              { icon: LinkIcon, title: 'Link Architect',     desc: 'Cosine similarity + PageRank surfaces every internal linking opportunity you\'re leaving on the table.', stat: null },
+              { icon: KeyRound, title: 'Keyword Engine',     desc: 'DataForSEO Labs + autocomplete. Real search volume + difficulty + CPC for every content gap. ~$0.08/run.', stat: { label: 'KEYWORD ACCURACY', val: '85.4%', pct: 85 } },
+              { icon: CalendarDays, title: 'Content Planner',    desc: '12-week keyword-backed publishing calendar. TOFU → MOFU → BOFU funnel built in. One GPT-4o-mini call.', stat: null },
             ].map(c => (
               <div key={c.title} className="lp-cap-card">
-                <div style={{ fontSize: 24, marginBottom: 12 }}>{c.icon}</div>
+                <c.icon size={24} color={G} style={{ marginBottom: 12 }} />
                 <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8, color: '#e2e8f0' }}>{c.title}</div>
                 <div style={{ fontSize: 13, color: '#444', lineHeight: 1.75, marginBottom: c.stat ? 18 : 0 }}>{c.desc}</div>
                 {c.stat && (
@@ -364,7 +365,7 @@ export default function LandingPage({ onGetStarted, onSignIn }: Props) {
         <footer style={{ borderTop: '1px solid rgba(255,255,255,.06)', padding: '22px 40px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <div style={{ width: 16, height: 16, borderRadius: '50%', background: G }} />
-            <span style={{ fontWeight: 700, fontSize: 14 }}>AI_SEO_OS</span>
+            <span style={{ fontWeight: 700, fontSize: 14 }}>OPSYRA</span>
           </div>
           <p style={{ color: '#1e1e1e', fontSize: 12, margin: 0 }}>
             Python · React · PostgreSQL + pgvector · Celery · Redis · OpenAI · Gemini · DataForSEO

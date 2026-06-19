@@ -39,10 +39,9 @@ export function AdminOverviewTab({ summary, intelligence }: Props) {
   return (
     <div>
       {/* Primary stats */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
         <Stat label="Pages Crawled" value={summary.crawl_job.total_pages_crawled} color={C.blue} />
         <Stat label="Total Words" value={summary.summary.total_words.toLocaleString()} color={C.purple} />
-        <Stat label="Semantic Chunks" value={intelligence?.chunks?.total ?? '—'} color={C.green} />
         <Stat label="Entities" value={intelligence?.entity_count ?? '—'} color={C.amber} />
       </div>
 
@@ -97,17 +96,6 @@ export function AdminOverviewTab({ summary, intelligence }: Props) {
         </>
       )}
 
-      {/* Embeddings stats */}
-      {intelligence?.chunks && (
-        <>
-          <SectionLabel>Vector Storage</SectionLabel>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
-            <Stat label="Chunks" value={intelligence.chunks.total ?? '—'} color={C.blue} />
-            <Stat label="With Embeddings" value={intelligence.chunks.with_embeddings ?? '—'} color={C.green} />
-            <Stat label="Total Tokens" value={(intelligence.chunks.total_tokens || 0).toLocaleString()} color={C.purple} />
-          </div>
-        </>
-      )}
     </div>
   );
 }

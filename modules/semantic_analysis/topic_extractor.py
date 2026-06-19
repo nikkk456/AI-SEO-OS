@@ -6,7 +6,8 @@ Strategy:
   2. Keyword-based page-to-topic assignment (no per-page LLM calls)
 """
 
-from infrastructure.llm.gemini_client import GeminiClient
+from infrastructure.llm.openai_client import OpenAIClient
+from core.config import settings
 from core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -50,7 +51,7 @@ class TopicExtractor:
     """Extract and cluster site-wide topics using a single Gemini Flash call."""
 
     def __init__(self):
-        self.client = GeminiClient()
+        self.client = OpenAIClient()
 
     def extract_site_topics(
         self,
@@ -96,7 +97,7 @@ class TopicExtractor:
         )
 
         try:
-            result = self.client.chat_json(prompt, system=TOPIC_SYSTEM)
+            result = self.client.chat_json(prompt, system=TOPIC_SYSTEM, model=settings.model_structured)
             topics = result.get("topics", [])
             logger.info("Site topics extracted", domain=website_domain, topic_count=len(topics))
             return topics

@@ -5,7 +5,8 @@ logger = get_logger(__name__)
 
 
 @celery_app.task(name="apps.worker.tasks.crawl.start_crawl_job", bind=True, max_retries=3)
-def start_crawl_job(self, crawl_job_id: str, website_id: str, root_url: str) -> dict:
+def start_crawl_job(self, crawl_job_id: str, website_id: str, root_url: str,
+                    max_pages: int | None = None) -> dict:
     """
     Main crawl orchestrator task.
 
@@ -31,17 +32,16 @@ def start_crawl_job(self, crawl_job_id: str, website_id: str, root_url: str) -> 
             crawl_job_id=crawl_job_id,
             website_id=website_id,
             root_url=root_url,
+            max_pages=max_pages,
         )
         result = orchestrator.run()
         logger.info("Crawl job completed", crawl_job_id=crawl_job_id, result=result)
 
-        # Auto-trigger analysis pipeline after successful crawl
-        from apps.worker.tasks.analyze import start_analysis
-        start_analysis.apply_async(
-            args=[website_id],
-            queue="analysis",
-        )
-        logger.info("Analysis pipeline triggered", website_id=website_id)
+        # Auto-trigger analysis pipeline after successful crawl. trigger_stage
+        # marks pipeline_runs(analysis)=queued first, so API guards (/resume)
+        # can see the chain is already moving and won't double-queue it.
+        from apps.worker.pipeline_state import trigger_stage
+        trigger_stage(None, website_id, "analysis")
 
         return result
     except Exception as exc:

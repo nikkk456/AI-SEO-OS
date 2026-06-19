@@ -24,6 +24,8 @@ from core.database.models import (
     Website,
     Topic,
     PageTopic,
+    EntityOptimizationPlan,
+    User,
 )
 from core.logging import get_logger
 
@@ -65,9 +67,21 @@ def start_analysis(self, website_id: str) -> dict:
     from modules.semantic_analysis.chunker import chunk_page
     from modules.semantic_analysis.entity_extractor import EntityExtractor
     from modules.business_understanding.analyzer import BusinessAnalyzer
+    from apps.worker.pipeline_state import (
+        acquire_stage_lock, release_stage_lock, mark_stage, chain_stage,
+    )
+
+    # Dedupe guard — if another analysis run for this website is already
+    # executing (e.g. crawl auto-trigger raced a /resume call), exit without
+    # doing anything. The running instance owns the chain.
+    lock_token = acquire_stage_lock(website_id, "analysis")
+    if lock_token is None:
+        logger.info("Analysis already running — skipping duplicate", website_id=website_id)
+        return {"status": "skipped_duplicate", "website_id": website_id}
 
     logger.info("Starting analysis pipeline", website_id=website_id)
     engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
+    mark_stage(engine, website_id, "analysis", "in_progress")
 
     try:
         # 1. Load all completed pages with content
@@ -96,7 +110,28 @@ def start_analysis(self, website_id: str) -> dict:
 
         logger.info("Pages loaded for analysis", count=len(page_data))
         if not page_data:
+            mark_stage(engine, website_id, "analysis", "failed",
+                       error="No crawled pages with content — crawl may have failed")
             return {"status": "skipped", "reason": "no pages with content"}
+
+        # --- Tier gate: FREE accounts get a LITE analysis ---------------------
+        # Free runs only rule-based scoring + the one BusinessAnalyzer call (for
+        # the business-model headline + brand-entity judgment). Everything else
+        # here is LLM-heavy and is the PAID in-depth analysis — entity extraction,
+        # entity-optimization, topic clustering, embeddings, and readiness Phase 2
+        # (zero-click, E-E-A-T plan, citability fixes). It all runs when the user
+        # upgrades (billing re-triggers a full analysis). This keeps free ≈ $0.
+        from modules.billing.entitlements import resolve_tier
+        with Session(engine) as session:
+            owner = (
+                session.query(User.plan_tier, User.subscription_status)
+                .join(Website, Website.user_id == User.id)
+                .filter(Website.id == uuid.UUID(website_id))
+                .first()
+            )
+        is_free = (resolve_tier(owner[0], owner[1]) if owner else "free") == "free"
+        logger.info("Analysis tier resolved", website_id=website_id,
+                    is_free=is_free, mode="lite" if is_free else "full")
 
         # 2. Chunk all pages
         all_chunks = []  # list of (page_id, chunk_index, chunk_dict)
@@ -123,7 +158,9 @@ def start_analysis(self, website_id: str) -> dict:
             if p.get("page_classification", "") in ENTITY_PAGE_TYPES
         ]
         candidate_pages.sort(key=page_priority)
-        pages_to_extract = candidate_pages[:MAX_PAGES_FOR_ENTITY_EXTRACTION]
+        # Free tier: no entity extraction (LLM). Empty sample → the per-page
+        # extract_from_chunks loop below makes zero LLM calls.
+        pages_to_extract = [] if is_free else candidate_pages[:MAX_PAGES_FOR_ENTITY_EXTRACTION]
 
         logger.info(
             "Entity extraction: page sample selected",
@@ -228,11 +265,32 @@ def start_analysis(self, website_id: str) -> dict:
                     conversion_goals=analysis.get("conversion_goals"),
                     core_offers=analysis.get("core_offers"),
                     raw_analysis=analysis.get("raw_analysis"),
+                    # Phase 3 — AEO/GEO fields
+                    entity_type=analysis.get("entity_type"),
+                    ai_search_query_types=analysis.get("ai_search_query_types"),
+                    citation_content_types=analysis.get("citation_content_types"),
+                    brand_entity_strength=analysis.get("brand_entity_strength"),
+                    brand_entity_strength_reason=analysis.get("brand_entity_strength_reason"),
+                    ai_protected_query_types=analysis.get("ai_protected_query_types"),
+                    competitors=analysis.get("competitors"),
                 )
                 session.add(bu)
                 session.commit()
 
         logger.info("Business understanding analysis complete", website_id=website_id)
+
+        # 6.5 Entity Optimization Plan (spec Module 3) — Phase 3 AEO/GEO.
+        # Runs entity gap analysis (LLM), brand entity plan (LLM), and homepage
+        # Organization JSON-LD (rule-based). Best-effort; non-fatal on failure.
+        try:
+            if not is_free:  # entity optimization is LLM + needs entities — paid only
+                _run_entity_optimization(engine, website_id)
+        except Exception as exc:
+            logger.warning(
+                "Entity optimization step failed (non-fatal)",
+                website_id=website_id,
+                error=str(exc),
+            )
 
         # 7. Intent classification (rule-based, fast, all pages)
         from modules.classification.intent_classifier import IntentClassifier
@@ -299,8 +357,10 @@ def start_analysis(self, website_id: str) -> dict:
             website_domain = website_obj.domain if website_obj else website_id
 
         topic_extractor = TopicExtractor()
-        site_topics = topic_extractor.extract_site_topics(page_data, website_domain)
-        page_topic_assignments = topic_extractor.assign_topics_to_pages(page_data, site_topics)
+        # Free tier: skip topic extraction/clustering (LLM call + embedding batch).
+        # Empty topics → the canonicalisation + embedding steps below are no-ops.
+        site_topics = [] if is_free else topic_extractor.extract_site_topics(page_data, website_domain)
+        page_topic_assignments = {} if is_free else topic_extractor.assign_topics_to_pages(page_data, site_topics)
 
         with Session(engine) as session:
             # Clear existing topics for this website
@@ -311,31 +371,79 @@ def start_analysis(self, website_id: str) -> dict:
 
             topic_name_to_id: dict[str, uuid.UUID] = {}
 
-            # Insert parent topics first, then subtopics
+            # Topic creation goes through the Canonicaliser (Component 2) then the
+            # Topic Registry (Component 1):
+            #   1. Canonicalise every raw topic name -> {canonical, intent}. The
+            #      topic extractor is the STRUCTURAL view, so on this first pass
+            #      the registry is empty and canonicalisation falls to one batched
+            #      LLM call that assigns each topic an intent tag (previously null).
+            #   2. Embed the CANONICAL identity texts (one batch) so the registry
+            #      dedups canonical-vs-canonical.
+            #   3. Upsert with signal="structural", carrying canonical_name + intent.
+            #
+            # Cost mandate: one canonicalisation LLM call for all topics, one
+            # embedding batch for all canonical forms.
+            #
+            # Phase 1 note: we keep the clear-and-rebuild semantics above — a full
+            # re-analysis legitimately rebuilds the structural topic view. Signal
+            # accumulation across collectors happens within a pipeline run
+            # (analyze -> gaps). Cross-run persistence of collector/feedback data
+            # is a later-phase concern.
+            from modules.registry import TopicRegistry, TopicCanonicaliser
+            from infrastructure.llm.openai_client import OpenAIClient
+
+            flat_names: list[str] = []
             for t in site_topics:
-                parent = Topic(
-                    website_id=uuid.UUID(website_id),
-                    name=t["name"],
-                    description=t.get("description"),
-                    cluster_level=0,
-                    page_count=0,
+                flat_names.append(t["name"])
+                for sub in t.get("subtopics", []):
+                    flat_names.append(sub["name"])
+
+            llm_client = OpenAIClient()
+            wid = uuid.UUID(website_id)
+
+            # Stage: canonicalise (registry empty here -> one batched LLM call).
+            canon_map = {}
+            embed_map: dict[str, list[float]] = {}
+            if flat_names:
+                canonicaliser = TopicCanonicaliser(session, wid, llm_client)
+                canon_results = canonicaliser.canonicalise_batch(flat_names)
+                canon_map = {n: r for n, r in zip(flat_names, canon_results)}
+
+                # Embed canonical forms (with their entity context) for dedup/storage.
+                canon_vectors = llm_client.embed(
+                    [TopicRegistry.identity_text(canon_map[n].canonical) for n in flat_names]
                 )
-                session.add(parent)
-                session.flush()
-                topic_name_to_id[t["name"]] = parent.id
+                embed_map = {n: v for n, v in zip(flat_names, canon_vectors)}
+
+            registry = TopicRegistry(session, wid, llm_client)
+
+            def _upsert(name: str, *, parent_id=None, cluster_level=0, description=None):
+                c = canon_map.get(name)
+                return registry.upsert(
+                    name,
+                    signal="structural",
+                    description=description,
+                    parent_id=parent_id,
+                    cluster_level=cluster_level,
+                    embedding=embed_map.get(name),
+                    canonical_name=(c.canonical if c else None),
+                    intent=(c.intent if c else None),
+                )
+
+            for t in site_topics:
+                parent_dec = _upsert(
+                    t["name"], cluster_level=0, description=t.get("description")
+                )
+                topic_name_to_id[t["name"]] = parent_dec.topic.id
 
                 for sub in t.get("subtopics", []):
-                    child = Topic(
-                        website_id=uuid.UUID(website_id),
-                        name=sub["name"],
-                        description=sub.get("description"),
-                        parent_id=parent.id,
+                    sub_dec = _upsert(
+                        sub["name"],
+                        parent_id=parent_dec.topic.id,
                         cluster_level=1,
-                        page_count=0,
+                        description=sub.get("description"),
                     )
-                    session.add(child)
-                    session.flush()
-                    topic_name_to_id[sub["name"]] = child.id
+                    topic_name_to_id[sub["name"]] = sub_dec.topic.id
 
             session.commit()
 
@@ -348,11 +456,17 @@ def start_analysis(self, website_id: str) -> dict:
 
             topic_page_counts: dict[uuid.UUID, int] = {}
             for page in page_data:
+                page_uuid = uuid.UUID(page["id"])
+                # The registry dedups topics, so several matched topic NAMES can
+                # resolve to the SAME topic id. Dedupe (page_id, topic_id) per page
+                # to avoid violating the uq_page_topic unique constraint.
+                seen_tids: set[uuid.UUID] = set()
                 for topic_name in page_topic_assignments.get(page["id"], []):
                     tid = topic_name_to_id.get(topic_name)
-                    if tid:
+                    if tid and tid not in seen_tids:
+                        seen_tids.add(tid)
                         session.add(PageTopic(
-                            page_id=uuid.UUID(page["id"]),
+                            page_id=page_uuid,
                             topic_id=tid,
                             relevance=1.0,
                         ))
@@ -369,6 +483,42 @@ def start_analysis(self, website_id: str) -> dict:
 
         logger.info("Topics saved", topic_count=len(site_topics))
 
+        # 10. AI Readiness pass (rule-based, zero API cost) — spec Modules 1, 5, 10, 12.
+        #     Schema detection, content-structure metrics, per-page citability score,
+        #     site-wide E-E-A-T score, and a before/after progress snapshot.
+        from modules.ai_readiness.readiness_engine import AIReadinessEngine
+
+        ai_readiness_result: dict = {}
+        try:
+            with Session(engine) as session:
+                ai_readiness_result = AIReadinessEngine().run(
+                    session=session, website_id=uuid.UUID(website_id),
+                    # Free tier: Phase 1 only (rule-based citability + E-E-A-T +
+                    # schema). Phase 2 (zero-click, E-E-A-T plan, citability fixes)
+                    # is LLM and runs only on the paid in-depth analysis.
+                    enable_phase2=not is_free,
+                )
+            logger.info(
+                "AI readiness pass complete",
+                website_id=website_id,
+                **{k: v for k, v in ai_readiness_result.items() if k != "metrics"},
+            )
+        except Exception as exc:
+            # Non-fatal: rule-based readiness shouldn't block the rest of the pipeline.
+            logger.error("AI readiness pass failed", website_id=website_id, error=str(exc))
+
+        # Page-identity embeddings (Validation Gate Rule 3 dependency). Runs after
+        # AI readiness so title/first-paragraph/headings are populated. One batched
+        # call; non-fatal. Without this, Rule 3 can't check existing-page coverage.
+        if not is_free:  # embeddings power gap analysis (paid) — skip for free
+            try:
+                from modules.registry.page_embedder import embed_pages
+                with Session(engine) as session:
+                    embedded = embed_pages(session, uuid.UUID(website_id), only_missing=False)
+                logger.info("Page embeddings computed", website_id=website_id, embedded=embedded)
+            except Exception as exc:
+                logger.error("Page embedding failed (non-fatal)", website_id=website_id, error=str(exc))
+
         result = {
             "status": "completed",
             "website_id": website_id,
@@ -378,13 +528,17 @@ def start_analysis(self, website_id: str) -> dict:
             "intent_counts": intent_counts,
             "funnel_counts": funnel_counts,
             "topics_created": len(site_topics),
+            "ai_readiness": {
+                k: v for k, v in ai_readiness_result.items() if k != "metrics"
+            },
         }
         logger.info("Analysis pipeline complete", **result)
 
-        # Auto-trigger Phase 3 authority scoring
-        from apps.worker.tasks.authority import compute_authority_scores
-        compute_authority_scores.apply_async(args=[website_id], queue="authority")
-        logger.info("Phase 3 authority scoring triggered", website_id=website_id)
+        # Mark done, then chain to Phase 3 authority scoring — but only if the
+        # account's tier reaches it. Free accounts stop here (the teaser audit);
+        # chain_stage marks the remaining stages skipped.
+        mark_stage(engine, website_id, "analysis", "completed")
+        chain_stage(engine, website_id, "authority")
 
         return result
 
@@ -394,6 +548,165 @@ def start_analysis(self, website_id: str) -> dict:
             website_id=website_id,
             error=str(exc),
         )
+        # "failed" is terminal (frontend shows the error screen); while Celery
+        # retries remain, report "queued" so the loader keeps waiting.
+        final = self.request.retries >= self.max_retries
+        mark_stage(engine, website_id, "analysis",
+                   "failed" if final else "queued", error=str(exc))
         raise self.retry(exc=exc, countdown=120)
     finally:
+        release_stage_lock(website_id, "analysis", lock_token)
         engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# Entity Optimization (spec Module 3) — Phase 3 helper
+# ---------------------------------------------------------------------------
+
+def _run_entity_optimization(engine, website_id: str) -> None:
+    """
+    Build the Entity Optimization Plan for a website:
+      - Entity gap analysis (LLM, gpt-4.1-mini)
+      - Brand entity strengthening plan (LLM, gpt-4.1-mini)
+      - Homepage Organization JSON-LD (rule-based, zero cost)
+
+    Persists one row to entity_optimization_plans (upsert).
+    """
+    from modules.entity_optimization import (
+        EntityGapAnalyzer,
+        BrandEntityPlanner,
+        build_homepage_org_schema,
+    )
+
+    wid = uuid.UUID(website_id)
+
+    with Session(engine) as session:
+        bu = session.query(BusinessUnderstanding).filter(
+            BusinessUnderstanding.website_id == wid
+        ).one_or_none()
+        website = session.query(Website).filter(Website.id == wid).one_or_none()
+        homepage = (
+            session.query(Page)
+            .filter(Page.website_id == wid, Page.page_classification == "homepage")
+            .order_by(Page.depth.asc(), Page.created_at.asc())
+            .first()
+        )
+        # Fallback — use root_url page if no classified homepage
+        if homepage is None and website is not None:
+            homepage = (
+                session.query(Page)
+                .filter(Page.website_id == wid)
+                .order_by(Page.depth.asc(), Page.created_at.asc())
+                .first()
+            )
+
+        existing_entities = [
+            {"entity_name": e.entity_name, "entity_type": e.entity_type}
+            for e in session.query(Entity).filter(Entity.website_id == wid).all()
+        ]
+
+        # Aggregate signals — same approach as eeat_signals
+        all_pages = session.query(Page).filter(Page.website_id == wid).all()
+        from modules.ai_readiness.eeat_signals import extract_page_eeat_signals
+
+        page_signals = [
+            extract_page_eeat_signals(
+                classification=p.page_classification,
+                url=p.url,
+                title=p.title,
+                extracted_text=p.extracted_text,
+                has_author_byline=bool(p.has_author_byline),
+                raw_html=p.raw_html,
+            )
+            for p in all_pages
+        ]
+        has_about = any(s.get("is_about_page") for s in page_signals)
+        about_word_count = max(
+            (s.get("word_count", 0) for s in page_signals if s.get("is_about_page")),
+            default=0,
+        )
+        has_team = any(s.get("is_team_page") for s in page_signals)
+        has_contact = any(s.get("is_contact_page") for s in page_signals)
+        contact_page_url = next(
+            (p.url for p, s in zip(all_pages, page_signals) if s.get("is_contact_page")),
+            None,
+        )
+        has_org_schema_on_homepage = bool(homepage and homepage.has_organization_schema)
+
+    if bu is None or homepage is None:
+        logger.info(
+            "Entity optimization skipped — missing business_understanding or homepage",
+            website_id=website_id,
+        )
+        return
+
+    raw = bu.raw_analysis or {}
+    industry_vertical = raw.get("industry_vertical") if isinstance(raw, dict) else None
+    brand_name = (
+        (raw.get("brand_name") if isinstance(raw, dict) else None)
+        or (homepage.title or "").split("|")[0].split("-")[0].strip()
+        or website.domain if website else "Site"
+    )
+    description = (
+        homepage.meta_description
+        or homepage.first_paragraph_text
+        or bu.target_audience
+        or ""
+    )
+
+    # 1) Entity gap analysis (LLM)
+    gap_analyzer = EntityGapAnalyzer()
+    entity_gaps = gap_analyzer.analyze(
+        business_model=bu.business_model,
+        industry_vertical=industry_vertical,
+        entity_type=bu.entity_type,
+        core_offers=bu.core_offers or [],
+        existing_entities=existing_entities,
+    )
+
+    # 2) Brand entity plan (LLM)
+    brand_planner = BrandEntityPlanner()
+    brand_plan = brand_planner.plan(
+        brand_entity_strength=bu.brand_entity_strength,
+        brand_entity_strength_reason=bu.brand_entity_strength_reason,
+        entity_type=bu.entity_type,
+        business_model=bu.business_model,
+        industry_vertical=industry_vertical,
+        has_about_page=has_about,
+        about_page_word_count=about_word_count,
+        has_team_page=has_team,
+        has_contact_page=has_contact,
+        has_organization_schema_on_homepage=has_org_schema_on_homepage,
+    )
+
+    # 3) Homepage Organization JSON-LD (rule-based, zero cost)
+    homepage_schema = build_homepage_org_schema(
+        entity_type=bu.entity_type,
+        brand_name=brand_name,
+        homepage_url=homepage.url,
+        description=description,
+        contact_page_url=contact_page_url,
+    )
+
+    # Persist (upsert)
+    with Session(engine) as session:
+        session.query(EntityOptimizationPlan).filter(
+            EntityOptimizationPlan.website_id == wid
+        ).delete(synchronize_session=False)
+        session.commit()
+        session.add(EntityOptimizationPlan(
+            website_id=wid,
+            entity_gaps=entity_gaps,
+            brand_plan=brand_plan,
+            homepage_org_schema=homepage_schema,
+        ))
+        session.commit()
+
+    logger.info(
+        "Entity optimization plan saved",
+        website_id=website_id,
+        missing_entities=len(entity_gaps.get("missing_entities", [])),
+        weak_entities=len(entity_gaps.get("weakly_defined_entities", [])),
+        brand_recommendations=len(brand_plan.get("recommendations", [])),
+        homepage_schema_type=homepage_schema.get("schema_type"),
+    )

@@ -1,32 +1,76 @@
-import type { ContentGapsData } from '../../../lib/api';
-import { Phase3Empty } from '../Phase3Empty';
-import { PRIORITY_COLORS, FUNNEL_COLORS, GAP_TYPE_COLORS } from '../../../lib/constants';
+/**
+ * GapsTab — the Content Gaps page of the client dashboard.
+ *
+ * PRIMARY (new): ValidatedGapsSection — the Signal-Validated Gap Architecture
+ * output. A single ranked top-5 (each with a content brief), a reserve pool, and
+ * "pages to strengthen". This replaces the old volume-ranked competitor keyword
+ * list, which surfaced high-volume but off-business noise.
+ *
+ * SECONDARY: the strategic AEO buckets (AI-citation / click-worthy / quick wins)
+ * remain below as supplementary ideas. The old CompetitorGapSection is retired
+ * once validated gaps exist; it (and the old hero) still render as a fallback for
+ * websites whose pipeline predates the new architecture.
+ */
+import type { StrategicContentGapsData, CompetitorGapData, ValidatedGapsData } from '../../../lib/api';
+import { PipelinePendingPanel } from '../PipelinePendingPanel';
+import { UpgradeCallout } from '../UpgradeCallout';
 
-interface GapFilter { priority: string; funnel: string; type: string; }
+import { GapsHero }              from './gaps/GapsHero';
+import { ValidatedGapsSection }  from './gaps/ValidatedGapsSection';
+import { CompetitorGapSection}   from './gaps/CompetitorGapSection';
+import { StrategicBuckets }      from './gaps/StrategicBuckets';
+import { AiCitationSection }     from './gaps/AiCitationSection';
+import { ClickWorthySection }    from './gaps/ClickWorthySection';
+import { QuickWinsSection }      from './gaps/QuickWinsSection';
 
 interface Props {
-  contentGaps: ContentGapsData | null;
+  validatedGaps?: ValidatedGapsData | null;
+  strategicGaps?: StrategicContentGapsData | null;
+  competitorGaps?: CompetitorGapData | null;
   phase3HasData: boolean;
-  phase3Loading: boolean;
-  gapFilter: GapFilter;
-  onFilterChange: (f: Partial<GapFilter>) => void;
-  onRunPhase3: () => void;
   onRefresh: () => void;
   websiteId: string | null;
+  /** Present only for capped tiers — shows the "unlock all gaps" CTA. */
+  onUpgrade?: () => void;
 }
 
-export function GapsTab({ contentGaps, phase3HasData, phase3Loading, gapFilter, onFilterChange, onRunPhase3, onRefresh, websiteId }: Props) {
+export function GapsTab({
+  validatedGaps, strategicGaps, competitorGaps,
+  phase3HasData, onRefresh, websiteId, onUpgrade,
+}: Props) {
   if (!phase3HasData) {
-    return <Phase3Empty onRun={onRunPhase3} loading={phase3Loading} canRefresh={false} onRefresh={onRefresh} />;
+    return <PipelinePendingPanel onRefresh={onRefresh} />;
   }
 
-  if (!contentGaps || contentGaps.total_gaps === 0) {
+  const hasValidated = !!(validatedGaps?.computed && validatedGaps.top_gaps.length > 0);
+  const hasCompetitor = !!(competitorGaps?.computed && competitorGaps.gaps.length > 0);
+  const hasStrategic = !!(strategicGaps?.computed && (
+    strategicGaps.ai_citation_gaps.length ||
+    strategicGaps.click_worthy_gaps.length ||
+    strategicGaps.quick_win_gaps.length
+  ));
+
+  if (!hasValidated && !hasCompetitor && !hasStrategic) {
     return (
-      <div style={{ padding: 32, textAlign: 'center', color: '#64748b' }}>
-        No content gaps detected.{' '}
+      <div style={{
+        padding: '48px 32px', textAlign: 'center',
+        backgroundColor: 'var(--surface)',
+        border: '1px solid var(--surface-border)',
+        borderRadius: 14,
+        color: 'var(--text-muted)', fontSize: 14,
+      }}>
+        No content gaps detected.
         {websiteId && (
-          <button onClick={onRefresh}
-            style={{ marginLeft: 8, padding: '6px 12px', fontSize: 13, backgroundColor: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer' }}>
+          <button
+            onClick={onRefresh}
+            style={{
+              marginLeft: 12, padding: '6px 14px', fontSize: 13, fontWeight: 600,
+              backgroundColor: 'var(--surface-mute)',
+              border: '1px solid var(--surface-border)',
+              borderRadius: 8, cursor: 'pointer',
+              color: 'var(--text-strong)',
+            }}
+          >
             Refresh
           </button>
         )}
@@ -34,52 +78,52 @@ export function GapsTab({ contentGaps, phase3HasData, phase3Loading, gapFilter, 
     );
   }
 
-  const filtered = contentGaps.content_gaps.filter(g =>
-    (!gapFilter.priority || g.priority === gapFilter.priority) &&
-    (!gapFilter.funnel || g.funnel_stage === gapFilter.funnel)
-  );
-
   return (
-    <div>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap', alignItems: 'center' }}>
-        <span style={{ fontSize: 13, color: '#64748b' }}>{contentGaps.total_gaps} gaps — filter:</span>
-        {(['', 'high', 'medium', 'low'] as const).map(p => (
-          <button key={p} onClick={() => onFilterChange({ priority: p })}
-            style={{ padding: '4px 12px', fontSize: 12, borderRadius: 99, cursor: 'pointer', border: '1px solid', borderColor: gapFilter.priority === p ? '#2563eb' : '#e2e8f0', backgroundColor: gapFilter.priority === p ? '#dbeafe' : 'white', color: gapFilter.priority === p ? '#2563eb' : '#64748b' }}>
-            {p || 'All priorities'}
-          </button>
-        ))}
-        {(['', 'TOFU', 'MOFU', 'BOFU'] as const).map(f => (
-          <button key={f} onClick={() => onFilterChange({ funnel: f })}
-            style={{ padding: '4px 12px', fontSize: 12, borderRadius: 99, cursor: 'pointer', border: '1px solid', borderColor: gapFilter.funnel === f ? '#7c3aed' : '#e2e8f0', backgroundColor: gapFilter.funnel === f ? '#ede9fe' : 'white', color: gapFilter.funnel === f ? '#7c3aed' : '#64748b' }}>
-            {f || 'All stages'}
-          </button>
-        ))}
-      </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      {/* PRIMARY — validated gaps + content briefs (new architecture) */}
+      {hasValidated && validatedGaps && (
+        <ValidatedGapsSection data={validatedGaps} />
+      )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 12 }}>
-        {filtered.map(gap => {
-          const pc = PRIORITY_COLORS[gap.priority] ?? PRIORITY_COLORS.low;
-          const fc = FUNNEL_COLORS[gap.funnel_stage] ?? FUNNEL_COLORS.TOFU;
-          return (
-            <div key={gap.id} style={{ padding: '14px 16px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 14, fontWeight: 600, color: '#1e293b' }}>{gap.topic}</div>
-                  {gap.subtopic && <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>↳ {gap.subtopic}</div>}
-                </div>
-                <span style={{ padding: '2px 8px', fontSize: 11, fontWeight: 700, backgroundColor: pc.bg, border: `1px solid ${pc.border}`, color: pc.text, borderRadius: 99, flexShrink: 0, marginLeft: 8, textTransform: 'capitalize' }}>{gap.priority}</span>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-                <span style={{ padding: '2px 8px', fontSize: 11, backgroundColor: fc.bg, border: `1px solid ${fc.border}`, color: fc.text, borderRadius: 99 }}>{gap.funnel_stage}</span>
-                <span style={{ padding: '2px 8px', fontSize: 11, backgroundColor: '#f1f5f9', color: '#64748b', borderRadius: 99, textTransform: 'capitalize' }}>{gap.intent}</span>
-                <span style={{ padding: '2px 8px', fontSize: 11, color: 'white', backgroundColor: GAP_TYPE_COLORS[gap.gap_type] ?? '#64748b', borderRadius: 99 }}>{gap.gap_type.replace('_', ' ')}</span>
-              </div>
-              {gap.reason && <p style={{ margin: 0, fontSize: 12, color: '#64748b', lineHeight: 1.4 }}>{gap.reason}</p>}
-            </div>
-          );
-        })}
-      </div>
+      {/* Tier cap — nudge to unlock the gaps hidden behind the plan limit. */}
+      {hasValidated && validatedGaps?.capped && onUpgrade && (() => {
+        const hidden = Math.max(
+          (validatedGaps.total_available ?? 0) - validatedGaps.top_gaps.length,
+          1,
+        );
+        return (
+          <UpgradeCallout
+            onUpgrade={onUpgrade}
+            title={`${hidden} more validated content ${hidden === 1 ? 'gap is' : 'gaps are'} waiting`}
+            subtitle="Your plan reveals only your highest-priority gaps. Upgrade your plan to unlock every validated gap and its full content brief."
+          />
+        );
+      })()}
+
+      {/* Fallback for pre-architecture data: old hero + competitor keyword gaps */}
+      {!hasValidated && (
+        <>
+          <GapsHero strategicGaps={strategicGaps ?? null} competitorGaps={competitorGaps ?? null} />
+          {hasCompetitor && competitorGaps && (
+            <CompetitorGapSection data={competitorGaps} />
+          )}
+        </>
+      )}
+
+      {/* SECONDARY — strategic AEO ideas (supplementary, shown under a divider) */}
+      {hasStrategic && strategicGaps && (
+        <>
+          {hasValidated && (
+            <div style={{
+              marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--surface-border)',
+            }} />
+          )}
+          <StrategicBuckets strategicGaps={strategicGaps} />
+          <AiCitationSection gaps={strategicGaps.ai_citation_gaps} />
+          <ClickWorthySection gaps={strategicGaps.click_worthy_gaps} />
+          <QuickWinsSection gaps={strategicGaps.quick_win_gaps} />
+        </>
+      )}
     </div>
   );
 }

@@ -89,6 +89,10 @@ class ContentExtractor:
         if not text or len(text.strip()) < 20:
             return None
 
+        # Trafilatura drops the page's H1/hero heading as "banner" boilerplate.
+        # Prepend it so the page title is never lost (critical for AEO analysis).
+        text = self._prepend_page_heading(raw_html, text)
+
         # Clean up the extracted text
         text = self._normalize_text(text)
 
@@ -124,6 +128,9 @@ class ContentExtractor:
         # Remove common repeated text blocks if provided
         if common_hashes:
             text = self._remove_repeated_blocks(text, common_hashes)
+
+        # Prepend the page H1 (Trafilatura drops hero headings as boilerplate)
+        text = self._prepend_page_heading(raw_html, text)
 
         text = self._normalize_text(text)
         return text
@@ -171,6 +178,7 @@ class ContentExtractor:
                 url=url,
                 include_comments=False,
                 include_tables=True,
+                include_formatting=True,  # preserve H1/H2/H3 headings in output
                 no_fallback=False,
                 favor_recall=True,
             )
@@ -184,6 +192,36 @@ class ContentExtractor:
         soup = BeautifulSoup(html, "lxml")
         self._remove_boilerplate(soup)
         return self._extract_from_soup(soup)
+
+    def _prepend_page_heading(self, raw_html: str, text: str) -> str:
+        """
+        Ensure the page's main heading (H1) leads the extracted text.
+
+        Trafilatura classifies hero/banner H1s as boilerplate and removes them,
+        so the extracted text often starts at a subtitle. We pull the first
+        meaningful H1 directly and prepend it as a markdown heading — unless it
+        is already present at the top of the extracted text.
+        """
+        try:
+            soup = BeautifulSoup(raw_html, "lxml")
+        except Exception:
+            return text
+
+        h1 = soup.find("h1")
+        if not h1:
+            return text
+
+        heading = h1.get_text(separator=" ", strip=True)
+        if not heading or len(heading) < 3:
+            return text
+
+        # Already present near the start? Don't duplicate.
+        norm_heading = re.sub(r"\s+", " ", heading).strip().lower()
+        norm_head_of_text = re.sub(r"\s+", " ", (text[:300] or "")).strip().lower()
+        if norm_heading in norm_head_of_text:
+            return text
+
+        return f"# {heading}\n\n{text}"
 
     def _extract_from_soup(self, soup: BeautifulSoup) -> str | None:
         """Extract text from a pre-cleaned BeautifulSoup object."""
