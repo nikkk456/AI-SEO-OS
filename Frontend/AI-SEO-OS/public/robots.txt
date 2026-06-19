@@ -1,0 +1,12 @@
+# OPSYRA — https://opsyra.in
+User-agent: *
+Allow: /
+
+# App / private routes — keep out of search indexes
+Disallow: /admin
+Disallow: /admin/
+Disallow: /dashboard
+Disallow: /auth
+Disallow: /gsc/
+
+Sitemap: https://opsyra.in/sitemap.xml
