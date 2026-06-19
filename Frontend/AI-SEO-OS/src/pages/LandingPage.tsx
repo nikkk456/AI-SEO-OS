@@ -316,6 +316,14 @@ const CSS = `
   .lx-float-alt  { animation: lx-float-r 9s ease-in-out infinite; }
   .lx-foot-link { font-size:13px; color: var(--shell-text-muted); margin-bottom:11px; cursor:pointer; transition: color .18s, transform .18s; }
   .lx-foot-link:hover { color: var(--shell-green); transform: translateX(3px); }
+  .lx-social-row { display:flex; gap:10px; margin-top:18px; flex-wrap:wrap; }
+  .lx-social {
+    width:36px; height:36px; border-radius:10px; display:flex; align-items:center; justify-content:center;
+    color: var(--shell-text-muted); border:1px solid var(--lx-card-border); background: var(--lx-card-bg);
+    transition: color .18s, border-color .18s, transform .18s, background .18s;
+  }
+  .lx-social:hover { color: var(--shell-green); border-color: var(--shell-green); transform: translateY(-2px); }
+  .lx-social svg { width:17px; height:17px; }
 
   @media (prefers-reduced-motion: reduce) {
     .lx-orb, .lx-console::after, .lx-marquee-track, .lx-pipe-line::before, .lx-pipe-line-v::before,
@@ -1081,6 +1089,58 @@ function FinalCTA({ onAuth }: { onAuth: () => void }) {
   );
 }
 
+/* Social links — brand icons rendered as inline SVG (no icon dep needed here) */
+const SOCIALS: { label: string; href: string; icon: ReactNode }[] = [
+  {
+    label: 'LinkedIn',
+    href: 'https://www.linkedin.com/company/opsyra/',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M20.45 20.45h-3.56v-5.57c0-1.33-.02-3.04-1.85-3.04-1.85 0-2.14 1.45-2.14 2.94v5.67H9.34V9h3.42v1.56h.05c.48-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.45v6.29zM5.34 7.43a2.07 2.07 0 1 1 0-4.14 2.07 2.07 0 0 1 0 4.14zM7.12 20.45H3.56V9h3.56v11.45zM22.22 0H1.77C.79 0 0 .77 0 1.73v20.54C0 23.23.79 24 1.77 24h20.45c.98 0 1.78-.77 1.78-1.73V1.73C24 .77 23.2 0 22.22 0z" />
+      </svg>
+    ),
+  },
+  {
+    label: 'X (Twitter)',
+    href: 'https://x.com/opsyraai',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M18.9 1.15h3.68l-8.04 9.19L24 22.85h-7.41l-5.8-7.58-6.64 7.58H.46l8.6-9.83L0 1.15h7.6l5.24 6.93 6.06-6.93zm-1.29 19.5h2.04L6.48 3.24H4.29l13.32 17.41z" />
+      </svg>
+    ),
+  },
+  {
+    label: 'Instagram',
+    href: 'https://www.instagram.com/opsyra.in',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 2.16c3.2 0 3.58.01 4.85.07 1.17.05 1.8.25 2.23.41.56.22.96.48 1.38.9.42.42.68.82.9 1.38.16.42.36 1.06.41 2.23.06 1.27.07 1.65.07 4.85s-.01 3.58-.07 4.85c-.05 1.17-.25 1.8-.41 2.23-.22.56-.48.96-.9 1.38-.42.42-.82.68-1.38.9-.42.16-1.06.36-2.23.41-1.27.06-1.65.07-4.85.07s-3.58-.01-4.85-.07c-1.17-.05-1.8-.25-2.23-.41a3.72 3.72 0 0 1-1.38-.9 3.72 3.72 0 0 1-.9-1.38c-.16-.42-.36-1.06-.41-2.23C2.17 15.58 2.16 15.2 2.16 12s.01-3.58.07-4.85c.05-1.17.25-1.8.41-2.23.22-.56.48-.96.9-1.38.42-.42.82-.68 1.38-.9.42-.16 1.06-.36 2.23-.41C8.42 2.17 8.8 2.16 12 2.16zm0 1.95c-3.15 0-3.52.01-4.76.07-1.15.05-1.77.24-2.19.41-.55.21-.94.47-1.35.88-.41.41-.67.8-.88 1.35-.16.42-.36 1.04-.41 2.19-.06 1.24-.07 1.61-.07 4.76s.01 3.52.07 4.76c.05 1.15.25 1.77.41 2.19.21.55.47.94.88 1.35.41.41.8.67 1.35.88.42.16 1.04.36 2.19.41 1.24.06 1.61.07 4.76.07s3.52-.01 4.76-.07c1.15-.05 1.77-.25 2.19-.41.55-.21.94-.47 1.35-.88.41-.41.67-.8.88-1.35.16-.42.36-1.04.41-2.19.06-1.24.07-1.61.07-4.76s-.01-3.52-.07-4.76c-.05-1.15-.25-1.77-.41-2.19a3.63 3.63 0 0 0-.88-1.35 3.63 3.63 0 0 0-1.35-.88c-.42-.16-1.04-.36-2.19-.41-1.24-.06-1.61-.07-4.76-.07zm0 3.32a4.57 4.57 0 1 1 0 9.14 4.57 4.57 0 0 1 0-9.14zm0 7.54a2.97 2.97 0 1 0 0-5.94 2.97 2.97 0 0 0 0 5.94zm5.82-7.74a1.07 1.07 0 1 1-2.14 0 1.07 1.07 0 0 1 2.14 0z" />
+      </svg>
+    ),
+  },
+  {
+    label: 'Facebook',
+    href: 'https://www.facebook.com/profile.php?id=61591154635569',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M24 12.07C24 5.4 18.63 0 12 0S0 5.4 0 12.07c0 6.03 4.39 11.03 10.13 11.93v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.69 4.53-4.69 1.31 0 2.69.24 2.69.24v2.97h-1.52c-1.49 0-1.96.93-1.96 1.89v2.25h3.33l-.53 3.49h-2.8V24C19.61 23.1 24 18.1 24 12.07z" />
+      </svg>
+    ),
+  },
+];
+
+function SocialLinks() {
+  return (
+    <div className="lx-social-row">
+      {SOCIALS.map(s => (
+        <a key={s.label} className="lx-social" href={s.href} target="_blank" rel="noopener noreferrer" title={s.label} aria-label={s.label}>
+          {s.icon}
+        </a>
+      ))}
+    </div>
+  );
+}
+
 function Footer() {
   const navigate = useNavigate();
   return (
@@ -1096,6 +1156,7 @@ function Footer() {
               OPSYRA — the Optimization Platform for Search Yield, Ranking &amp; Answers. AI-driven SEO intelligence
               for the answer-engine era, built for founders, agencies, and content teams serious about AI search.
             </p>
+            <SocialLinks />
           </div>
 
           <div style={{ display: 'flex', gap: 64, flexWrap: 'wrap' }}>
@@ -1122,7 +1183,6 @@ function Footer() {
               <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>COMPANY</div>
               <div className="lx-foot-link" onClick={() => navigate('/pricing')}>Pricing</div>
               <div className="lx-foot-link" onClick={() => navigate('/contact')}>Contact</div>
-              <a className="lx-foot-link" href="https://www.linkedin.com/company/opsyra/" target="_blank" rel="noopener noreferrer" style={{ display: 'block', textDecoration: 'none' }}>LinkedIn</a>
               <a className="lx-foot-link" href="mailto:support@opsyra.in" style={{ display: 'block', textDecoration: 'none' }}>support@opsyra.in</a>
             </div>
           </div>
