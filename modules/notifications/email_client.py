@@ -37,11 +37,17 @@ def send_email(
     *,
     to_name: str | None = None,
     text: str | None = None,
+    reply_to: str | None = None,
+    reply_to_name: str | None = None,
 ) -> bool:
     """Send one transactional email via Brevo.
 
     Returns True on a successful send, False when email is disabled (no API
     key configured). Raises ``EmailError`` on an actual delivery failure.
+
+    ``reply_to`` overrides the default ``settings.email_reply_to`` for this one
+    send — used by the contact form so the team's copy replies straight to the
+    visitor who wrote in.
     """
     if not settings.brevo_api_key:
         logger.warning(
@@ -61,8 +67,12 @@ def send_email(
     }
     if text:
         payload["textContent"] = text
-    if settings.email_reply_to:
-        payload["replyTo"] = {"email": settings.email_reply_to}
+    reply_addr = reply_to or settings.email_reply_to
+    if reply_addr:
+        payload["replyTo"] = {
+            "email": reply_addr,
+            **({"name": reply_to_name} if reply_to_name else {}),
+        }
 
     try:
         resp = httpx.post(

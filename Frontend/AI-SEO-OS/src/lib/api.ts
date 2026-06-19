@@ -162,6 +162,34 @@ export async function requestSignupOtp(
   return res.json();
 }
 
+/** Public "Contact us" form — sends an enquiry; backend emails the team + an
+ *  acknowledgement to the visitor. `website` is a hidden honeypot (leave blank). */
+export interface ContactRequest {
+  name: string;
+  email: string;
+  company?: string;
+  topic: string;
+  message: string;
+  website?: string; // honeypot
+}
+
+export async function submitContactForm(data: ContactRequest): Promise<{ status: string }> {
+  const res = await fetch('/api/v1/contact', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    // FastAPI validation errors come back as an array under `detail`.
+    const detail = Array.isArray(err.detail)
+      ? err.detail[0]?.msg
+      : err.detail;
+    throw new Error(detail || `Couldn't send your message: ${res.statusText}`);
+  }
+  return res.json();
+}
+
 /** Step 2 of signup — confirm the code; unlocks register/register-free. */
 export async function verifySignupOtp(
   data: { email: string; code: string },

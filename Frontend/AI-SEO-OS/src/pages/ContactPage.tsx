@@ -2,17 +2,23 @@
  * ContactPage — public "Contact us" page.
  *
  * Professional split layout: contact details on the left, a validated message
- * form on the right. There is no backend mail service, so the form composes a
- * mailto: to SUPPORT_EMAIL (opening the visitor's email client) and shows a
- * confirmation state. The support address is also shown directly so visitors
- * can always reach us without the form.
+ * form on the right. Submitting POSTs to /api/v1/contact, which (via Brevo)
+ * emails the team the enquiry and sends the visitor a thank-you. The form is
+ * length-validated client-side (mirroring the server limits) with live
+ * character counters and a hidden honeypot to deter bots. The support address
+ * is also shown directly so visitors can always reach us without the form.
  */
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { shellTheme as T } from '../components/shell';
 import { SHARED_CSS, SectionTag, PageNav, PageFooter, SUPPORT_EMAIL } from './_shared';
 import { Reveal, REVEAL_CSS } from '../lib/anim';
-import { Mail, Clock, MessageSquare, ArrowRight, Check, ArrowLeft } from 'lucide-react';
+import { submitContactForm } from '../lib/api';
+import { Mail, Clock, MessageSquare, ArrowRight, Check, ArrowLeft, Loader2, AlertCircle } from 'lucide-react';
+
+/* Field limits — kept in lock-step with the backend Pydantic model. */
+const LIMITS = { name: 80, email: 160, company: 120, message: 2000 } as const;
+const MESSAGE_MIN = 10;
 
 /* ─────────────────────────────────────────────────────────────────────────
    Styles — reuse the landing/pricing visual tokens
@@ -141,6 +147,8 @@ const CSS = `
     transition: opacity .15s;
   }
   .ct-mail-link:hover { opacity: .8; text-decoration: underline; }
+  .ct-btn-primary:disabled { transform: none; opacity: .75; }
+  @keyframes ct-spin { to { transform: rotate(360deg); } }
 `;
 
 const SUBJECTS = ['General enquiry', 'Sales & plans', 'Technical support', 'Billing', 'Partnership'];
@@ -155,35 +163,59 @@ export default function ContactPage() {
   const [company, setCompany] = useState('');
   const [subject, setSubject] = useState(SUBJECTS[0]);
   const [message, setMessage] = useState('');
+  const [website, setWebsite] = useState(''); // honeypot — must stay empty
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [sending, setSending] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const [sent, setSent] = useState(false);
 
   const validate = (): boolean => {
     const e: Record<string, string> = {};
-    if (!name.trim()) e.name = 'Please enter your name.';
+    const n = name.trim();
+    if (!n) e.name = 'Please enter your name.';
+    else if (n.length < 2) e.name = 'That name looks too short.';
+    else if (n.length > LIMITS.name) e.name = `Please keep your name under ${LIMITS.name} characters.`;
+
     if (!email.trim()) e.email = 'Please enter your email.';
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.email = 'Please enter a valid email.';
-    if (!message.trim()) e.message = 'Please tell us how we can help.';
+
+    if (company.trim().length > LIMITS.company) e.company = `Please keep this under ${LIMITS.company} characters.`;
+
+    const m = message.trim();
+    if (!m) e.message = 'Please tell us how we can help.';
+    else if (m.length < MESSAGE_MIN) e.message = `Please add a little more detail (at least ${MESSAGE_MIN} characters).`;
+    else if (m.length > LIMITS.message) e.message = `Please keep your message under ${LIMITS.message} characters.`;
+
     setErrors(e);
     return Object.keys(e).length === 0;
   };
 
-  const onSubmit = (ev: FormEvent) => {
+  const onSubmit = async (ev: FormEvent) => {
     ev.preventDefault();
+    setSubmitError('');
     if (!validate()) return;
 
-    const body =
-      `Name: ${name}\n` +
-      `Email: ${email}\n` +
-      (company.trim() ? `Company: ${company}\n` : '') +
-      `\n${message}\n`;
-    const href =
-      `mailto:${SUPPORT_EMAIL}` +
-      `?subject=${encodeURIComponent(`[${subject}] ${name}`)}` +
-      `&body=${encodeURIComponent(body)}`;
-    // Open the visitor's email client with everything pre-filled.
-    window.location.href = href;
-    setSent(true);
+    setSending(true);
+    try {
+      await submitContactForm({
+        name: name.trim(),
+        email: email.trim(),
+        company: company.trim() || undefined,
+        topic: subject,
+        message: message.trim(),
+        website, // honeypot
+      });
+      setSent(true);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const resetForm = () => {
+    setName(''); setEmail(''); setCompany(''); setSubject(SUBJECTS[0]);
+    setMessage(''); setErrors({}); setSubmitError(''); setSent(false);
   };
 
   return (
@@ -261,18 +293,19 @@ export default function ContactPage() {
                       <Check size={28} strokeWidth={2.5} style={{ color: T.green }} />
                     </div>
                     <div style={{ fontSize: 20, fontWeight: 800, color: T.textStrong, marginBottom: 10 }}>
-                      Your message is ready to send
+                      Thanks — your message is on its way
                     </div>
-                    <p style={{ fontSize: 14, color: T.textMuted, lineHeight: 1.7, maxWidth: 380, margin: '0 auto 24px' }}>
-                      We've opened your email app with everything filled in — just hit send. If nothing opened, email us directly at{' '}
+                    <p style={{ fontSize: 14, color: T.textMuted, lineHeight: 1.7, maxWidth: 400, margin: '0 auto 24px' }}>
+                      We've sent a confirmation to <strong style={{ color: T.textPrimary }}>{email}</strong> and our team
+                      will get back to you, usually within one business day. Prefer email? Reach us anytime at{' '}
                       <a href={`mailto:${SUPPORT_EMAIL}`} className="ct-mail-link">{SUPPORT_EMAIL}</a>.
                     </p>
                     <button
-                      onClick={() => { setSent(false); }}
+                      onClick={resetForm}
                       className="ct-btn-primary"
                       style={{ padding: '12px 28px', fontSize: 14 }}
                     >
-                      <ArrowLeft size={15} strokeWidth={2.5} /> Back to form
+                      <ArrowLeft size={15} strokeWidth={2.5} /> Send another message
                     </button>
                   </div>
                 ) : (
@@ -283,7 +316,7 @@ export default function ContactPage() {
                         <input
                           id="ct-name" className={`ct-input${errors.name ? ' ct-field-err' : ''}`}
                           value={name} onChange={e => setName(e.target.value)}
-                          placeholder="Jane Doe" autoComplete="name"
+                          placeholder="Jane Doe" autoComplete="name" maxLength={LIMITS.name}
                         />
                         {errors.name && <div className="ct-err-msg">{errors.name}</div>}
                       </div>
@@ -292,7 +325,7 @@ export default function ContactPage() {
                         <input
                           id="ct-email" type="email" className={`ct-input${errors.email ? ' ct-field-err' : ''}`}
                           value={email} onChange={e => setEmail(e.target.value)}
-                          placeholder="you@company.com" autoComplete="email"
+                          placeholder="you@company.com" autoComplete="email" maxLength={LIMITS.email}
                         />
                         {errors.email && <div className="ct-err-msg">{errors.email}</div>}
                       </div>
@@ -304,10 +337,11 @@ export default function ContactPage() {
                           Company <span style={{ color: T.textFaint, fontWeight: 400 }}>(optional)</span>
                         </label>
                         <input
-                          id="ct-company" className="ct-input"
+                          id="ct-company" className={`ct-input${errors.company ? ' ct-field-err' : ''}`}
                           value={company} onChange={e => setCompany(e.target.value)}
-                          placeholder="Acme Inc." autoComplete="organization"
+                          placeholder="Acme Inc." autoComplete="organization" maxLength={LIMITS.company}
                         />
+                        {errors.company && <div className="ct-err-msg">{errors.company}</div>}
                       </div>
                       <div style={{ flex: '1 1 180px' }}>
                         <label className="ct-label" htmlFor="ct-subject">Topic</label>
@@ -321,18 +355,56 @@ export default function ContactPage() {
                     </div>
 
                     <div style={{ marginBottom: 22 }}>
-                      <label className="ct-label" htmlFor="ct-message">How can we help? *</label>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                        <label className="ct-label" htmlFor="ct-message">How can we help? *</label>
+                        <span style={{ fontSize: 11, color: message.length > LIMITS.message ? '#f87171' : T.textFaint, fontVariantNumeric: 'tabular-nums' }}>
+                          {message.length}/{LIMITS.message}
+                        </span>
+                      </div>
                       <textarea
                         id="ct-message" className={`ct-textarea${errors.message ? ' ct-field-err' : ''}`}
                         value={message} onChange={e => setMessage(e.target.value)}
                         placeholder="Tell us a bit about your site and what you're looking for…"
+                        maxLength={LIMITS.message}
                       />
                       {errors.message && <div className="ct-err-msg">{errors.message}</div>}
                     </div>
 
-                    <button type="submit" className="ct-btn-primary" style={{ width: '100%', padding: '14px 0', fontSize: 15 }}>
-                      Send message
-                      <ArrowRight size={16} strokeWidth={2.5} />
+                    {/* Honeypot — hidden from real users; bots fill it and get silently dropped. */}
+                    <div aria-hidden="true" style={{ position: 'absolute', left: '-9999px', width: 1, height: 1, overflow: 'hidden' }}>
+                      <label htmlFor="ct-website">Website</label>
+                      <input
+                        id="ct-website" type="text" tabIndex={-1} autoComplete="off"
+                        value={website} onChange={e => setWebsite(e.target.value)}
+                      />
+                    </div>
+
+                    {submitError && (
+                      <div style={{
+                        display: 'flex', alignItems: 'flex-start', gap: 9, marginBottom: 16,
+                        padding: '11px 14px', borderRadius: 11, fontSize: 13, lineHeight: 1.55,
+                        background: 'rgba(248,113,113,.09)', border: '1px solid rgba(248,113,113,.35)', color: '#f87171',
+                      }}>
+                        <AlertCircle size={16} strokeWidth={2.3} style={{ flexShrink: 0, marginTop: 1 }} />
+                        <span>{submitError}</span>
+                      </div>
+                    )}
+
+                    <button
+                      type="submit" className="ct-btn-primary" disabled={sending}
+                      style={{ width: '100%', padding: '14px 0', fontSize: 15, opacity: sending ? .75 : 1, cursor: sending ? 'wait' : 'pointer' }}
+                    >
+                      {sending ? (
+                        <>
+                          <Loader2 size={16} strokeWidth={2.5} style={{ animation: 'ct-spin 1s linear infinite' }} />
+                          Sending…
+                        </>
+                      ) : (
+                        <>
+                          Send message
+                          <ArrowRight size={16} strokeWidth={2.5} />
+                        </>
+                      )}
                     </button>
 
                     <p style={{ fontSize: 11.5, color: T.textFaint, textAlign: 'center', margin: '14px 0 0', lineHeight: 1.6 }}>

@@ -255,6 +255,120 @@ def completion_email(
     return welcome_email(company, domain, dashboard_url)
 
 
+# ---------------------------------------------------------------------------
+# Contact form — visitor acknowledgement + internal team notification
+# ---------------------------------------------------------------------------
+
+def contact_ack_email(name: str, topic: str) -> tuple[str, str, str]:
+    """Thank-you sent to a visitor who submitted the contact form.
+
+    Reassuring, single message, no CTA — confirms we received their note and
+    will reply within one business day.
+    """
+    first = (name or "there").strip().split(" ")[0]
+    subject = "Thanks for reaching out — we've got your message"
+    inner = f"""\
+<div style="padding:32px 32px 34px;">
+  <p style="margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:1.4px;color:{_BRAND_DEEP};text-transform:uppercase;">Message received</p>
+  <h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;font-weight:700;letter-spacing:-.3px;color:{_INK};">
+    Thanks, {first} — we'll be in touch shortly
+  </h1>
+  <p style="margin:0 0 18px;font-size:14px;color:{_MUTED};line-height:1.7;">
+    We've received your message about <strong style="color:{_INK};">{topic}</strong> and a
+    member of the OPSYRA team will get back to you, usually within
+    <strong style="color:{_INK};">one business day</strong>.
+  </p>
+  <p style="margin:0 0 18px;font-size:14px;color:{_MUTED};line-height:1.7;">
+    There's nothing more you need to do right now. If your enquiry is urgent, you can
+    simply reply to this email and it will reach us directly.
+  </p>
+  <p style="margin:18px 0 0;font-size:13px;color:{_INK};line-height:1.6;">
+    — The OPSYRA Team
+  </p>
+</div>"""
+    text = (
+        f"Thanks, {first} — we've got your message.\n\n"
+        f"We've received your enquiry about {topic} and a member of the OPSYRA team "
+        f"will get back to you, usually within one business day.\n\n"
+        f"If it's urgent, just reply to this email and it will reach us directly.\n\n"
+        f"— The OPSYRA Team"
+    )
+    return subject, _shell(inner), text
+
+
+def contact_team_email(
+    name: str,
+    email: str,
+    company: str | None,
+    topic: str,
+    message: str,
+    *,
+    submitted_at: str,
+    client_ip: str | None = None,
+) -> tuple[str, str, str]:
+    """Internal notification to support@ with the visitor's submitted details."""
+    import html as _html
+
+    name_e = _html.escape(name)
+    email_e = _html.escape(email)
+    company_e = _html.escape(company) if company else "—"
+    topic_e = _html.escape(topic)
+    # Preserve the visitor's line breaks; escape everything else.
+    message_e = _html.escape(message).replace("\n", "<br/>")
+    ip_e = _html.escape(client_ip) if client_ip else "—"
+
+    subject = f"[Contact · {topic}] {name} <{email}>"
+
+    def _row(label: str, value: str) -> str:
+        return f"""\
+<tr>
+  <td style="padding:10px 0;width:120px;vertical-align:top;font-size:12px;font-weight:700;color:{_MUTED};text-transform:uppercase;letter-spacing:.5px;">{label}</td>
+  <td style="padding:10px 0;vertical-align:top;font-size:14px;color:{_INK};line-height:1.6;">{value}</td>
+</tr>"""
+
+    rows = "".join([
+        _row("Name", name_e),
+        _row("Email", f'<a href="mailto:{email_e}" style="color:{_BRAND_DEEP};text-decoration:none;">{email_e}</a>'),
+        _row("Company", company_e),
+        _row("Topic", topic_e),
+    ])
+
+    inner = f"""\
+<div style="padding:30px 32px 32px;">
+  <p style="margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:1.4px;color:{_BRAND_DEEP};text-transform:uppercase;">New contact enquiry</p>
+  <h1 style="margin:0 0 18px;font-size:20px;line-height:1.3;font-weight:700;letter-spacing:-.3px;color:{_INK};">
+    {name_e} sent a message
+  </h1>
+
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 20px;border-collapse:collapse;">
+    {rows}
+  </table>
+
+  <div style="font-size:12px;font-weight:700;color:{_MUTED};text-transform:uppercase;letter-spacing:.5px;margin:0 0 8px;">Message</div>
+  <div style="padding:16px 18px;background:#f6f8fa;border:1px solid #e6e9ee;border-radius:12px;font-size:14px;color:{_INK};line-height:1.7;">
+    {message_e}
+  </div>
+
+  <p style="margin:20px 0 0;font-size:12px;color:#9aa3af;line-height:1.6;">
+    Submitted {submitted_at} · IP {ip_e}<br/>
+    Reply directly to this email to respond to {name_e}.
+  </p>
+</div>"""
+
+    text = (
+        f"New contact enquiry\n"
+        f"-------------------\n"
+        f"Name:    {name}\n"
+        f"Email:   {email}\n"
+        f"Company: {company or '—'}\n"
+        f"Topic:   {topic}\n\n"
+        f"Message:\n{message}\n\n"
+        f"Submitted {submitted_at} · IP {client_ip or '—'}\n"
+        f"Reply directly to this email to respond."
+    )
+    return subject, _shell(inner), text
+
+
 def completion_push(run_type: str, domain: str, dashboard_url: str) -> dict:
     """Web Push payload (consumed by the service worker) for a completed run."""
     if run_type == "manual":

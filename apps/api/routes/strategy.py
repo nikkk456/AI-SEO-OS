@@ -57,7 +57,18 @@ async def get_authority_scores(
     )
     scores = scores_r.scalars().all()
 
-    # Phase 3 Module 4 — Zone Matrix summary (counts per zone for the FE grid)
+    # Tier cap: Starter (and below) see only their plan's slice of topical
+    # authority clusters (highest overall_score first); Pro+ see more. Enforced
+    # here so the raw list AND the Zone Matrix derived from it can never exceed
+    # the plan — the slice is the security boundary, not just a UI cosmetic.
+    limit = recommendation_limit(current_user)
+    total_available = len(scores)
+    capped = limit is not None and total_available > limit
+    if limit is not None:
+        scores = scores[:limit]
+
+    # Phase 3 Module 4 — Zone Matrix summary (counts per zone for the FE grid).
+    # Computed over the capped slice so the grid matches the clusters shown.
     zone_counts = {"A": 0, "B": 0, "C": 0, "D": 0}
     for s in scores:
         if s.zone in zone_counts:
@@ -67,6 +78,8 @@ async def get_authority_scores(
     return {
         "website_id": str(website_id),
         "topics_scored": len(scores),
+        "total_available": total_available,
+        "capped": capped,
         "zone_matrix": {
             "computed": zones_computed,
             "counts": zone_counts,
