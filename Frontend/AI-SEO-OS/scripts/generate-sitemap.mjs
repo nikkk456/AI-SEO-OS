@@ -23,10 +23,13 @@ const SITE_URL = (process.env.SITE_URL || 'https://opsyra.in').replace(/\/+$/, '
 // Only PUBLIC, indexable pages belong here. Never add /admin, /dashboard,
 // /auth or /gsc/* — those must stay out of the sitemap.
 const ROUTES = [
-  { path: '/',        changefreq: 'weekly',  priority: '1.0' },
-  { path: '/aeo-geo', changefreq: 'monthly', priority: '0.8' },
-  { path: '/pricing', changefreq: 'monthly', priority: '0.8' },
-  { path: '/contact', changefreq: 'yearly',  priority: '0.5' },
+  { path: '/',              changefreq: 'weekly',  priority: '1.0' },
+  { path: '/aeo-geo',       changefreq: 'monthly', priority: '0.8' },
+  { path: '/pricing',       changefreq: 'monthly', priority: '0.8' },
+  { path: '/contact',       changefreq: 'yearly',  priority: '0.5' },
+  { path: '/terms',         changefreq: 'yearly',  priority: '0.3' },
+  { path: '/privacy',       changefreq: 'yearly',  priority: '0.3' },
+  { path: '/refund-policy', changefreq: 'yearly',  priority: '0.3' },
 ];
 
 // Guard: refuse to emit any private path even if accidentally added above.

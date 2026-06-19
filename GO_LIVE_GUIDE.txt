@@ -1,0 +1,784 @@
+===============================================================================
+                 OPSYRA — GO LIVE GUIDE  (opsyra.in)
+        Step-by-step production deployment on a Hostinger KVM2 VPS
+                    (2 vCPU, 8 GB RAM, Ubuntu)
+===============================================================================
+
+Read this like a recipe. Do the steps IN ORDER. Do not skip.
+Every command you must type is shown on its own line. Lines starting with "#"
+are comments / explanations — you do NOT type those.
+
+If a command says <SOMETHING> in angle brackets, replace it (and the brackets)
+with your real value.
+
+-------------------------------------------------------------------------------
+WHAT WE ARE BUILDING (the big picture)
+-------------------------------------------------------------------------------
+Your product has these moving parts:
+
+  1. PostgreSQL (database, with the "pgvector" add-on)   -> stores everything
+  2. Redis (message queue + cache)                        -> task pipe
+  3. FastAPI "api" (the backend brain)                    -> port 8000 (internal)
+  4. Celery "worker" (does crawling/AI in the background) -> talks to Redis
+  5. Celery "beat" (the alarm clock for scheduled jobs)   -> talks to Redis
+  6. React frontend (the website people see)              -> built to static files
+  7. Nginx (the front door)                               -> serves the website,
+                                                             handles HTTPS, and
+                                                             forwards /api to the
+                                                             backend.
+
+Parts 1-5 run inside Docker (one command starts them all).
+Part 6 is built once into a "dist" folder.
+Part 7 (Nginx) runs on the server itself and ties it all together.
+
+Flow of a visitor:
+  Browser -> https://opsyra.in -> Nginx
+     -> "/"      => serves the React site (the dist folder)
+     -> "/api/*" => forwards to the FastAPI backend (Docker, 127.0.0.1:8000)
+
+-------------------------------------------------------------------------------
+!!! READ THIS — YOU ALREADY HAVE OTHER SITES ON THIS SERVER !!!
+-------------------------------------------------------------------------------
+This VPS already serves live apps:
+  * cricfight (frontend) and eazelead (frontend)
+  * app.cricfight.in — which ALSO has a BACKEND running on this box.
+
+We must add opsyra WITHOUT breaking ANY of them. This is safe by design IF we
+respect ports. The key risks and how we avoid them:
+
+  * Nginx decides which site to serve using the "server_name" (the domain in
+    the request). Each site is its own "server block" in its own config file.
+    Adding a NEW config file for opsyra.in does NOT touch the others.
+
+  * PORTS ARE THE DANGER ZONE. app.cricfight.in's backend already listens on
+    some port (often 8000, 3000, 8080, or similar). opsyra's backend wants a
+    host port too. If both grab the same port, opsyra will fail to start (or,
+    worse, fight for the port). So we CHECK which ports are free FIRST and, if
+    needed, move opsyra's backend to a free port (API_HOST_PORT in .env) and
+    point Nginx at that same port. See PART 3 (port check) and PART 5.
+
+  * opsyra's database/Redis run INSIDE Docker and are NOT published to the host,
+    so they can never clash with anything cricfight runs on 5432 / 6379.
+
+  * opsyra's whole Docker stack is namespaced (project name "opsyra"), so its
+    containers/volumes/networks (opsyra-api-1, opsyra_postgres_data, ...) can
+    never collide with cricfight's Docker stack.
+
+GOLDEN RULES so you don't hurt cricfight / eazelead / app.cricfight.in:
+  1. NEVER edit or delete their config files in /etc/nginx/sites-available or
+     /etc/nginx/sites-enabled. We only ADD a new "opsyra.in" file.
+  2. ALWAYS run "nginx -t" BEFORE reloading. If it reports an error, FIX IT and
+     do NOT reload — a broken config reloaded can take all sites down.
+  3. Use "systemctl reload nginx" (graceful), NEVER "systemctl restart nginx"
+     unless reload refuses. Reload keeps serving the old config if the new one
+     is bad.
+  4. Docker, Nginx, Node and Certbot may ALREADY be installed (the other sites
+     use them). PART 3 tells you to CHECK FIRST and skip what's present.
+  5. When you run Certbot, pass ONLY -d opsyra.in -d www.opsyra.in. It edits
+     only the opsyra block and leaves the other sites' certificates alone.
+
+-------------------------------------------------------------------------------
+BEFORE YOU TOUCH THE SERVER — things to have ready
+-------------------------------------------------------------------------------
+Have these open / collected on your laptop:
+
+  [ ] Hostinger account login (for the VPS + DNS).
+  [ ] Your VPS public IP address (Hostinger -> VPS -> Overview). Call it <VPS_IP>.
+  [ ] The root SSH password (or SSH key) Hostinger gave you for the VPS.
+  [ ] A GitHub account (we will push your code there, then pull it on the server).
+  [ ] All your API keys (OpenAI, Gemini, Perplexity, Tavily, DataForSEO, Brevo).
+  [ ] Razorpay LIVE keys + your 7 LIVE plan IDs (see PART 11).
+  [ ] Google Cloud OAuth client (client id + secret) for Search Console.
+
+IMPORTANT SECURITY NOTE:
+Your current local .env contains real, working secret keys. Because this file
+has been shared around, treat ALL of those keys as "possibly leaked". Before
+going live it is STRONGLY recommended to rotate (regenerate) them in each
+provider's dashboard and use the fresh values in production:
+  - OpenAI, Gemini, Perplexity, Tavily, DataForSEO, Brevo API keys
+  - Google OAuth client secret
+  - Razorpay keys (you are switching to LIVE keys anyway)
+At minimum, the JWT_SECRET, ADMIN_JWT_SECRET and DB password MUST be new
+random values in production (this guide generates them).
+
+
+###############################################################################
+# PART 1 — POINT YOUR DOMAIN AT THE SERVER (do this FIRST, DNS takes time)
+###############################################################################
+
+DNS changes can take 5 minutes to a few hours to spread worldwide, so we start
+here and let it bake while we set up the server.
+
+1.1  Log in to Hostinger.
+1.2  Go to:  Domains -> opsyra.in -> DNS / Nameservers  (the "DNS Zone" editor).
+1.3  Make sure these two records exist (create/edit them):
+
+     Type: A    | Name: @     | Points to: <VPS_IP>   | TTL: 3600
+     Type: A    | Name: www   | Points to: <VPS_IP>   | TTL: 3600
+
+     (The "@" record is the bare domain opsyra.in. The "www" record covers
+      www.opsyra.in.)
+
+1.4  DELETE any old/parking A records for @ or www that point somewhere else.
+1.5  Save.
+
+To check later if DNS is ready, from your laptop run:
+     ping opsyra.in
+   It should eventually show <VPS_IP>. (Don't block on this; continue setup.)
+
+
+###############################################################################
+# PART 2 — CONNECT TO THE SERVER & BASIC HARDENING
+###############################################################################
+
+2.1  Open a terminal on your laptop (PowerShell on Windows is fine) and connect:
+
+     ssh root@<VPS_IP>
+
+     Type "yes" if asked about the fingerprint, then enter the root password.
+
+2.2  Update the system (copy-paste the whole line):
+
+     apt update && apt upgrade -y
+
+2.3  Set the server timezone to UTC (the scheduled jobs assume UTC):
+
+     timedatectl set-timezone UTC
+
+2.4  Add a 4 GB swap file. Your box has 8 GB RAM; crawling spins up a headless
+     Chromium browser that is memory-hungry, so swap is a safety net against
+     out-of-memory crashes:
+
+     fallocate -l 4G /swapfile
+     chmod 600 /swapfile
+     mkswap /swapfile
+     swapon /swapfile
+     echo '/swapfile none swap sw 0 0' >> /etc/fstab
+
+     # verify:
+     free -h
+
+2.5  Firewall. First check what is already configured (your other sites work,
+     so a firewall may already be set up):
+
+     ufw status
+
+     - If it says "Status: active" and 80/443 + SSH are already allowed:
+       DO NOTHING — leave it as is so the live sites keep working.
+     - If it says "inactive", set it up safely (this allows SSH so you won't
+       lock yourself out, plus the web ports the other sites also need):
+
+       ufw allow OpenSSH
+       ufw allow 80/tcp
+       ufw allow 443/tcp
+       ufw --force enable
+       ufw status
+
+   NOTE: We deliberately do NOT open ports 5432 (Postgres), 6379 (Redis) or
+   8000 (API). Those stay private inside the server. Only Nginx (80/443) faces
+   the world — which is exactly what the other two sites already use.
+
+
+###############################################################################
+# PART 3 — INSTALL THE TOOLS (Docker, Node, Nginx, Certbot)
+###############################################################################
+# Your existing sites already use Nginx (and maybe Docker/Node/Certbot). So for
+# EACH tool below: run the "check" command first. If it prints a version, it is
+# already installed -> SKIP the install line. Only install what is missing.
+# (Re-installing Nginx via apt does NOT erase existing site configs, but there
+#  is no reason to touch it if it's already there.)
+
+3.1  Docker Engine + Compose plugin:
+
+     # check:
+     docker --version && docker compose version
+     # if "command not found", install:
+     curl -fsSL https://get.docker.com | sh
+
+3.2  Node.js 20 (used to BUILD the frontend) + git:
+
+     # check:
+     node --version && git --version
+     # if Node is missing OR older than v20, install:
+     curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+     apt install -y nodejs git
+
+3.3  Nginx + Certbot (free HTTPS):
+
+     # check:
+     nginx -v
+     certbot --version
+     # install ONLY whichever is missing:
+     apt install -y nginx                         # only if nginx is missing
+     apt install -y certbot python3-certbot-nginx # only if certbot is missing
+
+     # Nginx should already be running (it serves your other sites):
+     systemctl status nginx --no-pager
+     (Press q to exit.)
+
+   *** CRITICAL PORT CHECK (because app.cricfight.in's backend is here too) ***
+   First, see EVERYTHING that is already listening, so you can pick a free port
+   for opsyra's backend:
+
+     ss -ltnp
+
+     This lists every port in use (look at the "Local Address:Port" column).
+     app.cricfight.in's backend will be one of them (commonly 8000 / 3000 /
+     8080 / 5000).
+
+   Now decide opsyra's API port:
+     - Check if 8000 is free:
+         ss -ltnp | grep ':8000' && echo "8000 is TAKEN -> pick another" || echo "8000 is FREE"
+     - If 8000 is FREE: opsyra will use 8000 (the default). Nothing to change.
+     - If 8000 is TAKEN: pick a free port that does NOT appear in the "ss -ltnp"
+       list — 8200 is a good choice. Verify it's free:
+         ss -ltnp | grep ':8200' && echo "8200 also taken, pick another" || echo "8200 is FREE"
+
+   WRITE DOWN the port you chose (call it <API_PORT>). You will put it in TWO
+   places later and they MUST match:
+     1. .env            ->  API_HOST_PORT=<API_PORT>            (PART 5)
+     2. Nginx config    ->  proxy_pass http://127.0.0.1:<API_PORT>;  (PART 10)
+   If you're using 8000, you can leave both at their defaults.
+
+
+###############################################################################
+# PART 4 — GET YOUR CODE ONTO THE SERVER
+###############################################################################
+# Recommended way: push to a PRIVATE GitHub repo from your laptop, then clone
+# on the server. Your secrets (.env) are gitignored, so they will NOT be pushed
+# — that is intentional; we create the production .env directly on the server.
+
+----- 4A. ON YOUR LAPTOP (push the code) -----
+
+4A.1  Create a new PRIVATE repository on GitHub, e.g. "opsyra". Do NOT add a
+      README/.gitignore (you already have them). Copy its URL, e.g.
+      https://github.com/<you>/opsyra.git
+
+4A.2  In your project folder on the laptop, commit and push your current branch:
+
+      cd "c:\Users\mishr\OneDrive\Desktop\AISEO"
+      git add -A
+      git commit -m "Production deploy config"
+      git remote add origin https://github.com/<you>/opsyra.git
+      git push -u origin AEO-GEO
+
+      (If "origin" already exists, skip the "remote add" line.)
+
+----- 4B. ON THE SERVER (pull the code) -----
+
+4B.1  Make a folder and clone into it:
+
+      mkdir -p /opt
+      cd /opt
+      git clone https://github.com/<you>/opsyra.git opsyra
+      cd /opt/opsyra
+      git checkout AEO-GEO
+
+      When asked for a password, GitHub no longer accepts your account password
+      for HTTPS — create a "Personal Access Token" (GitHub -> Settings ->
+      Developer settings -> Tokens) and paste that as the password.
+
+From now on, "the project folder" on the server means:  /opt/opsyra
+
+
+###############################################################################
+# PART 5 — CREATE THE PRODUCTION .env FILE
+###############################################################################
+
+5.1  Copy the template to the real file:
+
+     cd /opt/opsyra
+     cp .env.production.example .env
+
+5.2  First, generate the random secrets you will paste in. Run these and KEEP
+     the output handy (each prints one value):
+
+     # JWT_SECRET:
+     openssl rand -hex 32
+     # ADMIN_JWT_SECRET (run again for a DIFFERENT value):
+     openssl rand -hex 32
+     # POSTGRES_PASSWORD (a strong db password):
+     openssl rand -hex 24
+
+     # ADMIN_TOTP_ENC_KEY (Fernet key — needs Python, run it in a temp container
+     # AFTER PART 6 builds the image; for now just leave a placeholder and come
+     # back, OR if you have python3 locally:)
+     python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+     # If that errors with "No module named cryptography", do it later via:
+     #   docker compose -f docker-compose.prod.yml run --rm --no-deps api \
+     #     python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+
+5.3  Open the .env in the nano text editor:
+
+     nano .env
+
+     Now fill in EVERY line that has <<CHANGE_ME...>>:
+       - API_HOST_PORT -> the <API_PORT> you chose in PART 3. If 8000 was free,
+         leave it as 8000. If you picked e.g. 8200, set API_HOST_PORT=8200.
+         (Remember: you must use this SAME number in the Nginx config in PART 10.)
+       - POSTGRES_PASSWORD  -> the db password you generated.
+       - DATABASE_URL and DATABASE_URL_SYNC -> put that SAME db password in
+         BOTH urls (after "seo_user:" and before "@postgres").
+       - JWT_SECRET, ADMIN_JWT_SECRET, ADMIN_TOTP_ENC_KEY -> the generated values.
+       - All API keys (OpenAI, Gemini, Perplexity, Tavily, DataForSEO, Brevo).
+       - Google OAuth: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET (redirect URI is
+         already set to https://opsyra.in/api/v1/gsc/callback — leave it).
+       - Razorpay LIVE keys + the 7 LIVE plan ids + webhook secret (PART 11).
+       - VAPID keys -> leave the <<CHANGE_ME>> placeholders FOR NOW; we generate
+         them in PART 7 and come back to paste them.
+
+     Double-check these are exactly right (they must be the live values):
+       APP_ENV=production
+       DEBUG=false
+       APP_PUBLIC_URL=https://opsyra.in
+       GOOGLE_REDIRECT_URI=https://opsyra.in/api/v1/gsc/callback
+
+     Save and exit nano:  press Ctrl+O, then Enter, then Ctrl+X.
+
+   NOTE: Leaving an optional key blank is OK — the app degrades gracefully
+   (e.g. blank BREVO_API_KEY just means emails are logged, not sent; blank
+   VAPID means push is off). But the DB password, JWT secrets and OpenAI key
+   are NOT optional.
+
+
+###############################################################################
+# PART 6 — BUILD & START THE BACKEND (Docker)
+###############################################################################
+# This builds the Python image (installs deps + a headless Chromium for
+# crawling) and starts Postgres, Redis, API, Worker and Beat. The first build
+# downloads Chromium and can take 10-15 minutes — that is normal.
+
+6.1  From the project folder:
+
+     cd /opt/opsyra
+     docker compose -f docker-compose.prod.yml up -d --build
+
+6.2  Watch it come up:
+
+     docker compose -f docker-compose.prod.yml ps
+
+     All services should show "Up" (postgres/redis show "healthy").
+
+6.3  Check the API created its database tables (the API auto-creates all tables
+     on first start, and Postgres auto-enables the pgvector extension):
+
+     docker compose -f docker-compose.prod.yml logs api | tail -n 30
+
+     Look for:  "Database tables ready"  and  "Starting SEO-OS API env=production".
+
+6.4  Quick health check (from the server itself). Use the API_HOST_PORT you set
+     (8000 if you kept the default):
+
+     curl http://127.0.0.1:8000/health
+     # if you chose a different port, e.g. 8200:  curl http://127.0.0.1:8200/health
+
+     You should get a small JSON response (status ok). If you do, the backend
+     is alive.
+
+     Also confirm you did NOT disturb app.cricfight.in's backend — open it in a
+     browser and check it still responds.
+
+   (You do NOT need to run "alembic upgrade" — the app builds the full schema
+    itself on startup. Alembic migrations are only needed if you later make
+    schema changes and prefer migrations over auto-create.)
+
+
+###############################################################################
+# PART 7 — GENERATE VAPID PUSH KEYS, THEN RESTART
+###############################################################################
+# These power the "your analysis is ready" browser notifications.
+
+7.1  Generate a fresh keypair (prints 3 lines):
+
+     docker compose -f docker-compose.prod.yml run --rm --no-deps api \
+       python scripts/gen_vapid_keys.py
+
+7.2  Copy the printed VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY values into .env:
+
+     nano .env
+     # paste them over the VAPID placeholders, keep VAPID_SUBJECT as the mailto.
+     # Ctrl+O, Enter, Ctrl+X to save.
+
+7.3  If you still needed the ADMIN_TOTP_ENC_KEY (from 5.2) and didn't set it,
+     generate it now and put it in .env the same way:
+
+     docker compose -f docker-compose.prod.yml run --rm --no-deps api \
+       python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+
+7.4  Apply the new env values by recreating the containers:
+
+     docker compose -f docker-compose.prod.yml up -d
+
+
+###############################################################################
+# PART 8 — CREATE YOUR ADMIN PANEL ACCOUNT
+###############################################################################
+# This is the ONLY way to make an admin (there is no public signup for admins).
+# It prints a QR code (scan with Google/Microsoft Authenticator) and 10 backup
+# codes shown ONCE. Save the backup codes somewhere safe.
+
+8.1  Run the seeding script (replace email + a LONG password):
+
+     docker compose -f docker-compose.prod.yml run --rm \
+       -e ADMIN_EMAIL='nikhil@opsyra.in' \
+       -e ADMIN_PASSWORD='Nikhil^@987123' \
+       api python scripts/seed_admin.py
+
+8.2  Scan the ASCII QR code with your Authenticator app.
+8.3  WRITE DOWN the 10 backup codes it prints. Store them safely.
+
+     (If you ever need to reset the admin, add "--reset" at the end of the
+      command above.)
+
+
+###############################################################################
+# PART 9 — BUILD THE FRONTEND & PUT IT WHERE NGINX CAN SERVE IT
+###############################################################################
+# The frontend talks to the backend using relative "/api" paths, so there is
+# NO build-time URL to configure — Nginx routes /api to the backend for us.
+
+9.1  Build it:
+
+     cd /opt/opsyra/Frontend/AI-SEO-OS
+     npm install
+     npm run build
+
+     This creates a "dist" folder (the finished static website).
+
+9.2  Create the web root and copy the build there:
+
+     mkdir -p /var/www/opsyra
+     rm -rf /var/www/opsyra/dist
+     cp -r /opt/opsyra/Frontend/AI-SEO-OS/dist /var/www/opsyra/dist
+
+   (Whenever you change frontend code, repeat 9.1 and 9.2 to redeploy it.)
+
+
+###############################################################################
+# PART 10 — CONFIGURE NGINX + TURN ON HTTPS  (ADDITIVE — won't touch other sites)
+###############################################################################
+# We ONLY add a new "opsyra.in" site. We do NOT remove or edit the cricfight or
+# eazelead configs.
+
+10.1  First, LOOK at what is already configured, so you can recognise (and avoid)
+      the other sites' files:
+
+      ls -l /etc/nginx/sites-available/
+      ls -l /etc/nginx/sites-enabled/
+
+      You should see entries for your existing sites (cricfight / eazelead).
+      LEAVE THOSE ALONE. Confirm there is no existing "opsyra.in" file that
+      would clash:
+
+      ls -l /etc/nginx/sites-enabled/ | grep -i opsyra || echo "no opsyra site yet — good"
+
+10.2  Install OUR opsyra site config (a brand-new file — it does not overwrite
+      anything belonging to the other sites):
+
+      cp /opt/opsyra/deploy/nginx-opsyra.conf /etc/nginx/sites-available/opsyra.in
+
+10.2b IF you chose a non-default API port in PART 3 (anything other than 8000),
+      update the proxy target so Nginx talks to the right backend port. Replace
+      8200 below with YOUR port:
+
+      sed -i 's#proxy_pass http://127.0.0.1:8000#proxy_pass http://127.0.0.1:8200#' \
+        /etc/nginx/sites-available/opsyra.in
+
+      (There are two proxy_pass lines — this updates both. If you kept 8000,
+       SKIP this step.) Sanity check it points where you expect:
+
+      grep proxy_pass /etc/nginx/sites-available/opsyra.in
+
+10.3  Enable ONLY the opsyra site (do NOT remove anything else):
+
+      ln -sf /etc/nginx/sites-available/opsyra.in /etc/nginx/sites-enabled/opsyra.in
+
+      IMPORTANT: Do NOT run "rm default" or remove any other symlink here. If a
+      "default" site exists and is harmless, leaving it is fine. Removing other
+      links risks taking down cricfight/eazelead.
+
+10.4  Test the FULL Nginx config (this validates ALL sites together), then
+      reload gracefully:
+
+      nginx -t
+
+      - If it says "syntax is ok / test is successful": proceed.
+      - If it reports an ERROR: do NOT reload. Read the error, fix the opsyra.in
+        file (the other files were working, so the problem is almost certainly
+        in the new one), and re-run "nginx -t". Only reload once it passes.
+
+      systemctl reload nginx     # graceful: existing sites keep serving
+
+10.5  Confirm NOTHING broke for the other sites — open them in a browser:
+        https://cricfight...   (your live domain)
+        https://eazelead...    (your live domain)
+      Both must still load normally. Then check opsyra over plain HTTP:
+        http://opsyra.in  should now show your React site.
+      (DNS must have propagated — check: ping opsyra.in -> should show <VPS_IP>.
+       If opsyra shows another site or an error, DNS isn't ready yet; wait.)
+
+10.6  Get a free HTTPS certificate from Let's Encrypt for OPSYRA ONLY. Passing
+      just the two -d flags means Certbot edits ONLY the opsyra.in server block
+      and never touches the certificates of cricfight/eazelead:
+
+      certbot --nginx -d opsyra.in -d www.opsyra.in
+
+      - Enter an email for renewal reminders.
+      - Agree to the terms.
+      - When asked about redirecting HTTP to HTTPS, choose: Redirect (option 2).
+
+      After it finishes, run "nginx -t" once more, then "systemctl reload nginx",
+      and RE-CHECK the other two sites still load (10.5). Certbot's auto-renew
+      timer is shared and already running, so the other sites' renewals are
+      unaffected.
+
+10.7  Verify auto-renewal is scheduled (certs last 90 days):
+
+      systemctl status certbot.timer --no-pager
+
+      Now open https://opsyra.in — you should see your site with a padlock,
+      and cricfight + eazelead should be exactly as before. 🎉
+
+
+###############################################################################
+# PART 11 — WIRE UP THE EXTERNAL DASHBOARDS (Google, Razorpay, Brevo)
+###############################################################################
+# The app code is live, but these 3 services each need their settings updated
+# to point at your real domain. Skip Google/Razorpay only if you are not using
+# those features yet.
+
+----- 11A. Google Search Console OAuth -----
+11A.1  Go to Google Cloud Console -> APIs & Services -> Credentials.
+11A.2  Open your OAuth 2.0 Client ID.
+11A.3  Under "Authorized redirect URIs", add EXACTLY:
+         https://opsyra.in/api/v1/gsc/callback
+11A.4  Under "Authorized JavaScript origins", add:
+         https://opsyra.in
+11A.5  Save. (This MUST match GOOGLE_REDIRECT_URI in your .env, which it does.)
+11A.6  Make sure that same client id/secret are the ones in your .env.
+
+----- 11B. Razorpay (LIVE payments) -----
+11B.1  In the Razorpay Dashboard, switch from Test Mode to LIVE Mode (top
+       toggle). Complete KYC if you haven't — live mode requires it.
+11B.2  Settings -> API Keys -> generate LIVE keys (rzp_live_...). Put the key id
+       and secret into .env (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET).
+11B.3  Subscriptions -> Plans -> create your LIVE plans. You need these 7:
+         starter monthly, starter annual,
+         pro (shown as "Growth") monthly, pro annual,
+         agency (shown as "PRO") monthly, agency annual,
+         audit monthly.
+       IMPORTANT — GST: plan amounts must be GST-INCLUSIVE (base x 1.18).
+       Reference gross amounts (from your settings notes):
+         audit          1769 /mo
+         starter        4129 /mo   | annual 39634 /yr
+         pro (Growth)  10029 /mo   | annual 96274 /yr
+       Copy each plan id into the matching RAZORPAY_PLAN_* line in .env.
+       (Agency/"PRO" is custom-priced and sold via contact form — its plan ids
+        are optional.)
+11B.4  Settings -> Webhooks -> Add New Webhook:
+         URL:    https://opsyra.in/api/v1/billing/webhook
+         Secret: make up a strong secret, and paste the SAME value into
+                 RAZORPAY_WEBHOOK_SECRET in .env.
+         Active events: subscription.* and payment.* (at minimum
+                        subscription.activated, subscription.charged,
+                        subscription.cancelled, payment.captured).
+11B.5  Set RAZORPAY_MODE=live in .env.
+
+----- 11C. Brevo email (support@opsyra.in) -----
+11C.1  In Brevo: Senders, Domains & Dedicated IPs -> Domains -> authenticate
+       "opsyra.in" (add the SPF/DKIM/DMARC DNS records they give you into
+       Hostinger's DNS zone for opsyra.in). This lets your mail actually deliver.
+11C.2  Verify the sender support@opsyra.in.
+11C.3  Make sure BREVO_API_KEY in .env is a valid live key.
+
+----- 11D. Apply all these .env changes -----
+      After editing .env for 11A/11B/11C:
+
+      cd /opt/opsyra
+      docker compose -f docker-compose.prod.yml up -d
+
+
+###############################################################################
+# PART 12 — FINAL SMOKE TEST (prove it really works)
+###############################################################################
+Do these in a browser as a real user:
+
+  [ ] cricfight, eazelead AND app.cricfight.in (incl. its backend) STILL work
+      normally (you didn't break them).
+  [ ] https://opsyra.in loads with a padlock (HTTPS).
+  [ ] The landing page and pricing page render.
+  [ ] Sign up with a real business email -> you receive the OTP email (Brevo).
+  [ ] Complete signup -> you can reach the dashboard.
+  [ ] Submit a website -> the onboarding loader runs and the pipeline completes
+      (crawl -> analyze -> strategy). Watch the worker do its job:
+          docker compose -f docker-compose.prod.yml logs -f worker
+      (Ctrl+C to stop watching — it does NOT stop the worker.)
+  [ ] A free AI-Visibility run appears for the new account.
+  [ ] Do a test paid checkout in Razorpay LIVE (use a real card / small plan),
+      confirm the account flips to "active". Check the webhook delivered:
+      Razorpay Dashboard -> Webhooks -> recent deliveries should be 200 OK.
+  [ ] Admin login at the admin URL works with your password + Authenticator code.
+
+If all boxes pass — YOU ARE LIVE. 🚀
+
+
+###############################################################################
+# PART 13 — DAY-2 OPERATIONS (the commands you'll use forever)
+###############################################################################
+All from:  cd /opt/opsyra
+
+-- See status of everything:
+   docker compose -f docker-compose.prod.yml ps
+
+-- Tail logs (live) for a service (api | worker | beat | postgres | redis):
+   docker compose -f docker-compose.prod.yml logs -f api
+   docker compose -f docker-compose.prod.yml logs -f worker
+
+-- Restart one service (e.g. after editing .env):
+   docker compose -f docker-compose.prod.yml restart api
+
+-- Stop / start everything:
+   docker compose -f docker-compose.prod.yml down
+   docker compose -f docker-compose.prod.yml up -d
+
+-- IMPORTANT: the worker does NOT auto-reload code in production. After ANY
+   change to backend Python code you must rebuild + restart:
+   (see "Deploy an update" below.)
+
+----- Deploy a backend update -----
+   cd /opt/opsyra
+   git pull
+   docker compose -f docker-compose.prod.yml up -d --build
+   # (rebuilds the image and restarts api/worker/beat with the new code)
+
+----- Deploy a frontend update -----
+   cd /opt/opsyra/Frontend/AI-SEO-OS
+   git pull            # if you only pulled at repo root, this is already done
+   npm install
+   npm run build
+   rm -rf /var/www/opsyra/dist
+   cp -r dist /var/www/opsyra/dist
+   # no nginx reload needed for static files, but it doesn't hurt:
+   systemctl reload nginx
+
+----- Back up the database (do this regularly!) -----
+   docker compose -f docker-compose.prod.yml exec postgres \
+     pg_dump -U seo_user seo_os > /opt/opsyra-backup-$(date +%F).sql
+
+   To restore into a fresh DB:
+   cat /opt/opsyra-backup-YYYY-MM-DD.sql | \
+     docker compose -f docker-compose.prod.yml exec -T postgres \
+     psql -U seo_user -d seo_os
+
+   (Tip: schedule the backup with cron, and copy the .sql off the server.)
+
+----- Renew HTTPS (automatic, but to test manually) -----
+   certbot renew --dry-run
+
+
+###############################################################################
+# PART 14 — TROUBLESHOOTING
+###############################################################################
+
+PROBLEM: opsyra.in shows the WRONG site (e.g. cricfight) or "Welcome to nginx".
+  - DNS not propagated yet (ping opsyra.in must show <VPS_IP>), OR
+  - the opsyra.in server block isn't enabled / nginx not reloaded
+    (re-check PART 10.3-10.4: the symlink exists and "nginx -t" passed), OR
+  - /var/www/opsyra/dist is empty (re-do PART 9).
+  Note: if another site is set as "default_server", a request for an
+  unconfigured/not-yet-DNS'd domain falls through to it — that's just DNS, not
+  a broken config.
+
+PROBLEM: I ran "nginx -t" and it failed / a site went down.
+  - The error names a file + line. It's almost certainly in your NEW opsyra.in
+    file (the others were already working). Fix it and re-test BEFORE reloading.
+  - If you already reloaded with a bad config: fix opsyra.in (or temporarily
+    disable it with: rm /etc/nginx/sites-enabled/opsyra.in), then
+    "nginx -t && systemctl reload nginx" to bring the other sites back.
+
+PROBLEM: opsyra's api container won't start / "port is already allocated".
+  - That host port is taken (very likely by app.cricfight.in's backend). Pick a
+    free port: ss -ltnp  -> choose one not listed. Set API_HOST_PORT=<port> in
+    .env, update BOTH proxy_pass lines in the Nginx config to the same port
+    (PART 10.2b), then:
+      docker compose -f docker-compose.prod.yml up -d
+      nginx -t && systemctl reload nginx
+
+PROBLEM: opsyra /api works but app.cricfight.in's backend stopped responding.
+  - You likely pointed opsyra at cricfight's port, or both bound the same port.
+    Confirm opsyra uses its OWN unique port (API_HOST_PORT in .env) and that
+    Nginx proxy_pass for opsyra matches THAT port (not cricfight's). They must
+    be different numbers.
+
+PROBLEM: Site loads but every /api call fails (500/502).
+  - Backend down? docker compose -f docker-compose.prod.yml ps
+  - Check api logs: docker compose -f docker-compose.prod.yml logs api
+  - Often a bad .env value (DB password mismatch between POSTGRES_PASSWORD and
+    the DATABASE_URL lines). Fix .env, then "up -d".
+
+PROBLEM: 502 Bad Gateway from Nginx.
+  - Nginx can't reach the backend. Either the api container isn't "Up", or the
+    Nginx proxy_pass port doesn't match API_HOST_PORT in .env. Verify:
+      docker compose -f docker-compose.prod.yml ps      (api is Up?)
+      grep proxy_pass /etc/nginx/sites-available/opsyra.in   (right port?)
+      curl http://127.0.0.1:<API_PORT>/health            (backend answers?)
+
+PROBLEM: Crawls hang or the worker keeps dying / server gets slow.
+  - Memory pressure. Confirm swap is on (free -h). Lower concurrency: in
+    docker-compose.prod.yml the worker uses --concurrency=2; keep it at 2 on
+    8 GB. Also MAX_CONCURRENT_CRAWLS=3 in .env is a sane ceiling.
+
+PROBLEM: Emails not arriving.
+  - BREVO_API_KEY missing/invalid, or the opsyra.in domain isn't authenticated
+    in Brevo (PART 11C). Until then mail is only logged, not sent.
+
+PROBLEM: Razorpay payment succeeds but account stays "pending".
+  - Webhook misconfigured. URL must be exactly
+    https://opsyra.in/api/v1/billing/webhook and RAZORPAY_WEBHOOK_SECRET in
+    .env must match the secret set in the Razorpay webhook. Check delivery
+    logs in the Razorpay dashboard.
+
+PROBLEM: Google Search Console "redirect_uri_mismatch".
+  - The redirect URI in Google Cloud Console must EXACTLY equal
+    https://opsyra.in/api/v1/gsc/callback (PART 11A) and GOOGLE_REDIRECT_URI
+    in .env.
+
+To see what's eating RAM/CPU:
+   docker stats
+   (Ctrl+C to exit.)
+
+
+###############################################################################
+# PART 15 — ONE-PAGE CHEAT SHEET
+###############################################################################
+Project folder (server):   /opt/opsyra
+Web root (frontend):       /var/www/opsyra/dist
+Env file (secrets):        /opt/opsyra/.env
+Nginx site config:         /etc/nginx/sites-available/opsyra.in
+Compose file:              docker-compose.prod.yml
+
+Start all:    docker compose -f docker-compose.prod.yml up -d --build
+Stop all:     docker compose -f docker-compose.prod.yml down
+Status:       docker compose -f docker-compose.prod.yml ps
+Logs:         docker compose -f docker-compose.prod.yml logs -f <service>
+Backend deploy: git pull && docker compose -f docker-compose.prod.yml up -d --build
+Frontend deploy: (in Frontend/AI-SEO-OS) npm install && npm run build &&
+                 rm -rf /var/www/opsyra/dist && cp -r dist /var/www/opsyra/dist
+Backup DB:    docker compose -f docker-compose.prod.yml exec postgres \
+                pg_dump -U seo_user seo_os > backup.sql
+
+===============================================================================
+ORDER OF OPERATIONS RECAP (if you just want the checklist):
+  1. DNS A records -> VPS IP                         (PART 1)
+  2. SSH in, update, timezone, swap, firewall        (PART 2)
+  3. Install Docker, Node, Nginx, Certbot            (PART 3)
+  4. Push code to GitHub, clone to /opt/opsyra       (PART 4)
+  5. cp .env.production.example .env  + fill secrets (PART 5)
+  6. docker compose -f docker-compose.prod.yml up -d --build  (PART 6)
+  7. Generate VAPID keys -> .env -> up -d            (PART 7)
+  8. Seed admin account                              (PART 8)
+  9. npm run build -> copy dist to /var/www/opsyra   (PART 9)
+ 10. Nginx config + certbot HTTPS                    (PART 10)
+ 11. Google + Razorpay + Brevo dashboards            (PART 11)
+ 12. Smoke test                                      (PART 12)
+===============================================================================

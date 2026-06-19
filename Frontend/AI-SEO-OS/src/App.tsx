@@ -13,6 +13,9 @@ import AdminWebsitePage from './pages/admin/AdminWebsitePage';
 import GscCallbackPage from './pages/GscCallbackPage';
 import PricingPage from './pages/PricingPage';
 import ContactPage from './pages/ContactPage';
+import TermsPage from './pages/legal/TermsPage';
+import PrivacyPolicyPage from './pages/legal/PrivacyPolicyPage';
+import RefundPolicyPage from './pages/legal/RefundPolicyPage';
 import { ScreenshotGuard } from './components/ScreenshotGuard';
 import { DevToolsGuard } from './components/DevToolsGuard';
 import { PromoBanner } from './components/PromoBanner';
@@ -55,6 +58,9 @@ function AppRoutes() {
       <Route path="/aeo-geo"  element={<AeoGeoPage />} />
       <Route path="/pricing"  element={<PricingPage />} />
       <Route path="/contact"  element={<ContactPage />} />
+      <Route path="/terms"          element={<TermsPage />} />
+      <Route path="/privacy"        element={<PrivacyPolicyPage />} />
+      <Route path="/refund-policy"  element={<RefundPolicyPage />} />
       {/* Only an ACTIVE (paid) account skips the auth page; pending-payment users
           stay on /auth to complete checkout. */}
       <Route path="/auth"     element={isAuthenticated && isActive ? <Navigate to="/dashboard" replace /> : <AuthPage />} />
