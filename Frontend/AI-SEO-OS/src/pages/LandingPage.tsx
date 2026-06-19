@@ -1122,6 +1122,7 @@ function Footer() {
               <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>COMPANY</div>
               <div className="lx-foot-link" onClick={() => navigate('/pricing')}>Pricing</div>
               <div className="lx-foot-link" onClick={() => navigate('/contact')}>Contact</div>
+              <a className="lx-foot-link" href="https://www.linkedin.com/company/opsyra/" target="_blank" rel="noopener noreferrer" style={{ display: 'block', textDecoration: 'none' }}>LinkedIn</a>
               <a className="lx-foot-link" href="mailto:support@opsyra.in" style={{ display: 'block', textDecoration: 'none' }}>support@opsyra.in</a>
             </div>
           </div>
