@@ -6,6 +6,10 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        # Ignore env vars that aren't fields here (e.g. API_HOST_PORT,
+        # POSTGRES_USER/PASSWORD/DB are consumed by docker-compose, not the app).
+        # Without this, pydantic-settings rejects them with "extra_forbidden".
+        extra="ignore",
         # Allow fields named model_* (model_premium, etc.) without colliding with
         # Pydantic v2's protected "model_" namespace.
         protected_namespaces=(),
