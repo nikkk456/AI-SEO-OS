@@ -1,0 +1,116 @@
+# =============================================================================
+# PRODUCTION docker-compose for OPSYRA (opsyra.in)
+# =============================================================================
+# Differences from the dev docker-compose.yml:
+#   - No source code volume mount (code is baked into the image -> stable).
+#   - No --reload / no watchmedo auto-restart (those are dev-only).
+#   - Postgres / Redis are NOT exposed to the public internet (no host ports).
+#   - API is bound to 127.0.0.1 only; Nginx (on the host) is the public door.
+#   - pgAdmin is removed (do not expose a DB admin UI on a live box).
+#   - Every service has restart: unless-stopped so it survives reboots/crashes.
+#
+# Run with:
+#   docker compose -f docker-compose.prod.yml up -d --build
+# =============================================================================
+# MULTI-APP SAFETY (this VPS also runs app.cricfight.in's backend):
+#   - "name: opsyra" pins the Compose project name, so EVERY container, volume
+#     and network is prefixed "opsyra_" / "opsyra-". It can never collide with
+#     cricfight's containers/volumes/networks even if they share names.
+#   - The API's PUBLIC (host-side) port is configurable via API_HOST_PORT in
+#     .env. If cricfight's backend already uses 8000, set a free port (e.g.
+#     8200) in .env AND in the Nginx proxy_pass — see the guide. The container
+#     still listens on 8000 internally; only the host binding changes.
+#   - Postgres/Redis are NOT published to the host at all, so they cannot clash
+#     with any DB/Redis cricfight runs on 5432/6379.
+# =============================================================================
+
+name: opsyra
+
+services:
+  api:
+    build: .
+    command: uvicorn apps.api.main:app --host 0.0.0.0 --port 8000 --workers 2
+    environment:
+      - PYTHONPATH=/app
+    ports:
+      # Only localhost -> Nginx reverse-proxies this. Not reachable from outside.
+      # Host port = API_HOST_PORT from .env (default 8000). Change it if 8000 is
+      # already taken by cricfight's backend, and match it in the Nginx config.
+      - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build: .
+    # Production worker: plain celery, no auto-reload. concurrency=2 is tuned for
+    # a 2 vCPU / 8 GB box because each concurrent crawl can spin up a headless
+    # Chromium (Playwright) that eats 300-500 MB. Raise only if you add RAM.
+    command: >
+      celery -A apps.worker.celery_app worker --loglevel=info
+      --queues=crawl,extraction,classification,analysis,authority,gaps,links,strategy
+      --concurrency=2
+      -I apps.worker.tasks.crawl,apps.worker.tasks.recrawl,apps.worker.tasks.analyze,apps.worker.tasks.authority,apps.worker.tasks.gaps,apps.worker.tasks.links,apps.worker.tasks.strategy,apps.worker.tasks.planning,apps.worker.tasks.gsc_sync,apps.worker.tasks.draft_generation,apps.worker.tasks.article_performance,apps.worker.tasks.page_restructure,apps.worker.tasks.ai_visibility,apps.worker.tasks.billing_reconcile
+    environment:
+      - PYTHONPATH=/app
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  beat:
+    build: .
+    command: celery -A apps.worker.celery_app beat --loglevel=info --schedule=/beat/celerybeat-schedule
+    environment:
+      - PYTHONPATH=/app
+    env_file:
+      - .env
+    volumes:
+      - beat_data:/beat
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-seo_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-seo_os}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/01-init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-seo_user} -d ${POSTGRES_DB:-seo_os}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  beat_data:
