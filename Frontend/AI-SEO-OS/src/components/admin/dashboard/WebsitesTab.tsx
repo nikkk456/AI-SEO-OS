@@ -16,8 +16,8 @@ const TIER_META: Record<AdminTier, { label: string; bg: string; border: string; 
   free:    { label: 'Free',    bg: 'var(--surface-mute)',        border: 'var(--surface-border)',        text: 'var(--text-muted)' },
   audit:   { label: 'Audit',   bg: 'var(--accent-info-bg)',      border: 'var(--accent-info-border)',    text: 'var(--accent-info-text)' },
   starter: { label: 'Starter', bg: 'var(--accent-teal-bg)',      border: 'var(--accent-teal-border)',    text: 'var(--accent-teal-text)' },
-  pro:     { label: 'Pro',     bg: 'var(--shell-green-soft)',    border: 'var(--accent-success-border)', text: 'var(--shell-green)' },
-  agency:  { label: 'Agency',  bg: 'var(--accent-ai-bg)',        border: 'var(--accent-ai-border)',      text: 'var(--accent-ai-text)' },
+  pro:     { label: 'Growth',  bg: 'var(--shell-green-soft)',    border: 'var(--accent-success-border)', text: 'var(--shell-green)' },
+  agency:  { label: 'PRO',     bg: 'var(--accent-ai-bg)',        border: 'var(--accent-ai-border)',      text: 'var(--accent-ai-text)' },
 };
 
 const TIER_ORDER: AdminTier[] = ['free', 'audit', 'starter', 'pro', 'agency'];

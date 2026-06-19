@@ -14,7 +14,7 @@
  */
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { PLAN_TIERS, type PlanTierInfo } from '../../lib/plans';
+import { PLAN_TIERS, gstAmount, grossWithGst, type PlanTierInfo } from '../../lib/plans';
 import {
   requestSignupOtp, validateCoupon, applyCouponToPrice,
   type PlanTier, type BillingPeriod, type RegisterRequest, type CouponResult,
@@ -86,11 +86,19 @@ function planMonthly(tier: PlanTierInfo, billing: BillingPeriod): number {
   return billing === 'monthly' ? tier.monthly : tier.annual;
 }
 
+/** Self-serve plans only — custom-priced tiers (PRO/agency) are sold via the
+ *  contact form, not Razorpay checkout, so they're not selectable at signup. */
+const SELECTABLE_PLANS = PLAN_TIERS.filter(t => !t.contactSales);
+
 export function RegisterFlow({
   initialPlan, initialBilling, initialCoupon, loading, loadingLabel, error, onSubmit, onSwitchToLogin,
 }: RegisterFlowProps) {
   const [step, setStep] = useState<'plan' | 'details' | 'verify'>('plan');
-  const [plan, setPlan] = useState<PlanTier>(initialPlan);
+  // A custom-priced tier can't be bought self-serve — fall back to the suggested plan.
+  const initialSelectable = SELECTABLE_PLANS.some(t => t.id === initialPlan)
+    ? initialPlan
+    : (SELECTABLE_PLANS.find(t => t.featured)?.id ?? SELECTABLE_PLANS[0].id);
+  const [plan, setPlan] = useState<PlanTier>(initialSelectable);
   const [billing, setBilling] = useState<BillingPeriod>(initialBilling);
 
   const [company, setCompany] = useState('');
@@ -107,7 +115,7 @@ export function RegisterFlow({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
-  const selected = PLAN_TIERS.find(t => t.id === plan) ?? PLAN_TIERS[0];
+  const selected = SELECTABLE_PLANS.find(t => t.id === plan) ?? SELECTABLE_PLANS[0];
 
   const applyCoupon = async () => {
     const code = couponInput.trim();
@@ -185,7 +193,7 @@ export function RegisterFlow({
           </div>
 
           <div className="rx-plans">
-            {PLAN_TIERS.map(tier => {
+            {SELECTABLE_PLANS.map(tier => {
               const sel = tier.id === plan;
               const perMonth = planMonthly(tier, billing);
               return (
@@ -205,7 +213,7 @@ export function RegisterFlow({
                       </span>
                       <span style={{ textAlign: 'right' }}>
                         <span className="rx-plan-price">{inr(perMonth)}</span>
-                        <span className="rx-plan-per">/mo</span>
+                        <span className="rx-plan-per">/mo + GST</span>
                       </span>
                     </span>
                     <span className="rx-plan-incl" style={{ display: 'block' }}>
@@ -261,6 +269,32 @@ export function RegisterFlow({
             </div>
             <button type="button" className="rx-change" onClick={() => setStep('plan')}>Change</button>
           </div>
+
+          {/* GST breakdown — the exact amount Razorpay will charge */}
+          {(() => {
+            const base = billing === 'monthly'
+              ? (coupon?.valid ? applyCouponToPrice(selected.monthly, coupon) : selected.monthly)
+              : selected.annualTotal;
+            const periodLabel = billing === 'monthly' ? '/mo' : ' billed yearly';
+            const row = (label: string, value: string, strong = false) => (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12,
+                fontSize: strong ? 13.5 : 12.5,
+                fontWeight: strong ? 800 : 500,
+                color: strong ? 'var(--shell-text-strong)' : 'var(--shell-text-muted)' }}>
+                <span>{label}</span><span>{value}</span>
+              </div>
+            );
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7, padding: '13px 15px',
+                borderRadius: 13, marginBottom: 14,
+                background: 'var(--ax-input-bg)', border: '1px solid var(--ax-input-border)' }}>
+                {row('Plan price (excl. tax)', `${inr(base)}${periodLabel}`)}
+                {row('GST (18%)', `+ ${inr(gstAmount(base))}`)}
+                <div style={{ height: 1, background: 'var(--ax-input-border)', margin: '2px 0' }} />
+                {row('Total payable', `${inr(grossWithGst(base))}${periodLabel}`, true)}
+              </div>
+            );
+          })()}
 
           {/* Coupon */}
           {coupon?.valid ? (

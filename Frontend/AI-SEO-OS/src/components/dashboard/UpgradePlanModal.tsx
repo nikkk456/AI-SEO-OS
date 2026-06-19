@@ -12,8 +12,10 @@ import {
   createSubscription, openRazorpayCheckout, verifyPayment, getBillingStatus,
   validateCoupon, type BillingPeriod, type PlanTier,
 } from '../../lib/api';
-import { PLAN_TIERS, changeLabel, type PlanTierInfo } from '../../lib/plans';
+import { PLAN_TIERS, changeLabel, gstAmount, grossWithGst, type PlanTierInfo } from '../../lib/plans';
 import { Check, X, Sparkles, ArrowRight, Tag } from 'lucide-react';
+
+const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
 interface Props {
   companyName: string;
@@ -32,6 +34,9 @@ export function UpgradePlanModal({
   const [busyTier, setBusyTier] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [doneTier, setDoneTier] = useState<PlanTierInfo | null>(null);
+  // Tier the user picked but hasn't paid for yet — shows the GST breakdown to
+  // confirm before opening Razorpay checkout.
+  const [confirmTier, setConfirmTier] = useState<PlanTierInfo | null>(null);
 
   // Renewal date + the period the current plan is billed on (defaults the toggle).
   const [currentPeriod, setCurrentPeriod] = useState<BillingPeriod | null>(null);
@@ -61,7 +66,18 @@ export function UpgradePlanModal({
     return () => document.removeEventListener('keydown', onKey);
   }, [busyTier, onClose]);
 
-  const handleSelect = async (tier: PlanTierInfo) => {
+  // Custom-priced tiers (PRO/agency) are sold via the contact form, not checkout.
+  const openContactSales = () => window.open('/contact', '_blank', 'noopener');
+
+  // Step 1 of selecting a tier — custom tiers go to sales; everything else shows
+  // the GST breakdown to confirm before any payment.
+  const onPickTier = (tier: PlanTierInfo) => {
+    setError(null);
+    if (tier.contactSales) { openContactSales(); return; }
+    setConfirmTier(tier);
+  };
+
+  const proceedCheckout = async (tier: PlanTierInfo) => {
     setError(null);
     setBusyTier(tier.id);
     try {
@@ -77,6 +93,7 @@ export function UpgradePlanModal({
           try {
             await verifyPayment(vr);
             onUpgraded();          // parent refreshes the user in the background
+            setConfirmTier(null);
             setDoneTier(tier);     // show the success panel
           } catch (e) {
             setError(e instanceof Error ? e.message : 'Payment verification failed');
@@ -155,6 +172,16 @@ export function UpgradePlanModal({
 
         {doneTier ? (
           <SuccessPanel tier={doneTier} onClose={onClose} />
+        ) : confirmTier ? (
+          <ConfirmPanel
+            tier={confirmTier}
+            billing={confirmTier.monthlyOnly ? 'monthly' : billing}
+            couponCode={couponCode}
+            busy={busyTier === confirmTier.id}
+            error={error}
+            onBack={() => { if (!busyTier) { setConfirmTier(null); setError(null); } }}
+            onPay={() => proceedCheckout(confirmTier)}
+          />
         ) : (
           <>
             {/* Header */}
@@ -184,7 +211,7 @@ export function UpgradePlanModal({
                 </span>
               ) : (
                 <span style={{ fontSize: 13, color: 'var(--text-default)' }}>
-                  Current plan: <strong style={{ color: 'var(--text-strong)', textTransform: 'capitalize' }}>{currentTier}</strong>
+                  Current plan: <strong style={{ color: 'var(--text-strong)' }}>{PLAN_TIERS.find(t => t.id === currentTier)?.name ?? currentTier}</strong>
                   {currentPeriod ? ` · billed ${currentPeriod}` : ''}
                   {isActive && renewDateLabel ? ` · renews ${renewDateLabel}` : ''}
                   {subscriptionStatus === 'past_due' && (
@@ -287,7 +314,9 @@ export function UpgradePlanModal({
                   && (currentPeriod === null || currentPeriod === billing);
                 const busy = busyTier === tier.id;
                 const anyBusy = busyTier !== null;
-                const label = isCurrent ? 'Current plan' : changeLabel(currentTier, tier);
+                const label = isCurrent
+                  ? 'Current plan'
+                  : tier.contactSales ? 'Contact sales' : changeLabel(currentTier, tier);
                 const effectiveBilling: BillingPeriod = tier.monthlyOnly ? 'monthly' : billing;
                 const price = effectiveBilling === 'monthly' ? tier.monthly : tier.annual;
                 return (
@@ -319,15 +348,28 @@ export function UpgradePlanModal({
                       {tier.tagline}
                     </div>
                     <div style={{ marginBottom: 14 }}>
-                      <span style={{ fontSize: 30, fontWeight: 800, color: 'var(--text-strong)' }}>
-                        ₹{price.toLocaleString('en-IN')}
-                      </span>
-                      <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 4 }}>/mo</span>
-                      <div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 2 }}>
-                        {effectiveBilling === 'annual'
-                          ? `billed ₹${tier.annualTotal.toLocaleString('en-IN')}/yr`
-                          : tier.monthlyOnly ? 'billed monthly · 30-day access' : 'billed monthly'}
-                      </div>
+                      {tier.contactSales ? (
+                        <>
+                          <span style={{ fontSize: 30, fontWeight: 800, color: 'var(--text-strong)' }}>Custom</span>
+                          <div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 2 }}>
+                            tailored to your requirements
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <span style={{ fontSize: 30, fontWeight: 800, color: 'var(--text-strong)' }}>
+                            {inr(price)}
+                          </span>
+                          <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 4 }}>/mo + GST</span>
+                          <div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 2 }}>
+                            {effectiveBilling === 'annual'
+                              ? `billed ${inr(grossWithGst(tier.annualTotal))}/yr incl. GST`
+                              : tier.monthlyOnly
+                                ? `${inr(grossWithGst(price))}/mo incl. GST · 30-day access`
+                                : `${inr(grossWithGst(price))}/mo incl. GST`}
+                          </div>
+                        </>
+                      )}
                     </div>
 
                     <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 18px', flex: 1 }}>
@@ -343,7 +385,7 @@ export function UpgradePlanModal({
                     </ul>
 
                     <button
-                      onClick={() => handleSelect(tier)}
+                      onClick={() => onPickTier(tier)}
                       disabled={isCurrent || anyBusy}
                       style={{
                         width: '100%', padding: '10px 0', borderRadius: 9,
@@ -373,6 +415,114 @@ export function UpgradePlanModal({
             </div>
           </>
         )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// ConfirmPanel — GST breakdown shown before opening Razorpay checkout
+// ---------------------------------------------------------------------------
+
+function ConfirmPanel({
+  tier, billing, couponCode, busy, error, onBack, onPay,
+}: {
+  tier: PlanTierInfo;
+  billing: BillingPeriod;
+  couponCode: string | null;
+  busy: boolean;
+  error: string | null;
+  onBack: () => void;
+  onPay: () => void;
+}) {
+  // Amount actually billed this cycle (list price — any coupon is applied as a
+  // Razorpay offer at checkout, so the final charge may be lower).
+  const base = billing === 'monthly' ? tier.monthly : tier.annualTotal;
+  const periodLabel = billing === 'monthly' ? '/mo' : ' billed yearly';
+
+  const Row = ({ label, value, strong }: { label: string; value: string; strong?: boolean }) => (
+    <div style={{
+      display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12,
+      fontSize: strong ? 15 : 13.5, fontWeight: strong ? 800 : 500,
+      color: strong ? 'var(--text-strong)' : 'var(--text-muted)',
+    }}>
+      <span>{label}</span><span>{value}</span>
+    </div>
+  );
+
+  return (
+    <div style={{ padding: '4px 4px 8px' }}>
+      <div style={{ fontSize: 19, fontWeight: 700, color: 'var(--text-strong)', marginBottom: 4 }}>
+        Confirm your plan
+      </div>
+      <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 20 }}>
+        Review the total below. 18% GST is added to your plan price.
+      </div>
+
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16,
+        padding: '12px 14px', borderRadius: 12,
+        background: 'var(--accent-success-bg)', border: '1px solid var(--accent-success-border)',
+      }}>
+        <Sparkles size={14} style={{ color: 'var(--shell-green)' }} />
+        <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-strong)' }}>{tier.name}</span>
+        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+          · billed {billing}{tier.monthlyOnly ? ' · 30-day access' : ''}
+        </span>
+      </div>
+
+      <div style={{
+        display: 'flex', flexDirection: 'column', gap: 10, padding: '16px 18px',
+        borderRadius: 12, marginBottom: 16,
+        background: 'var(--surface-2)', border: '1px solid var(--surface-border)',
+      }}>
+        <Row label="Plan price (excl. tax)" value={`${inr(base)}${periodLabel}`} />
+        <Row label="GST (18%)" value={`+ ${inr(gstAmount(base))}`} />
+        <div style={{ height: 1, background: 'var(--surface-border)', margin: '2px 0' }} />
+        <Row label="Total payable" value={`${inr(grossWithGst(base))}${periodLabel}`} strong />
+      </div>
+
+      {couponCode && (
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 16 }}>
+          Coupon <strong style={{ color: 'var(--text-strong)' }}>{couponCode}</strong> will be applied at checkout — your final charge may be lower.
+        </div>
+      )}
+
+      {error && (
+        <div style={{
+          padding: '10px 14px', marginBottom: 16, borderRadius: 10, fontSize: 13,
+          background: 'var(--accent-danger-bg)', border: '1px solid var(--accent-danger-border)',
+          color: 'var(--accent-danger-text)',
+        }}>
+          {error}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: 10 }}>
+        <button
+          onClick={onBack}
+          disabled={busy}
+          style={{
+            flex: '0 0 auto', padding: '12px 20px', borderRadius: 10, fontSize: 13.5, fontWeight: 600,
+            cursor: busy ? 'default' : 'pointer', background: 'var(--surface-3)',
+            color: 'var(--text-strong)', border: '1px solid var(--surface-border)', opacity: busy ? 0.5 : 1,
+          }}
+        >
+          Back
+        </button>
+        <button
+          onClick={onPay}
+          disabled={busy}
+          style={{
+            flex: 1, padding: '12px 0', borderRadius: 10, fontSize: 13.5, fontWeight: 700,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+            cursor: busy ? 'default' : 'pointer', border: 'none',
+            background: 'var(--shell-green)', color: 'var(--on-green)',
+          }}
+        >
+          {busy ? 'Opening checkout…' : `Pay ${inr(grossWithGst(base))}`}
+          {!busy && <ArrowRight size={15} strokeWidth={2.5} />}
+        </button>
       </div>
     </div>
   );

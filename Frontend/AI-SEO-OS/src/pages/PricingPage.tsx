@@ -3,8 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { shellTheme as T } from '../components/shell';
 import { SHARED_CSS, SectionTag, PageNav, PageFooter } from './_shared';
 import { Reveal, REVEAL_CSS } from '../lib/anim';
-import { PLAN_TIERS } from '../lib/plans';
+import { PLAN_TIERS, grossWithGst } from '../lib/plans';
 import { Check, Minus, ChevronDown, ArrowRight, Lock, BarChart2 } from 'lucide-react';
+
+/** Display ₹ amount in the Indian numbering system. */
+const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
 /* ─────────────────────────────────────────────────────────────────────────
    Data
@@ -12,83 +15,58 @@ import { Check, Minus, ChevronDown, ArrowRight, Lock, BarChart2 } from 'lucide-r
 
 /** Concise highlights shown on the always-on free banner */
 const FREE_HIGHLIGHTS = [
+  'AI Visibility tracking',
   'Overview dashboard',
   'AI Citability Score',
   'AEO teaser audit',
   'Top 5 pages to fix',
 ];
 
-/** Audit-only plans — one-time monthly fee, no ongoing subscription */
+/** Audit-only plan — one-time monthly fee, no ongoing subscription. */
 const AUDIT_PLANS = [
   {
     id: 'audit',
-    name: 'OPSYRA Audit',
+    name: 'Audit',
     tagline: 'Full diagnostic — every page scored, every gap mapped, citations tracked.',
-    price: 1999,
-    featured: false,
+    price: 1499,
+    featured: true,
     bullets: [
       'Site Crawl — up to 500 pages',
       'Per-page Citability Score',
       'AEO, E-E-A-T & Zone Matrix',
       'Citation Gap Detection',
       'AI Visibility Tracking',
-      'Export Report — PDF & CSV',
+      'Downloadable PDF report',
     ],
     cta: 'Start Audit',
-  },
-  {
-    id: 'growth_audit',
-    name: 'OPSYRA Growth',
-    tagline: 'Full diagnostic + keyword intelligence, gap analysis & fix recommendations.',
-    price: 3999,
-    featured: true,
-    bullets: [
-      'Everything in OPSYRA Audit',
-      'Keyword Engine',
-      'Topical Authority mapping',
-      'Gap Detection',
-      'Internal Link Suggestion',
-      'Weekly Roadmap',
-      'Page Fix Recommendations',
-      'Re-audit — 1 time included',
-    ],
-    cta: 'Start Growth',
   },
 ] as const;
 
 /** Subscription plans from shared plans.ts — ongoing platform access */
 const SUB_TIERS = PLAN_TIERS.filter(t => ['starter', 'pro', 'agency'].includes(t.id));
 
-/** Audit-vs-free comparison table */
+/** Audit-vs-free comparison table (columns: Free, Audit) */
 const AUDIT_TABLE: { group?: string; label?: string; values?: (string | boolean)[] }[] = [
   { group: 'Diagnosis' },
-  { label: 'Pages analysed',              values: ['Limited',       '500',   '500'] },
-  { label: 'AEO Score (E-E-A-T)',         values: ['Overview only', true,    true] },
-  { label: 'Citability Score',            values: ['Overview only', true,    true] },
-  { label: 'Zone Matrix classification',  values: [false,           true,    true] },
-  { label: 'Citation Gap Detection',      values: [false,           true,    true] },
-  { label: 'AI Visibility Tracking',      values: [false,           true,    true] },
-  { label: 'Report Export (PDF + CSV)',   values: [false,           true,    true] },
-  { group: 'Intelligence' },
-  { label: 'Keyword Engine',              values: [false,           false,   true] },
-  { label: 'Topical Authority mapping',   values: [false,           false,   true] },
-  { label: 'Gap Detection',               values: [false,           false,   true] },
-  { label: 'Internal Link Suggestion',    values: [false,           false,   true] },
-  { label: 'Weekly Roadmap',              values: [false,           false,   true] },
-  { label: 'Page Fix Recommendations',    values: [false,           false,   true] },
-  { label: 'Re-audit',                    values: [false,           false,   '1× included'] },
+  { label: 'Pages analysed',              values: ['Limited',       '500'] },
+  { label: 'AEO Score (E-E-A-T)',         values: ['Overview only', true] },
+  { label: 'Citability Score',            values: ['Overview only', true] },
+  { label: 'AI Visibility Tracking',      values: ['View only',     true] },
+  { label: 'Zone Matrix classification',  values: [false,           true] },
+  { label: 'Citation Gap Detection',      values: [false,           true] },
+  { label: 'PDF report download',         values: [false,           true] },
 ];
 
-/** Subscription comparison table */
+/** Subscription comparison table (columns: Starter, Growth, PRO) */
 const SUB_TABLE: { group?: string; label?: string; values?: (string | boolean)[] }[] = [
   { group: 'Core Audit' },
-  { label: 'Websites tracked',            values: ['1',    '3',    '10'] },
   { label: 'Pages crawled per site',      values: ['500',  '1,500','2,000'] },
   { label: 'Recrawl cadence',             values: ['30 days','14 days','7 days'] },
   { label: 'Manual re-crawls per site',   values: ['—',    '1',    'Unlimited'] },
   { label: 'Citability scoring (0–100)',  values: [true,   true,   true] },
   { label: 'E-E-A-T signal audit',        values: [true,   true,   true] },
   { label: 'Zone Matrix classification',  values: [true,   true,   true] },
+  { label: 'PDF report download',         values: [true,   true,   true] },
   { group: 'Content' },
   { label: 'AI articles per month',       values: ['5',    '20',   'Unlimited'] },
   { label: 'Content gap analysis',        values: [true,   true,   true] },
@@ -104,12 +82,16 @@ const SUB_TABLE: { group?: string; label?: string; values?: (string | boolean)[]
 
 const FAQS = [
   {
-    q: 'Is there a completely free option?',
-    a: 'Yes. Signing up is always free — no credit card required. You get access to the Overview dashboard (executive summary, needs-attention widget, AI Citability Score overview) and the top 5 pages to fix. To unlock the full audit report, pick one of the Audit Plans.',
+    q: 'Are taxes included in these prices?',
+    a: 'No. All prices shown are exclusive of taxes. 18% GST is added on top at checkout — you will see the exact breakdown (base price + 18% GST = total payable) and confirm it before any payment is taken.',
   },
   {
-    q: 'What is the difference between Audit Plans and Subscription Plans?',
-    a: 'Audit Plans (OPSYRA Audit & Growth) are monthly diagnostic tools — you pay for a report, not ongoing access. Subscription Plans give you continuous access to the full platform: automatic recrawls, strategy engine, content generation, and AI Visibility tracking month after month.',
+    q: 'Is there a completely free option?',
+    a: 'Yes. Signing up is always free — no credit card required. You get the Overview dashboard (executive summary, needs-attention widget, AI Citability Score overview), AI Visibility tracking, and the top 5 pages to fix. To unlock the full audit report, choose the Audit plan.',
+  },
+  {
+    q: 'What is the difference between the Audit plan and the Subscription Plans?',
+    a: 'The Audit plan is a monthly diagnostic tool — you pay for a full report, not ongoing access. Subscription Plans (Starter, Growth, PRO) give you continuous access to the full platform: automatic recrawls, strategy engine, content generation, and AI Visibility tracking month after month.',
   },
   {
     q: 'What counts as a "page crawled"?',
@@ -125,11 +107,11 @@ const FAQS = [
   },
   {
     q: 'Which AI engines does "AI Visibility" track?',
-    a: 'We track Perplexity Sonar, Google Gemini (grounded search), and OpenAI Search. The Starter plan includes 2 engines; Pro and Agency include all three.',
+    a: 'We track Perplexity Sonar, Google Gemini (grounded search), and OpenAI Search. The Starter plan includes 2 engines; Growth and PRO include all three.',
   },
   {
     q: 'How does the automatic recrawl work?',
-    a: 'On your configured cadence (30, 14, or 7 days) we re-crawl your site, re-score all pages, and update your gap analysis and strategy automatically. Pro includes 1 on-demand manual re-crawl per site; Agency includes unlimited manual re-crawls.',
+    a: 'On your configured cadence (30, 14, or 7 days) we re-crawl your site, re-score all pages, and update your gap analysis and strategy automatically. Growth includes 1 on-demand manual re-crawl per site; PRO includes unlimited manual re-crawls.',
   },
   {
     q: 'Do you offer refunds?',
@@ -573,12 +555,12 @@ export default function PricingPage() {
                           ? { background: 'var(--lx-grad)', backgroundSize: '200%', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent', WebkitTextFillColor: 'transparent' }
                           : { color: T.textStrong }),
                       }}>
-                        ₹{plan.price.toLocaleString('en-IN')}
+                        {inr(plan.price)}
                       </span>
-                      <span style={{ fontSize: 13, color: T.textMuted, marginLeft: 6 }}>/mo</span>
+                      <span style={{ fontSize: 13, color: T.textMuted, marginLeft: 6 }}>/mo + GST</span>
                     </div>
                     <div style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 18 }}>
-                      billed monthly — <span style={{ color: T.textPrimary, fontWeight: 600 }}>no subscription required</span>
+                      {inr(grossWithGst(plan.price))}/mo incl. 18% GST — <span style={{ color: T.textPrimary, fontWeight: 600 }}>no subscription required</span>
                     </div>
 
                     <div style={{ borderTop: '1px solid var(--lx-card-border)', marginBottom: 16 }} />
@@ -634,22 +616,40 @@ export default function PricingPage() {
                     </div>
                     <div style={{ fontSize: 12.5, color: T.textMuted, lineHeight: 1.55, marginBottom: 16 }}>{tier.tagline}</div>
 
-                    <div style={{ marginBottom: 4 }}>
-                      <span style={{
-                        fontSize: 40, fontWeight: 800, letterSpacing: '-1.5px', lineHeight: 1,
-                        ...(tier.featured
-                          ? { background: 'var(--lx-grad)', backgroundSize: '200%', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent', WebkitTextFillColor: 'transparent' }
-                          : { color: T.textStrong }),
-                      }}>
-                        ₹{(billing === 'monthly' ? tier.monthly : tier.annual).toLocaleString('en-IN')}
-                      </span>
-                      <span style={{ fontSize: 13, color: T.textMuted, marginLeft: 6 }}>/mo</span>
-                    </div>
-                    <div style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 18, minHeight: 16 }}>
-                      {billing === 'annual'
-                        ? <span>billed annually — <strong style={{ color: T.textPrimary }}>₹{tier.annualTotal.toLocaleString('en-IN')}/yr</strong></span>
-                        : 'billed monthly'}
-                    </div>
+                    {tier.contactSales ? (
+                      <>
+                        <div style={{ marginBottom: 4 }}>
+                          <span style={{
+                            fontSize: 40, fontWeight: 800, letterSpacing: '-1.5px', lineHeight: 1,
+                            color: T.textStrong,
+                          }}>
+                            Custom
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 18, minHeight: 16 }}>
+                          tailored to your requirements — let's talk
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div style={{ marginBottom: 4 }}>
+                          <span style={{
+                            fontSize: 40, fontWeight: 800, letterSpacing: '-1.5px', lineHeight: 1,
+                            ...(tier.featured
+                              ? { background: 'var(--lx-grad)', backgroundSize: '200%', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent', WebkitTextFillColor: 'transparent' }
+                              : { color: T.textStrong }),
+                          }}>
+                            {inr(billing === 'monthly' ? tier.monthly : tier.annual)}
+                          </span>
+                          <span style={{ fontSize: 13, color: T.textMuted, marginLeft: 6 }}>/mo + GST</span>
+                        </div>
+                        <div style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 18, minHeight: 16 }}>
+                          {billing === 'annual'
+                            ? <span>{inr(grossWithGst(tier.annualTotal))}/yr incl. 18% GST</span>
+                            : <span>{inr(grossWithGst(tier.monthly))}/mo incl. 18% GST</span>}
+                        </div>
+                      </>
+                    )}
 
                     <div style={{ borderTop: '1px solid var(--lx-card-border)', marginBottom: 16 }} />
 
@@ -664,7 +664,7 @@ export default function PricingPage() {
 
                     <div style={{ marginTop: 20 }}>
                       <button
-                        onClick={() => navigate(`/auth?plan=${tier.id}&billing=${billing}`)}
+                        onClick={() => navigate(tier.contactSales ? '/contact' : `/auth?plan=${tier.id}&billing=${billing}`)}
                         className={tier.featured ? 'pr-btn-primary' : 'pr-btn-ghost'}
                         style={{ width: '100%', padding: '12px 0', fontSize: 14, borderRadius: 12, justifyContent: 'center' }}
                       >
@@ -677,6 +677,12 @@ export default function PricingPage() {
             </div>
           </div>
         )}
+
+        {/* Tax disclaimer — all prices are exclusive of GST + charges */}
+        <p style={{ textAlign: 'center', fontSize: 12.5, color: T.textMuted, margin: '28px auto 0', maxWidth: 560, lineHeight: 1.65 }}>
+          All prices are exclusive of taxes. <span style={{ color: T.textPrimary, fontWeight: 600 }}>18% GST</span> and any
+          applicable charges are added at checkout — you'll see the full breakdown and confirm the total before paying.
+        </p>
       </section>
 
       {/* ── Comparison Table (track-dependent) ────────────────────────── */}
@@ -685,7 +691,7 @@ export default function PricingPage() {
           <Reveal dir="up">
             <SectionTag>{track === 'audit' ? '// COMPARE — AUDIT PLANS' : '// COMPARE — SUBSCRIPTIONS'}</SectionTag>
             <h2 style={{ fontSize: 'clamp(22px,2.8vw,32px)', fontWeight: 700, letterSpacing: '-1px', margin: '0 0 36px', color: T.textStrong }}>
-              {track === 'audit' ? 'Free vs. Audit vs. Growth' : 'Starter vs. Pro vs. Agency'}
+              {track === 'audit' ? 'Free vs. Audit' : 'Starter vs. Growth vs. PRO'}
             </h2>
           </Reveal>
           <Reveal key={track} dir="up">
@@ -696,22 +702,21 @@ export default function PricingPage() {
                     <tr>
                       <th style={{ width: '40%' }}>Feature</th>
                       <th style={{ textAlign: 'center' }}>Free</th>
-                      <th style={{ textAlign: 'center' }}>OPSYRA Audit</th>
-                      <th className="pr-th-featured" style={{ textAlign: 'center' }}>OPSYRA Growth</th>
+                      <th className="pr-th-featured" style={{ textAlign: 'center' }}>Audit</th>
                     </tr>
                   ) : (
                     <tr>
                       <th style={{ width: '40%' }}>Feature</th>
                       <th style={{ textAlign: 'center' }}>Starter</th>
-                      <th className="pr-th-featured" style={{ textAlign: 'center' }}>Pro</th>
-                      <th style={{ textAlign: 'center' }}>Agency</th>
+                      <th className="pr-th-featured" style={{ textAlign: 'center' }}>Growth</th>
+                      <th style={{ textAlign: 'center' }}>PRO</th>
                     </tr>
                   )}
                 </thead>
                 <tbody>
                   {(track === 'audit' ? AUDIT_TABLE : SUB_TABLE).map((row, i) => {
                     if (row.group) {
-                      return <tr key={i} className="pr-group-row"><td colSpan={4}>{row.group}</td></tr>;
+                      return <tr key={i} className="pr-group-row"><td colSpan={track === 'audit' ? 3 : 4}>{row.group}</td></tr>;
                     }
                     return (
                       <tr key={i}>

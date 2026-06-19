@@ -12,11 +12,11 @@ export interface PlanTierInfo {
   id: PlanTier;
   name: string;
   tagline: string;
-  /** Display price per month (₹) when billed monthly. */
+  /** Display price per month (₹) when billed monthly, EXCLUSIVE of GST. */
   monthly: number;
-  /** Display price per month (₹) when billed annually. */
+  /** Display price per month (₹) when billed annually, EXCLUSIVE of GST. */
   annual: number;
-  /** Total billed once per year (₹) on the annual plan. */
+  /** Total billed once per year (₹) on the annual plan, EXCLUSIVE of GST. */
   annualTotal: number;
   featured: boolean;
   bullets: string[];
@@ -26,16 +26,40 @@ export interface PlanTierInfo {
   rank: number;
   /** Tier is billed monthly only (no annual plan) — e.g. the Audit Unlock. */
   monthlyOnly?: boolean;
+  /**
+   * Custom-priced tier sold via a sales conversation (no fixed price, no
+   * self-serve Razorpay checkout). The cards render "Custom" and a "Contact
+   * sales" CTA instead of a price + checkout button.
+   */
+  contactSales?: boolean;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   GST — all displayed prices are EXCLUSIVE of 18% GST. The amount actually
+   charged (the Razorpay plan amount) is the gross = base + 18% GST. The public
+   pricing page shows "+ GST", and the checkout flows show the full breakdown
+   (base + GST = total) before the user pays.
+   ───────────────────────────────────────────────────────────────────────── */
+export const GST_RATE = 0.18;
+
+/** 18% GST on a base (ex-GST) amount, rounded to the nearest rupee. */
+export function gstAmount(base: number): number {
+  return Math.round(base * GST_RATE);
+}
+
+/** Gross price (base + 18% GST) — this is the Razorpay plan amount charged. */
+export function grossWithGst(base: number): number {
+  return base + gstAmount(base);
 }
 
 export const PLAN_TIERS: PlanTierInfo[] = [
   {
     id: 'audit',
-    name: 'Audit Unlock',
+    name: 'Audit',
     tagline: 'See your full AI-readiness report — every page, scored and explained.',
-    monthly: 1999,
-    annual: 1999,
-    annualTotal: 23988,
+    monthly: 1499,
+    annual: 1499,
+    annualTotal: 17988,
     featured: false,
     rank: 1,
     monthlyOnly: true,
@@ -44,7 +68,7 @@ export const PLAN_TIERS: PlanTierInfo[] = [
       'Per-page citability scores',
       'Zone Matrix + Citation Gaps',
       'AI Visibility report (1 run / period)',
-      'PDF + CSV export',
+      'PDF report export',
       '30-day access',
     ],
     cta: 'Unlock Audit',
@@ -53,60 +77,66 @@ export const PLAN_TIERS: PlanTierInfo[] = [
     id: 'starter',
     name: 'Starter',
     tagline: 'For solo founders and small sites getting started with AEO.',
-    monthly: 3299,
-    annual: 2599,
-    annualTotal: 31188,
+    monthly: 3499,
+    annual: 2799,
+    annualTotal: 33588,
     featured: false,
     rank: 2,
     bullets: [
-      '1 website tracked',
       'Up to 500 pages crawled',
       '30-day automatic recrawl',
       '5 AI articles per month',
       'AI Visibility — 2 engines',
+      'PDF report export',
       'Email support',
     ],
     cta: 'Get Started',
   },
   {
+    // Internal id stays `pro` (DB plan_tier, Razorpay plan settings, entitlements
+    // all key on it); only the public-facing name is "Growth".
     id: 'pro',
-    name: 'Pro',
+    name: 'Growth',
     tagline: 'For growing teams that need deeper analysis and faster cadence.',
-    monthly: 8299,
-    annual: 6599,
-    annualTotal: 79188,
+    monthly: 8499,
+    annual: 6799,
+    annualTotal: 81588,
     featured: true,
     rank: 3,
     bullets: [
-      '3 websites tracked',
       'Up to 1,500 pages per site',
       '14-day automatic recrawl',
       '20 AI articles per month',
       'AI Visibility — all 3 engines',
       'SEO strategy engine',
+      'PDF report export',
       'Priority email support',
     ],
-    cta: 'Start Pro',
+    cta: 'Start Growth',
   },
   {
+    // Internal id stays `agency`; the public-facing name is "PRO". Custom-priced
+    // — no fixed amount and no self-serve checkout; sold via the contact form.
     id: 'agency',
-    name: 'Agency',
+    name: 'PRO',
     tagline: 'For agencies managing multiple client sites at scale.',
-    monthly: 22999,
-    annual: 18999,
-    annualTotal: 227988,
+    monthly: 0,
+    annual: 0,
+    annualTotal: 0,
     featured: false,
     rank: 4,
+    contactSales: true,
     bullets: [
-      '10 websites tracked',
+      'Multiple websites tracked',
       'Up to 2,000 pages per site',
       'Weekly recrawl — 7-day cadence',
       'Unlimited AI article generation',
       'Custom content briefs',
       'AI Visibility — all 3 engines',
+      'PDF report export',
       'Dedicated support + API access',
     ],
-    cta: 'Start Agency',
+    cta: 'Contact Sales',
   },
 ];
 

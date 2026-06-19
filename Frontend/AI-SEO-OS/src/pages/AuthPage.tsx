@@ -20,7 +20,7 @@ import {
 import { RegisterFlow } from './auth/RegisterFlow';
 import { OtpStep } from './auth/OtpStep';
 
-const PLAN_LABELS: Record<PlanTier, string> = { audit: 'Audit Unlock', starter: 'Starter', pro: 'Pro', agency: 'Agency' };
+const PLAN_LABELS: Record<PlanTier, string> = { audit: 'Audit', starter: 'Starter', pro: 'Growth', agency: 'PRO' };
 const PLAN_TIERS: PlanTier[] = ['starter', 'pro', 'agency'];
 
 const CSS = `

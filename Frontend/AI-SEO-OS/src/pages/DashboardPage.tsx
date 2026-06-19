@@ -1401,7 +1401,7 @@ export default function DashboardPage() {
           onUpgrade={() => setShowUpgrade(true)}
           title={title}
           subtitle={subtitle}
-          ctaLabel={isFree(currentUser) ? 'Unlock for ₹1999' : 'Upgrade plan'}
+          ctaLabel={isFree(currentUser) ? 'Unlock for ₹1499 + GST' : 'Upgrade plan'}
         >
           {node}
         </PremiumBlur>
@@ -1524,7 +1524,7 @@ export default function DashboardPage() {
 
   // Single account control at the foot of the sidebar: the company name acts
   // as the trigger and reveals Upgrade plan / contact us / Sign out on click.
-  const PLAN_LABELS: Record<string, string> = { free: 'Free', audit: 'Audit Unlock', starter: 'Starter', pro: 'Pro', agency: 'Agency' };
+  const PLAN_LABELS: Record<string, string> = { free: 'Free', audit: 'Audit', starter: 'Starter', pro: 'Growth', agency: 'PRO' };
   const planLabel = currentUser?.plan_tier
     ? (PLAN_LABELS[currentUser.plan_tier] ?? currentUser.plan_tier)
     : 'Free';

@@ -55,6 +55,19 @@ export const RECOMMENDATION_LIMITS: Record<Tier, number | null> = {
   agency: null,
 };
 
+/**
+ * Per-tier cap on distinct websites. Mirrors WEBSITE_LIMITS in
+ * modules/billing/entitlements.py (the backend is the real enforcement). Only
+ * the Agency ("PRO") tier may track multiple sites.
+ */
+export const WEBSITE_LIMITS: Record<Tier, number> = {
+  free: 1,
+  audit: 1,
+  starter: 1,
+  pro: 1,
+  agency: 10,
+};
+
 /** Max recommendation items this user's tier may see (null = unlimited). */
 export function recommendationLimit(user: AuthUser | null | undefined): number | null {
   return RECOMMENDATION_LIMITS[effectiveTier(user)] ?? null;

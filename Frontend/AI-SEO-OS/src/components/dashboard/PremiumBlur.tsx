@@ -25,7 +25,7 @@ export function PremiumBlur({
   onUpgrade,
   title = 'Unlock the full report',
   subtitle = 'Upgrade to see this section.',
-  ctaLabel = 'Unlock for ₹1999',
+  ctaLabel = 'Unlock for ₹1499 + GST',
   badge = 'Locked',
   minHeight = 320,
 }: PremiumBlurProps) {

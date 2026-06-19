@@ -58,8 +58,10 @@ export interface AuthUser {
   plan_tier?: string | null;
 }
 
-// Paid tiers. `audit` is the ₹1999/mo Audit-Unlock (monthly only). `free` is not
-// a purchasable PlanTier — it's the default when plan_tier is null/"free".
+// Paid tiers (internal ids; public names: pro = "Growth", agency = "PRO"). `audit`
+// is the ₹1499/mo Audit plan (monthly only); `agency` is custom-priced (sold via
+// contact form). `free` is not a purchasable PlanTier — it's the default when
+// plan_tier is null/"free".
 export type PlanTier = 'audit' | 'starter' | 'pro' | 'agency';
 export type BillingPeriod = 'monthly' | 'annual';
 

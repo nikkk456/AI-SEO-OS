@@ -159,8 +159,22 @@ class Settings(BaseSettings):
     #  - razorpay_mode: "test" | "live" (informational; the keys decide the env)
     #  - razorpay_key_id / _key_secret: API credentials used by the SDK + checkout
     #  - razorpay_webhook_secret: HMAC secret to verify POST /billing/webhook bodies
-    # Plan ids are created once in the Razorpay dashboard (3 tiers × monthly/annual)
-    # and pasted here. An empty plan id means that tier/period is not yet sellable.
+    # Plan ids are created once in the Razorpay dashboard and pasted here. An
+    # empty plan id means that tier/period is not yet sellable.
+    #
+    # IMPORTANT — GST: displayed prices are EXCLUSIVE of 18% GST, but the Razorpay
+    # plan amount IS what gets charged. So each plan amount below must be created
+    # GST-INCLUSIVE (gross = base × 1.18). The frontend shows the breakdown
+    # (base + 18% GST = total) and the total equals this plan amount. Reference
+    # gross amounts to create:
+    #   audit          1499 → 1769 /mo
+    #   starter        3499 → 4129 /mo   |  annual 33588 → 39634 /yr
+    #   pro (Growth)   8499 → 10029 /mo  |  annual 81588 → 96274 /yr
+    #
+    # Naming: the internal tier ids stay `pro`/`agency`; the public product names
+    # are "Growth" (pro) and "PRO" (agency). The agency tier is CUSTOM-priced and
+    # sold via the contact form, so its plan ids are optional (no self-serve
+    # checkout offers it).
     razorpay_mode: str = "test"
     razorpay_key_id: str = ""
     razorpay_key_secret: str = ""
@@ -171,10 +185,10 @@ class Settings(BaseSettings):
     razorpay_plan_pro_annual: str = ""
     razorpay_plan_agency_monthly: str = ""
     razorpay_plan_agency_annual: str = ""
-    # Freemium "Audit Unlock" tier — a single ₹1999/mo plan that opens the full
-    # diagnostic dashboard (audit, Zone Matrix, citation gaps, AI Visibility,
-    # exports) but NOT generation/roadmap/monitoring. Empty until the plan is
-    # created in the Razorpay dashboard.
+    # Freemium "Audit" tier — a single ₹1499/mo (gross ₹1769 incl. GST) plan that
+    # opens the full diagnostic dashboard (audit, Zone Matrix, citation gaps, AI
+    # Visibility, exports) but NOT generation/roadmap/monitoring. Empty until the
+    # plan is created in the Razorpay dashboard.
     razorpay_plan_audit_monthly: str = ""
 
     # Crawler

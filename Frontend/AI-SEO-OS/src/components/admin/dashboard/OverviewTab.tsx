@@ -21,8 +21,8 @@ const TIER_META: { key: string; label: string; color: string }[] = [
   { key: 'free',    label: 'Free',    color: 'var(--text-muted)' },
   { key: 'audit',   label: 'Audit',   color: 'var(--accent-info-text)' },
   { key: 'starter', label: 'Starter', color: 'var(--accent-teal-text)' },
-  { key: 'pro',     label: 'Pro',     color: 'var(--shell-green)' },
-  { key: 'agency',  label: 'Agency',  color: 'var(--accent-ai-text)' },
+  { key: 'pro',     label: 'Growth',  color: 'var(--shell-green)' },
+  { key: 'agency',  label: 'PRO',     color: 'var(--accent-ai-text)' },
 ];
 
 const STATUS_META: { key: string; label: string; color: string }[] = [

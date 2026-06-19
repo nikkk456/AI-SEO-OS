@@ -130,13 +130,13 @@ export function AuditTeaser({ aiReadiness, onUpgrade }: Props) {
         onUpgrade={onUpgrade}
         title="Unlock your full AI-Readiness report"
         subtitle="Every page scored with its exact fixes, the Zone Matrix, citation gaps, and your measured AI Visibility — all for 30 days."
-        ctaLabel="Unlock for ₹1999"
+        ctaLabel="Unlock for ₹1499 + GST"
         badge="Locked"
         minHeight={360}
       >
         {/* Representative locked content (blurred underneath) */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
-          {['Page-level analysis', 'Zone Matrix', 'Citation Gaps', 'AI Visibility', 'Fix Plans', 'PDF / CSV export'].map(t => (
+          {['Page-level analysis', 'Zone Matrix', 'Citation Gaps', 'AI Visibility', 'Fix Plans', 'PDF report download'].map(t => (
             <div key={t} style={{
               padding: 22, borderRadius: 12, height: 90,
               background: 'var(--surface)', border: '1px solid var(--surface-border)',

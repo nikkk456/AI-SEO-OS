@@ -4,9 +4,10 @@ Tier entitlements — the single source of truth for "what can this account do".
 The product has a freemium ladder:
 
     free   → AEO + Citability scores + top issues (teaser). Crawl + analysis only.
-    audit  → ₹1999/mo "Audit Unlock": full audit, all pages, Zone Matrix,
-             citation gaps, AI Visibility report, PDF/CSV export. No generation.
+    audit  → ₹1499/mo "Audit": full audit, all pages, Zone Matrix, citation
+             gaps, AI Visibility report, PDF report download. No generation.
     starter/pro/agency → full product (generation, roadmap, monitoring, ...).
+             Public names: pro = "Growth", agency = "PRO" (custom-priced).
 
 This module is intentionally pure (no FastAPI, no DB) so both the API layer and
 the Celery worker can import it cheaply. The FastAPI `require_feature` dependency
@@ -37,7 +38,7 @@ FEATURE_MIN_TIER: dict[str, str] = {
     # "how to fix it" action plan + manual re-runs stay paid (audit+).
     "ai_visibility_view": "free",
     "ai_visibility": "audit",
-    "exports": "audit",      # PDF / CSV
+    "exports": "audit",      # PDF report download
     # Full product (rank 2+) — the "cure", not just the diagnosis.
     "intelligence": "audit",   # pre-computed data, no extra cost to show
     "strategy": "starter",
@@ -69,11 +70,13 @@ RECOMMENDATION_LIMITS: dict[str, int | None] = {
 
 # How many distinct websites a user may register/crawl. Enforced server-side in
 # the website-submit endpoint (the security boundary). Mirrored in featureTiers.ts.
+# Single-site for everything below Agency; the "manage multiple client sites"
+# benefit is exclusive to the Agency (public name: "PRO") custom tier.
 WEBSITE_LIMITS: dict[str, int] = {
     "free": 1,
     "audit": 1,
     "starter": 1,
-    "pro": 3,
+    "pro": 1,
     "agency": 10,
 }
 
