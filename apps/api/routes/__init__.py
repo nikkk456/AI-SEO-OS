@@ -17,6 +17,7 @@ from apps.api.routes.page_restructure import router as page_restructure_router
 from apps.api.routes.ai_visibility import router as ai_visibility_router
 from apps.api.routes.reports import router as reports_router
 from apps.api.routes.push import router as push_router
+from apps.api.routes.contact import router as contact_router
 
 router = APIRouter()
 router.include_router(admin_router)
@@ -38,3 +39,4 @@ router.include_router(content_generation_router)
 router.include_router(content_calendar_router)
 router.include_router(page_restructure_router)
 router.include_router(push_router)
+router.include_router(contact_router)

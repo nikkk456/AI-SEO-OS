@@ -27,6 +27,7 @@ from core.database import get_db
 from core.database.models import User, Website
 from core.database.models.content_calendar_item import ContentCalendarItem
 from core.logging import get_logger
+from modules.billing.entitlements import recommendation_limit
 
 logger = get_logger(__name__)
 
@@ -102,6 +103,21 @@ async def get_content_calendar(
     )
     items = result.scalars().all()
 
+    # Tier cap: the calendar is built from the full generated set (the engine
+    # places up to 8 strategy blogs + 3 gaps). Starter (and below) are only
+    # entitled to their plan's slice PER SOURCE — keep the top `limit` strategy
+    # items and top `limit` gap items (lowest source_priority = highest
+    # priority). Enforced here so a lower tier can never see more scheduled
+    # content than its plan allows. total_available drives the upsell CTA.
+    limit = recommendation_limit(current_user)
+    total_available = len(items)
+    if limit is not None:
+        by_source: dict[str, list] = {}
+        for it in sorted(items, key=lambda i: (i.source_priority or 999)):
+            by_source.setdefault(it.source, []).append(it)
+        items = [it for bucket in by_source.values() for it in bucket[:limit]]
+    capped = limit is not None and len(items) < total_available
+
     today = date.today()
     month_label = today.strftime("%B %Y")
 
@@ -115,6 +131,8 @@ async def get_content_calendar(
         "website_id": str(website_id),
         "month": month_label,
         "total_items": len(items),
+        "total_available": total_available,
+        "capped": capped,
         "strategy_items": sum(1 for i in items if i.source == "strategy"),
         "gap_items": sum(1 for i in items if i.source == "gap"),
         "weeks": [

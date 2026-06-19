@@ -336,6 +336,22 @@ const CSS = `
     .lx-nav-links { display: none !important; }
     .lx-float-card { display:none; }
   }
+
+  @media (max-width: 640px) {
+    .lx-nav {
+      top: 10px; width: calc(100% - 20px);
+      padding: 0 12px; height: 54px; border-radius: 14px;
+    }
+    .lx-nav-actions { gap: 7px; }
+    .lx-nav-signin { display: none !important; }
+    .lx-nav-cta { padding: 9px 16px !important; font-size: 13px !important; }
+  }
+
+  @media (max-width: 380px) {
+    .lx-nav { padding: 0 10px; }
+    .lx-nav-actions { gap: 5px; }
+    .lx-nav-cta { padding: 8px 13px !important; font-size: 12.5px !important; }
+  }
 `;
 
 /* ────────────────────────────────────────────────────────────────────────
@@ -421,10 +437,10 @@ function ScrollChrome({ onAuth, onAeo, onPricing, onContact }: { onAuth: () => v
           <button className="lx-nav-btn" onClick={onPricing}>Pricing</button>
           <button className="lx-nav-btn" onClick={onContact}>Contact</button>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+        <div className="lx-nav-actions" style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
           <ThemeToggle />
-          <button className="lx-btn-ghost" onClick={onAuth} style={{ padding: '8px 16px', fontSize: 13 }}>Sign In</button>
-          <button className="lx-btn-primary" onClick={onAuth} style={{ padding: '9px 18px', fontSize: 13 }}>Get Started</button>
+          <button className="lx-btn-ghost lx-nav-signin" onClick={onAuth} style={{ padding: '8px 16px', fontSize: 13 }}>Sign In</button>
+          <button className="lx-btn-primary lx-nav-cta" onClick={onAuth} style={{ padding: '9px 18px', fontSize: 13 }}>Get Started</button>
         </div>
       </nav>
     </>
