@@ -27,6 +27,8 @@ recorded "budget_exhausted" result, never a silent paid call.
 
 from __future__ import annotations
 
+import random
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -182,6 +184,14 @@ class GeminiEngine:
 
     name = GEMINI
 
+    # Google's grounded Flash endpoint is frequently OVERLOADED — it returns
+    # 503 / 429 / read-timeouts under load. Those are transient, so we retry
+    # with exponential backoff + jitter instead of recording an instant
+    # "failed". Non-transient errors (400/401/403 = bad key/model/request)
+    # are NOT retried — retrying them just wastes time and the daily budget.
+    _MAX_ATTEMPTS = 4
+    _RETRY_STATUS = {429, 500, 502, 503, 504}
+
     def available(self) -> bool:
         return bool(settings.gemini_api_key)
 
@@ -195,19 +205,7 @@ class GeminiEngine:
                 f"{_ANSWER_SYSTEM}\n\n{query}\n\n"
                 "Search the web for this and cite your sources."
             )
-            resp = httpx.post(
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{settings.gemini_visibility_model}:generateContent",
-                headers={"x-goog-api-key": settings.gemini_api_key},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "tools": [{"google_search": {}}],
-                    "generationConfig": {"maxOutputTokens": 400},
-                },
-                timeout=60.0,
-            )
-            resp.raise_for_status()
-            data = resp.json()
+            data = self._generate_with_retry(prompt, query)
             cand = (data.get("candidates") or [{}])[0]
             parts = (cand.get("content") or {}).get("parts") or []
             text = " ".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
@@ -238,6 +236,49 @@ class GeminiEngine:
         except Exception as exc:
             logger.warning("gemini_engine_error", query=query[:80], error=str(exc))
             return EngineAnswer(engine=self.name, ok=False, error=str(exc)[:500])
+
+    def _generate_with_retry(self, prompt: str, query: str) -> dict:
+        """POST to Gemini, retrying transient overload (503/429/timeout).
+
+        Raises the last exception if every attempt fails or the error is
+        non-transient (bad key/model/request), so the caller records it.
+        """
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{settings.gemini_visibility_model}:generateContent"
+        )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "tools": [{"google_search": {}}],
+            "generationConfig": {"maxOutputTokens": 400},
+        }
+        last_exc: Exception | None = None
+        for attempt in range(self._MAX_ATTEMPTS):
+            try:
+                resp = httpx.post(
+                    url,
+                    headers={"x-goog-api-key": settings.gemini_api_key},
+                    json=payload,
+                    timeout=90.0,
+                )
+                resp.raise_for_status()
+                return resp.json()
+            except httpx.HTTPStatusError as exc:
+                last_exc = exc
+                if exc.response.status_code not in self._RETRY_STATUS:
+                    raise  # 400/401/403/404 — retrying won't help
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                last_exc = exc  # network blip / read timeout — retryable
+            if attempt < self._MAX_ATTEMPTS - 1:
+                # 1.5s, 3s, 6s (+ jitter) — spreads load off the overloaded model
+                backoff = 1.5 * (2 ** attempt) + random.uniform(0, 0.75)
+                logger.info(
+                    "gemini_retry", query=query[:60],
+                    attempt=attempt + 1, backoff=round(backoff, 1),
+                    error=str(last_exc)[:120],
+                )
+                time.sleep(backoff)
+        raise last_exc if last_exc else RuntimeError("gemini call failed")
 
     @staticmethod
     def _resolve_redirect(uri: str) -> str | None:
