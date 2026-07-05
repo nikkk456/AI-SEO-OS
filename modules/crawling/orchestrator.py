@@ -368,11 +368,18 @@ class CrawlOrchestrator:
                         page_data["word_count"] = rendered_words
                         page_data["was_rendered"] = True
                         # The rendered DOM exposes JS-injected title/links/headings.
+                        # For SPAs the static shell serves ONE identical <title>/
+                        # meta for every route (e.g. the homepage title); the real
+                        # per-page values are only set client-side (react-helmet et
+                        # al.) and appear after render. So once we've decided the
+                        # rendered content is better, the rendered DOM is the source
+                        # of truth for title/meta too — prefer it, but never let an
+                        # empty rendered value wipe a good static one.
                         if reparsed:
-                            page_data["title"] = page_data.get("title") or reparsed.get("title")
-                            page_data["meta_description"] = (
-                                page_data.get("meta_description") or reparsed.get("meta_description")
-                            )
+                            if reparsed.get("title"):
+                                page_data["title"] = reparsed["title"]
+                            if reparsed.get("meta_description"):
+                                page_data["meta_description"] = reparsed["meta_description"]
                             if reparsed.get("headings"):
                                 page_data["headings"] = reparsed["headings"]
                             if reparsed.get("internal_links"):
