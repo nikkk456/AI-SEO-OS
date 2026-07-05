@@ -134,11 +134,35 @@ async def get_ai_readiness(
                 )
             )
         ).first()
+        # A page's <title> is often NOT distinctive: many SPAs hard-code one
+        # <title> for every route (e.g. the homepage title on all pages), so the
+        # audit list would show the same label repeated. When a title is shared
+        # by more than one scored page, fall back to that page's H1 — the real
+        # per-page heading — so each row is readable and distinct.
+        from collections import Counter
+
+        title_counts = Counter((r.title or "").strip() for r in scored)
+
+        def _first_h1(headings) -> str | None:
+            if isinstance(headings, dict):
+                h1s = headings.get("h1") or []
+                if h1s:
+                    return (h1s[0] or "").strip() or None
+            return None
+
+        def _display_title(r) -> str | None:
+            t = (r.title or "").strip()
+            # Distinctive title (unique across scored pages) — keep it.
+            if t and title_counts[t] == 1:
+                return r.title
+            # Duplicated/blank title — prefer the page's own H1 if we have one.
+            return _first_h1(r.headings) or r.title
+
         top_issues = sorted(
             (
                 {
                     "url": r.url,
-                    "title": r.title,
+                    "title": _display_title(r),
                     "citability_score": r.citability_score,
                     "citability_band": r.citability_band,
                 }
