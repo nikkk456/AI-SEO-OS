@@ -933,6 +933,7 @@ export default function DashboardPage() {
   const [contentPlan, setContentPlan] = useState<ContentPlanData | null>(null);
   const [aiReadiness, setAiReadiness] = useState<AiReadinessData | null>(null);
   const [aiVisibility, setAiVisibility] = useState<AiVisibilityData | null>(null);
+  const [aiVisibilityLoading, setAiVisibilityLoading] = useState(true);
   const [entityOptimization, setEntityOptimization] = useState<EntityOptimizationData | null>(null);
 
   // Re-crawl runs in the background while the dashboard stays usable (unlike the
@@ -1173,7 +1174,11 @@ export default function DashboardPage() {
     getAiReadiness(wId).then(d => { if (d) setAiReadiness(d); }).catch(() => {});
     // Viewable on every tier — the weekly sweep tracks all analysed sites, and
     // the diagnostic is a free conversion hook. The fix plan is gated inside.
-    getAiVisibility(wId).then(d => { if (d) setAiVisibility(d); }).catch(() => {});
+    setAiVisibilityLoading(true);
+    getAiVisibility(wId)
+      .then(d => { if (d) setAiVisibility(d); })
+      .catch(() => {})
+      .finally(() => setAiVisibilityLoading(false));
     getEntityOptimization(wId).then(d => { if (d) setEntityOptimization(d); }).catch(() => {});
     if (canAccess(currentUser, 'manual_recrawl'))
       getRecrawlStatus(wId).then(setRecrawlStatus).catch(() => {});
@@ -1374,6 +1379,7 @@ export default function DashboardPage() {
     setAuthority(null); setValidatedGaps(null); setCompetitorGaps(null); setStrategicGaps(null); setFunnelRisk(null);
     setLinkSuggestions(null); setStrategy(null); setContentPlan(null);
     setAiReadiness(null); setAiVisibility(null); setEntityOptimization(null);
+    setAiVisibilityLoading(true);
   };
 
   // -----------------------------------------------------------------------
@@ -1827,6 +1833,7 @@ export default function DashboardPage() {
       {summary && activeTab === 'ai_visibility' && (
         <AiVisibilityTab
           visibility={aiVisibility}
+          loading={aiVisibilityLoading}
           canRun={canAccess(currentUser, 'ai_visibility')}
           lockRecommendations={!canAccess(currentUser, 'ai_visibility')}
           onUpgrade={() => setShowUpgrade(true)}

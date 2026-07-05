@@ -19,6 +19,7 @@ import { Radio } from 'lucide-react';
 import type { AiVisibilityData } from '../../../lib/api';
 import { Card } from './_primitives';
 import { LogoMark } from '../../LogoMark';
+import { LogoLoader } from '../../LogoLoader';
 import { PremiumBlur } from '../PremiumBlur';
 
 import { VisibilityHero }       from './aivisibility/VisibilityHero';
@@ -29,6 +30,8 @@ import { LockedActionPlan }     from './aivisibility/LockedActionPlan';
 
 interface Props {
   visibility: AiVisibilityData | null;
+  /** True while the first visibility fetch is still in flight. */
+  loading?: boolean;
   onRun: () => Promise<void>;
   onRefresh: () => Promise<void>;
   /** False on free — manual on-demand runs are a paid (audit+) trigger. */
@@ -42,6 +45,7 @@ const POLL_MS = 10_000;
 
 export function AiVisibilityTab({
   visibility,
+  loading = false,
   onRun,
   onRefresh,
   canRun = true,
@@ -52,6 +56,23 @@ export function AiVisibilityTab({
   const [runError, setRunError] = useState<string | null>(null);
 
   const running = visibility?.running ?? false;
+
+  // ── Initial fetch still in flight ──────────────────────────────────────────
+  // The visibility dataset loads asynchronously (and the check itself can take a
+  // few minutes). Until the first fetch resolves, show the standard app loader
+  // instead of flashing the empty first-run state.
+  if (loading && !visibility) {
+    return (
+      <div style={{
+        padding: '64px 32px', display: 'flex', justifyContent: 'center',
+        backgroundColor: 'var(--surface)',
+        border: '1px solid var(--surface-border)',
+        borderRadius: 14,
+      }}>
+        <LogoLoader label="Loading your AI visibility…" />
+      </div>
+    );
+  }
 
   // Poll while a run is in flight so the tab fills in when the worker finishes.
   useEffect(() => {
@@ -166,7 +187,18 @@ export function AiVisibilityTab({
   );
 
   if (!visibility.computed) {
-    return <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>{runningBanner}</div>;
+    // First run in flight and nothing to show yet — the standard app loader with
+    // a caption reads better than an empty page while the panel is computed.
+    return (
+      <div style={{
+        padding: '64px 32px', display: 'flex', justifyContent: 'center',
+        backgroundColor: 'var(--surface)',
+        border: '1px solid var(--surface-border)',
+        borderRadius: 14,
+      }}>
+        <LogoLoader label="Asking AI engines your buyers' questions… this takes a few minutes." />
+      </div>
+    );
   }
 
   const run = visibility.latest_run!;

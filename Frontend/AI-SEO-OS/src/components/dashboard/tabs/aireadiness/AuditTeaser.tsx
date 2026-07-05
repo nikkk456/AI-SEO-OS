@@ -19,6 +19,17 @@ const BAND_LABEL: Record<string, string> = {
   not_ai_ready: 'Not AI-ready',
 };
 
+/** Show the host + path (no scheme) so different pages are easy to tell apart. */
+function prettyUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    const path = u.pathname === '/' ? '' : u.pathname.replace(/\/$/, '');
+    return `${u.host}${path}${u.search}`;
+  } catch {
+    return url;
+  }
+}
+
 function ScoreCard({ label, value, suffix = '/100', hint }: {
   label: string; value: number | string; suffix?: string; hint?: string;
 }) {
@@ -116,6 +127,19 @@ export function AuditTeaser({ aiReadiness, onUpgrade }: Props) {
                 }}>
                   {p.title || p.url}
                 </div>
+                <a
+                  href={p.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={p.url}
+                  style={{
+                    display: 'block', fontSize: 11, color: 'var(--text-muted)',
+                    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                    textDecoration: 'none',
+                  }}
+                >
+                  {prettyUrl(p.url)}
+                </a>
                 <div style={{ fontSize: 11, color: 'var(--text-faint)' }}>
                   {BAND_LABEL[p.citability_band] ?? p.citability_band}
                 </div>
