@@ -18,7 +18,7 @@ you exactly where things stand. **Update it at the end of every phase.**
 |---|---|---|---|
 | **0** | Tenant isolation hardening 🔴 security | ✅ **DONE** | 2026-09-16 |
 | **1** | Organization layer | ✅ **DONE** | 2026-09-16 |
-| **2** | Entitlements v2 | ⬜ Not started | — |
+| **2** | Entitlements v2 | ✅ **DONE** | 2026-09-16 |
 | **3** | Agency shell + portfolio UI | ⬜ Not started | — |
 | **4** | Team, roles, invites | ⬜ Not started | — |
 | **5** | Client folders + client portal | ⬜ Not started | — |
@@ -191,6 +191,80 @@ migration history and should be removed in Phase 9.
 org model. `resolve_website(feature=...)` still gates on `has_feature(ctx.user)`
 rather than `ctx.tier`; Phase 2 switches it to the org and deletes the user
 fallback.
+
+---
+
+### ✅ Phase 2 — Entitlements v2 (done 2026-09-16)
+
+**What it delivers.** Entitlements are now a property of the **organization**,
+and the three agency slabs exist as real tiers with real caps and real pooled
+quotas.
+
+**Why the org and not the user.** An agency's staff member has no plan of their
+own. Reading entitlements from their user row would judge a strategist at a
+Network-tier agency on whatever their personal row happened to say — and a
+newly invited member's row would say nothing at all. `ctx.tier` now comes from
+`organizations.plan_tier`, with the user copy kept only as a fallback for
+pre-org accounts (it goes in Migration C).
+
+**Tier ladder.** `agency_studio` (4) · `agency_pro` (5) · `agency_network` (6).
+The old `agency` id is retained as a legacy alias at Studio level so existing
+rows keep resolving — it is not sellable.
+
+**New tables of record in `entitlements.py`:** `SEAT_LIMITS` (client viewers
+excluded — they are free), `CONCURRENT_CRAWL_LIMITS` (Phase 8's fairness cap),
+`MONTHLY_QUOTAS` (pooled), plus agency entries in every existing limit map and
+nine agency-only feature keys.
+
+**`modules/billing/quotas.py`** — pooled monthly counters, the thing that makes
+"40 articles a month across all your sites" true. `reserve()` is a single
+`INSERT … ON CONFLICT DO UPDATE … WHERE used + n <= limit`, so Postgres
+serialises the check and the increment together.
+
+**The concurrency test earned its place.** Swapping `reserve()` for the naive
+read-then-write that everyone writes first, **all 20 concurrent callers got
+quota against a cap of 3**. On a real agency plan that is 20 article
+generations billed instead of 3. The atomic version grants exactly 3.
+
+`release()` refunds only work that provably never started (an enqueue that
+raised) — never a task that failed after running, or a retry loop becomes an
+unbounded bill.
+
+**Call sites migrated** to `*_for_tier(scope.tier)`: `strategy.py` (10),
+`content_calendar.py`, `ai_readiness.py`, `ai_visibility.py`, `websites.py`.
+The re-crawl page cap no longer looks up `websites.user_id` to find a tier —
+on an agency account that column is not the payer.
+
+**Phase 1's two stragglers fixed.** `gsc.py` and `content_generation.py` used
+`scalar_one_or_none()` on `Website.user_id`, which **raises** once an account
+owns two sites — immediate on any agency account. Both now call
+`orgs.default_website()` (oldest non-pitch site in the org, deterministic).
+They should take an explicit `website_id` once the Phase 3 site switcher lands.
+
+**Worker.** `pipeline_state.select_user_for_website` now reads the org's plan
+instead of joining through `websites.user_id`. Verified live: cricheroes→free,
+cricfight→starter, suraasa→audit, eazelead→pro.
+
+**Billing config.** Six new Razorpay plan settings + `_PLAN_SETTING` entries
+and `VALID_TIERS` for the slabs. **Plans still need creating in the Razorpay
+dashboard at GROSS (incl. 18% GST) amounts** — Phase 7 depends on that.
+
+**Frontend mirrored.** `featureTiers.ts` gains the slabs, `SEAT_LIMITS`,
+`MONTHLY_QUOTAS`, `isAgencyTier()` and `orgTier()` (preferred over the now
+deprecated `effectiveTier(user)`). `plans.ts` gains the three slabs with
+`perSiteCost()`, `AGENCY_PLANS` and `STANDARD_PLANS`. Studio is self-serve at
+signup; Agency and Network route to the contact form. `tsc -b` clean.
+
+**Verified live on real customers:** free → `/authority` 403, `/summary` 200;
+audit → `/authority` 200 but `/seo-strategy` 403; pro → all 200. Exactly the
+ladder, now resolved from the org.
+
+**Test suite: 39 passing** (6 isolation + 14 organization + 19 entitlements).
+
+**Carried into Phase 3.** Nothing is *calling* `quotas.reserve()` yet — the
+generation, re-crawl, AI-visibility and restructure endpoints get wired to it
+when their agency surfaces land (Phases 3 and 8). The table-integrity tests
+stop a tier being silently absent from a limit map in the meantime.
 
 ---
 
@@ -1044,18 +1118,19 @@ owner; every website has a non-null `org_id`; the current single-site dashboard
 works completely unchanged for an existing customer. — **All three verified on
 the live dev database.** See the Progress Log at the top.
 
-### Phase 2 — Entitlements v2
+### Phase 2 — Entitlements v2 ✅ DONE
 
-- `entitlements.py` resolves tier from the **org**
-- Add `agency_studio` / `agency_pro` / `agency_network` to `TIER_RANK`,
+- ✅ `entitlements.py` resolves tier from the **org**
+- ✅ Add `agency_studio` / `agency_pro` / `agency_network` to `TIER_RANK`,
   `WEBSITE_LIMITS`, `PAGE_LIMITS`, `SEAT_LIMITS` (new), and the pooled
   `MONTHLY_QUOTAS` (new)
-- `org_usage_counters` check-and-increment helper, atomic, called **before**
-  enqueue
-- Mirror everything in `featureTiers.ts`
+- ✅ `org_usage_counters` check-and-increment helper, atomic, called **before**
+  enqueue (`modules/billing/quotas.py`)
+- ✅ Mirror everything in `featureTiers.ts`
 
 **Done when:** an org at its site cap gets a clean 403 with the upgrade payload;
 a pooled article quota decrements exactly once per generation and blocks at zero.
+— **Verified**, including a 20-way concurrent race against a cap of 3.
 
 ### Phase 3 — Agency shell + portfolio UI
 

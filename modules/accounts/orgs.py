@@ -152,6 +152,39 @@ async def membership(
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
+async def default_website(db: AsyncSession, user: User):
+    """The organization's primary website, for endpoints that predate multi-site.
+
+    A few surfaces — Google Search Console, article generation — still act on
+    "the account's website" without naming one, because they were written when
+    an account could only have one. Their old query was
+    `scalar_one_or_none()` on `Website.user_id`, which **raises** the moment an
+    account owns two. On an agency account that is immediate, so this is a
+    correctness fix, not a tidy-up.
+
+    Returns the oldest non-pitch website in the org: deterministic (never
+    arbitrary between requests) and the one a single-site customer means.
+    Pitch-mode sites are excluded — a prospect audit must never become the
+    account's default.
+
+    These endpoints should take an explicit `website_id` once the agency UI has
+    a site switcher (Phase 3). Until then this keeps them coherent instead of
+    crashing.
+    """
+    from core.database.models import Website
+
+    org = await ensure_personal_org(db, user)
+    website = (
+        await db.execute(
+            select(Website)
+            .where(Website.org_id == org.id, Website.is_pitch.is_(False))
+            .order_by(Website.created_at)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return website
+
+
 async def staff_seat_count(db: AsyncSession, org_id: uuid.UUID) -> int:
     """How many paid seats the org is using.
 

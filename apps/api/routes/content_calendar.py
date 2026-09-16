@@ -26,7 +26,7 @@ from apps.api.access import WebsiteScope, resolve_website
 from core.database import get_db
 from core.database.models.content_calendar_item import ContentCalendarItem
 from core.logging import get_logger
-from modules.billing.entitlements import recommendation_limit
+from modules.billing.entitlements import recommendation_limit_for_tier
 
 logger = get_logger(__name__)
 
@@ -83,7 +83,6 @@ async def get_content_calendar(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return the 4-week monthly content calendar, grouped by week."""
-    current_user = scope.user   # None for admin sessions
 
     result = await db.execute(
         select(ContentCalendarItem)
@@ -98,7 +97,7 @@ async def get_content_calendar(
     # items and top `limit` gap items (lowest source_priority = highest
     # priority). Enforced here so a lower tier can never see more scheduled
     # content than its plan allows. total_available drives the upsell CTA.
-    limit = recommendation_limit(current_user)
+    limit = recommendation_limit_for_tier(scope.tier)
     total_available = len(items)
     if limit is not None:
         by_source: dict[str, list] = {}

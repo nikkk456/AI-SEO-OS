@@ -35,13 +35,25 @@ _PLAN_SETTING = {
     ("starter", "annual"): "razorpay_plan_starter_annual",
     ("pro", "monthly"): "razorpay_plan_pro_monthly",
     ("pro", "annual"): "razorpay_plan_pro_annual",
+    # Legacy agency id — kept so an existing subscription can still be read.
     ("agency", "monthly"): "razorpay_plan_agency_monthly",
     ("agency", "annual"): "razorpay_plan_agency_annual",
+    # Agency slabs (AGENCY_MODE_BUILD_PLAN.md §12).
+    ("agency_studio", "monthly"): "razorpay_plan_agency_studio_monthly",
+    ("agency_studio", "annual"): "razorpay_plan_agency_studio_annual",
+    ("agency_pro", "monthly"): "razorpay_plan_agency_pro_monthly",
+    ("agency_pro", "annual"): "razorpay_plan_agency_pro_annual",
+    ("agency_network", "monthly"): "razorpay_plan_agency_network_monthly",
+    ("agency_network", "annual"): "razorpay_plan_agency_network_annual",
     # Freemium "Audit Unlock" — monthly only.
     ("audit", "monthly"): "razorpay_plan_audit_monthly",
 }
 
-VALID_TIERS = {"starter", "pro", "agency", "audit"}
+VALID_TIERS = {
+    "starter", "pro", "audit",
+    "agency",  # legacy
+    "agency_studio", "agency_pro", "agency_network",
+}
 VALID_PERIODS = {"monthly", "annual"}
 
 

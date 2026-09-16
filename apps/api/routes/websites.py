@@ -22,11 +22,10 @@ from core.database import get_db
 from core.database.models import CrawlJob, CrawlStatus, Page, PageStatus, Website, BusinessUnderstanding, Entity, Topic, User
 from core.logging import get_logger
 from modules.billing.entitlements import (
-    effective_tier,
-    page_limit,
-    recrawl_limit,
-    resolve_tier,
-    website_limit,
+    org_tier,
+    page_limit_for_tier,
+    recrawl_limit_for_tier,
+    website_limit_for_tier,
 )
 from modules.classification.classifier import PageClassifier
 from modules.extraction.content_extractor import ContentExtractor
@@ -71,7 +70,8 @@ async def submit_website(
         # Enforce the per-tier website cap BEFORE creating a new row. Re-submitting
         # an already-owned domain (website is not None) is always allowed; only a
         # genuinely new website counts against the cap.
-        cap = website_limit(current_user)
+        tier = org_tier(org)
+        cap = website_limit_for_tier(tier)
         # Counted per ORG (the billing unit), and pitch-mode audits are excluded
         # because they are prospects, not paid client slots — see §10.5.
         owned = (
@@ -88,7 +88,7 @@ async def submit_website(
                 detail={
                     "error": "upgrade_required",
                     "feature": "additional_website",
-                    "current_tier": effective_tier(current_user),
+                    "current_tier": tier,
                     "limit": cap,
                     "message": (
                         f"Your plan includes {cap} website{'s' if cap != 1 else ''}. "
@@ -144,10 +144,10 @@ async def submit_website(
     # small teaser cap; paid tiers use their PAGE_LIMITS value.
     from apps.worker.tasks.crawl import start_crawl_job
 
-    if resolve_tier(current_user.plan_tier, current_user.subscription_status) == "free":
+    if org_tier(org) == "free":
         max_pages = settings.free_tier_max_pages
     else:
-        max_pages = page_limit(current_user)
+        max_pages = page_limit_for_tier(org_tier(org))
     start_crawl_job.delay(str(crawl_job.id), str(website.id), root_url, max_pages)
 
     logger.info("Crawl job created", crawl_job_id=str(crawl_job.id), max_pages=max_pages)
@@ -192,7 +192,6 @@ async def recrawl_website(
     only re-crawl a website they own.
     """
     website = scope.website
-    current_user = scope.user   # None for admin sessions
 
     # Don't double-dispatch if a crawl is already running/queued.
     active_job_result = await db.execute(
@@ -215,7 +214,7 @@ async def recrawl_website(
     # Enforce the per-tier lifetime manual re-crawl cap (Pro = 1, Agency = none).
     # Admin callers (current_user None) are uncapped. Only `manual` jobs count —
     # the initial sign-up crawl and the automatic 14-day re-crawl are excluded.
-    cap = recrawl_limit(current_user)
+    cap = recrawl_limit_for_tier(scope.tier)
     if cap is not None:
         used = (
             await db.execute(
@@ -231,7 +230,7 @@ async def recrawl_website(
                 detail={
                     "error": "upgrade_required",
                     "feature": "manual_recrawl",
-                    "current_tier": effective_tier(current_user) if current_user else None,
+                    "current_tier": scope.tier,
                     "limit": cap,
                     "message": (
                         f"Your plan includes {cap} manual re-crawl"
@@ -248,16 +247,17 @@ async def recrawl_website(
     db.add(crawl_job)
     await db.flush()
 
-    # Apply the owner's per-tier page cap on re-crawls. Free uses the small teaser
-    # cap (the tier gate in analyze.py also stops free accounts after analysis);
-    # paid tiers use their PAGE_LIMITS value (Starter 500, Pro 1000, Agency 2000).
-    owner = (
-        await db.execute(select(User).where(User.id == website.user_id))
-    ).scalar_one_or_none() if website.user_id else None
-    if owner and resolve_tier(owner.plan_tier, owner.subscription_status) == "free":
+    # Apply the organization's per-tier page cap on re-crawls. Free uses the
+    # small teaser cap (the tier gate in analyze.py also stops free accounts
+    # after analysis); paid tiers use their PAGE_LIMITS value.
+    #
+    # Taken from scope.tier rather than by looking up websites.user_id: on an
+    # agency account the caller is frequently NOT the row's user_id, and the
+    # plan belongs to the org anyway. Admin resolves to "admin" → uncapped.
+    if scope.tier == "free":
         max_pages = settings.free_tier_max_pages
     else:
-        max_pages = page_limit(owner)  # None for admin/ownerless → uncapped
+        max_pages = page_limit_for_tier(scope.tier)
 
     from apps.worker.tasks.crawl import start_crawl_job
 
@@ -290,9 +290,8 @@ async def get_recrawl_status(
     gets allowed=false with limit 0.
     """
     website = scope.website
-    current_user = scope.user   # None for admin sessions
 
-    cap = recrawl_limit(current_user)  # int | None (None = unlimited)
+    cap = recrawl_limit_for_tier(scope.tier)  # int | None (None = unlimited)
     used = (
         await db.execute(
             select(sa_func.count(CrawlJob.id)).where(

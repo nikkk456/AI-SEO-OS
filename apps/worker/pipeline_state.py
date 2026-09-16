@@ -207,13 +207,22 @@ def _website_effective_tier(website_id: str) -> str:
 
 
 def select_user_for_website(website_id: str):
-    """SELECT (plan_tier, subscription_status) for the website's owner."""
+    """SELECT (plan_tier, subscription_status) governing this website.
+
+    Read from the website's ORGANIZATION, which is what is billed. Joining
+    through `websites.user_id` instead would be wrong on an agency account —
+    that column records whoever happened to add the site, not the payer, and it
+    is dropped entirely in Migration C.
+
+    The name is kept because callers and tests reference it; it now returns the
+    org's plan rather than a user's.
+    """
     from sqlalchemy import select as _select
-    from core.database.models import User, Website
+    from core.database.models import Organization, Website
 
     return (
-        _select(User.plan_tier, User.subscription_status)
-        .join(Website, Website.user_id == User.id)
+        _select(Organization.plan_tier, Organization.subscription_status)
+        .join(Website, Website.org_id == Organization.id)
         .where(Website.id == _uuid.UUID(website_id))
         .limit(1)
     )

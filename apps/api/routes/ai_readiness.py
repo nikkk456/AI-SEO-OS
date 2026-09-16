@@ -22,7 +22,10 @@ from core.database.models import (
 )
 from core.database.models.page_restructure import PageRestructure
 from core.logging import get_logger
-from modules.billing.entitlements import has_feature, page_restructure_limit
+from modules.billing.entitlements import (
+    has_feature_for_tier,
+    page_restructure_limit_for_tier,
+)
 from modules.ai_readiness.citability import weighted_site_average
 from modules.ai_readiness.schema_audit import (
     generate_schema_audit_report,
@@ -47,7 +50,6 @@ async def get_ai_readiness(
     Free accounts get the TEASER subset (scores + 5 worst pages); the Audit-Unlock
     tier gets the full payload (page-level breakdown, schema fix plans, progress).
     """
-    current_user = scope.user   # None for admin sessions
 
     # Per-page AI-readiness fields (only the columns we need)
     pages_r = await db.execute(
@@ -117,7 +119,7 @@ async def get_ai_readiness(
     # Free accounts see only the headline scores + the 5 worst pages. Everything
     # below (schema fix plans, zero-click detail, full per-page breakdown,
     # progress) is the paid Audit-Unlock surface — so we don't even compute it.
-    if not has_feature(current_user, "audit_full"):
+    if not has_feature_for_tier(scope.tier, "audit_full"):
         et = (
             await db.execute(
                 select(EEATScore.score, EEATScore.band).where(
@@ -284,7 +286,7 @@ async def get_ai_readiness(
     )
     restructured_ids = [str(pid) for (pid,) in restructured_r.all()]
     restructure_quota = {
-        "limit": page_restructure_limit(current_user),  # None = unlimited
+        "limit": page_restructure_limit_for_tier(scope.tier),  # None = unlimited
         "used": len(restructured_ids),
         "page_ids": restructured_ids,
     }

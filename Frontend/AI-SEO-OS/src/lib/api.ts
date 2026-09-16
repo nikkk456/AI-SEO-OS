@@ -62,7 +62,11 @@ export interface AuthUser {
 // is the ₹1499/mo Audit plan (monthly only); `agency` is custom-priced (sold via
 // contact form). `free` is not a purchasable PlanTier — it's the default when
 // plan_tier is null/"free".
-export type PlanTier = 'audit' | 'starter' | 'pro' | 'agency';
+export type PlanTier =
+  | 'audit' | 'starter' | 'pro'
+  /** Legacy agency id, retained so existing rows keep resolving. Not sellable. */
+  | 'agency'
+  | 'agency_studio' | 'agency_pro' | 'agency_network';
 export type BillingPeriod = 'monthly' | 'annual';
 
 export interface RegisterRequest {

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.access import WebsiteScope, resolve_website
-from modules.billing.entitlements import recommendation_limit
+from modules.billing.entitlements import recommendation_limit_for_tier
 from core.database import get_db
 from core.database.models import (
     Topic,
@@ -44,7 +44,6 @@ async def get_authority_scores(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return topical authority scores for all parent topics."""
-    current_user = scope.user   # None for admin sessions
 
     scores_r = await db.execute(
         select(TopicalAuthorityScore)
@@ -57,7 +56,7 @@ async def get_authority_scores(
     # authority clusters (highest overall_score first); Pro+ see more. Enforced
     # here so the raw list AND the Zone Matrix derived from it can never exceed
     # the plan — the slice is the security boundary, not just a UI cosmetic.
-    limit = recommendation_limit(current_user)
+    limit = recommendation_limit_for_tier(scope.tier)
     total_available = len(scores)
     capped = limit is not None and total_available > limit
     if limit is not None:
@@ -127,7 +126,6 @@ async def get_content_gaps(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return detected content gaps, optionally filtered."""
-    current_user = scope.user   # None for admin sessions
 
     query = select(ContentGap).where(ContentGap.website_id == website_id)
 
@@ -151,7 +149,7 @@ async def get_content_gaps(
     # Tier cap: lower tiers see only their plan's slice (highest-priority first).
     # `total_available`/`capped` tell the FE how many gaps the cap is hiding so it
     # can show an "upgrade to unlock all" CTA (the slice is the security boundary).
-    limit = recommendation_limit(current_user)
+    limit = recommendation_limit_for_tier(scope.tier)
     total_available = len(gaps_sorted)
     capped = limit is not None and total_available > limit
     if limit is not None:
@@ -346,7 +344,6 @@ async def get_validated_gaps(
     Always 200. `computed: false` if the gap pipeline hasn't produced scored
     topics yet (FE renders an empty state).
     """
-    current_user = scope.user   # None for admin sessions
 
     scored_r = await db.execute(
         select(Topic)
@@ -369,7 +366,7 @@ async def get_validated_gaps(
     # top gaps; Pro+ see the full brief set. Enforced here so the FE can never
     # request more than the plan allows. The reserve pool (ranks beyond the brief
     # set) is suppressed for capped tiers too — it must not leak via the raw API.
-    limit = recommendation_limit(current_user)
+    limit = recommendation_limit_for_tier(scope.tier)
     # Everything a Pro+ account would unlock here: the full brief set + reserve pool.
     total_available = len(top_gaps) + len(reserve_gaps)
     capped = limit is not None and total_available > limit
@@ -421,7 +418,6 @@ async def get_content_roadmap(
     components work without changes. When this endpoint returns data the
     dashboard uses it instead of the old content_plans table.
     """
-    current_user = scope.user   # None for admin sessions
 
     topics_r = await db.execute(
         select(Topic)
@@ -432,7 +428,7 @@ async def get_content_roadmap(
 
     # Tier cap: lower tiers get a shorter gap-plan roadmap (top-ranked first).
     # total_available/capped drive the "unlock the full roadmap" CTA on the FE.
-    limit = recommendation_limit(current_user)
+    limit = recommendation_limit_for_tier(scope.tier)
     total_available = len(topics)
     capped = limit is not None and total_available > limit
     if limit is not None:
@@ -661,7 +657,6 @@ async def get_seo_strategy(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return SEO recommendations ordered by priority."""
-    current_user = scope.user   # None for admin sessions
 
     # Fetch the special strategy_analysis row separately for rich frontend rendering
     analysis_r = await db.execute(
@@ -696,7 +691,7 @@ async def get_seo_strategy(
     # Tier cap: Starter (and below) see only their plan's number of SEO blog
     # recommendations (highest-priority first); Pro+ see all. The strategy engine
     # always generates 5 — the slice is what each tier is entitled to view.
-    limit = recommendation_limit(current_user)
+    limit = recommendation_limit_for_tier(scope.tier)
     total_available = len(recs_sorted)
     capped = limit is not None and total_available > limit
     if limit is not None:

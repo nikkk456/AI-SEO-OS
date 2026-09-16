@@ -26,6 +26,7 @@ from apps.api.routes.auth import get_current_user
 from core.database import get_db
 from core.database.models import User, Website
 from core.logging import get_logger
+from modules.accounts import orgs as org_store
 
 logger = get_logger(__name__)
 
@@ -45,8 +46,15 @@ class ConnectRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 async def _get_website(user: User, db: AsyncSession) -> Website:
-    result = await db.execute(select(Website).where(Website.user_id == user.id))
-    website = result.scalar_one_or_none()
+    """This account's primary website.
+
+    Org-scoped and deterministic. The previous implementation was
+    `scalar_one_or_none()` on `Website.user_id`, which RAISES once an account
+    owns two websites — immediate on any agency account. See
+    modules/accounts/orgs.default_website for why this endpoint should take an
+    explicit website_id once the agency site switcher lands.
+    """
+    website = await org_store.default_website(db, user)
     if not website:
         raise HTTPException(status_code=404, detail="No website found for this account")
     return website

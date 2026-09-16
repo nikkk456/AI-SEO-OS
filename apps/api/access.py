@@ -22,13 +22,16 @@ A 403 on someone else's website confirms that the UUID exists. That is an
 information leak in its own right (it lets an attacker enumerate valid ids).
 A caller who may not see a website is told it does not exist.
 
-Forward compatibility (agency mode)
------------------------------------
-Today ownership means `websites.user_id == user.id`. In Phase 1 it becomes
-"the website's organization has this user as a member". That change happens
-entirely inside `_visible_website_predicate()` and `_load_context()` — every
-call site in every route stays byte-for-byte identical. That is the whole point
-of funnelling access through one module.
+What "ownership" means
+----------------------
+A website is visible when its owning ORGANIZATION has the caller as an active
+member (Phase 1). A `client_viewer` is narrowed further to the single client
+folder their membership names.
+
+That definition moved from `websites.user_id` to org membership without a single
+route call site changing — the whole point of funnelling access through one
+module. Entitlements followed the same path in Phase 2: the tier gate now reads
+`ctx.tier` (the organization's plan) instead of the calling user's copy.
 """
 
 from __future__ import annotations
@@ -53,7 +56,12 @@ from core.database.models import (
     User,
     Website,
 )
-from modules.billing.entitlements import effective_tier, has_feature
+from modules.billing.entitlements import (
+    ADMIN_TIER,
+    effective_tier,
+    has_feature_for_tier,
+    org_tier,
+)
 
 _bearer = HTTPBearer(auto_error=False)
 _ALGORITHM = "HS256"
@@ -99,19 +107,24 @@ class AccessContext:
 
     @property
     def tier(self) -> str:
-        """Effective plan tier. Admins are reported as `admin` (uncapped).
+        """Effective plan tier — the single input to every entitlement check.
 
-        Reads the ORGANIZATION's plan, falling back to the user's copy while
-        the dual-write window is open — an account that somehow has no org row
-        must still resolve to its real tier rather than silently dropping to
-        free. Phase 2 makes the org the only source.
+        Read from the ORGANIZATION, because that is what is being billed. An
+        agency's staff member has no plan of their own; judging them on their
+        user row would have given a strategist at a Network-tier agency the
+        entitlements of whatever their personal row happened to say.
+
+        The user fallback covers an account with no org row at all (created by
+        a pre-org build, or restored from an older dump) — it must resolve to
+        its real tier rather than silently dropping to free. It disappears with
+        `users.plan_tier` in Migration C.
+
+        Admins are reported as `admin`, which every cap treats as uncapped.
         """
         if self.is_admin:
-            return "admin"
+            return ADMIN_TIER
         if self.org is not None:
-            from modules.billing.entitlements import resolve_tier
-
-            return resolve_tier(self.org.plan_tier, self.org.subscription_status)
+            return org_tier(self.org)
         return effective_tier(self.user) if self.user else "free"
 
 
@@ -139,6 +152,15 @@ class WebsiteScope:
     @property
     def is_admin(self) -> bool:
         return self.ctx.is_admin
+
+    @property
+    def tier(self) -> str:
+        """The owning organization's effective plan tier."""
+        return self.ctx.tier
+
+    @property
+    def org_id(self) -> uuid.UUID | None:
+        return self.ctx.org_id
 
 
 class WebsiteNotVisible(HTTPException):
@@ -330,13 +352,17 @@ def resolve_website(
         ctx = await _load_context(request, creds, db)
 
         if feature and not ctx.is_admin:
-            if not has_feature(ctx.user, feature):
+            # Gated on the ORGANIZATION's plan (ctx.tier), which is where
+            # billing now lives. Previously this read the user's copy; an
+            # agency's staff member would then have been judged on their own
+            # user row rather than the plan the agency actually pays for.
+            if not has_feature_for_tier(ctx.tier, feature):
                 raise HTTPException(
                     status_code=403,
                     detail={
                         "error": "upgrade_required",
                         "feature": feature,
-                        "current_tier": effective_tier(ctx.user),
+                        "current_tier": ctx.tier,
                         "message": "Upgrade your plan to unlock this.",
                     },
                 )

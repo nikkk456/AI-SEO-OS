@@ -25,7 +25,7 @@ from core.database.models import (
 )
 from core.logging import get_logger
 from modules.ai_visibility.engines import ENGINE_LABELS
-from modules.billing.entitlements import effective_tier, has_feature
+from modules.billing.entitlements import has_feature_for_tier
 
 logger = get_logger(__name__)
 
@@ -96,8 +96,7 @@ async def get_ai_visibility(
     recommendations are stripped for accounts below Audit Unlock (`current_user`
     is None for admin tokens → full access).
     """
-    current_user = scope.user   # None for admin sessions
-    reco_locked = current_user is not None and not has_feature(current_user, "ai_visibility")
+    reco_locked = not has_feature_for_tier(scope.tier, "ai_visibility")
 
     runs_r = await db.execute(
         select(AIVisibilityRun)
@@ -232,7 +231,7 @@ async def trigger_ai_visibility_run(
     from datetime import datetime, timezone
 
     # Admin (current_user is None) is treated as top tier — no cost guard.
-    tier = effective_tier(current_user) if current_user is not None else "agency"
+    tier = scope.tier
     subscription = (
         await db.execute(
             select(Subscription)

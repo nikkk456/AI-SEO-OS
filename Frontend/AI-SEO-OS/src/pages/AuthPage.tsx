@@ -20,8 +20,19 @@ import {
 import { RegisterFlow } from './auth/RegisterFlow';
 import { OtpStep } from './auth/OtpStep';
 
-const PLAN_LABELS: Record<PlanTier, string> = { audit: 'Audit', starter: 'Starter', pro: 'Growth', agency: 'PRO' };
-const PLAN_TIERS: PlanTier[] = ['starter', 'pro', 'agency'];
+const PLAN_LABELS: Record<PlanTier, string> = {
+  audit: 'Audit',
+  starter: 'Starter',
+  pro: 'Growth',
+  agency: 'PRO',               // legacy id — still labelled for existing rows
+  agency_studio: 'Studio',
+  agency_pro: 'Agency',
+  agency_network: 'Network',
+};
+// Self-serve signup offers the single-site ladder plus Studio. The larger
+// agency slabs are sold through the contact form (AGENCY_MODE_BUILD_PLAN.md §12),
+// so they are deliberately absent here.
+const PLAN_TIERS: PlanTier[] = ['starter', 'pro', 'agency_studio'];
 
 const CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
