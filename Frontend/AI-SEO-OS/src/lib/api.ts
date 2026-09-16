@@ -983,7 +983,7 @@ export async function submitWebsite(url: string): Promise<SubmitResponse> {
 }
 
 export async function getCrawlJobs(websiteId: string): Promise<CrawlJobInfo[]> {
-  const res = await fetch(`${API_BASE}/${websiteId}/crawl-jobs`);
+  const res = await fetch(`${API_BASE}/${websiteId}/crawl-jobs`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch crawl jobs`);
   return res.json();
 }
@@ -1010,13 +1010,13 @@ export class RecrawlLimitError extends Error {
 }
 
 export async function getRecrawlStatus(websiteId: string): Promise<RecrawlStatus> {
-  const res = await fetch(`${API_BASE}/${websiteId}/recrawl-status`);
+  const res = await fetch(`${API_BASE}/${websiteId}/recrawl-status`, { headers: authHeaders() });
   if (!res.ok) throw new Error('Failed to fetch re-crawl status');
   return res.json();
 }
 
 export async function recrawlWebsite(websiteId: string): Promise<CrawlJobInfo> {
-  const res = await fetch(`${API_BASE}/${websiteId}/recrawl`, { method: 'POST' });
+  const res = await fetch(`${API_BASE}/${websiteId}/recrawl`, { method: 'POST', headers: authHeaders() });
   if (res.status === 403) {
     let msg = 'You have used all the manual re-crawls included in your plan.';
     try {
@@ -1030,19 +1030,19 @@ export async function recrawlWebsite(websiteId: string): Promise<CrawlJobInfo> {
 }
 
 export async function classifyPages(websiteId: string): Promise<ClassifyResponse> {
-  const res = await fetch(`${API_BASE}/${websiteId}/classify`, { method: 'POST' });
+  const res = await fetch(`${API_BASE}/${websiteId}/classify`, { method: 'POST', headers: authHeaders() });
   if (!res.ok) throw new Error(`Classification failed`);
   return res.json();
 }
 
 export async function extractContent(websiteId: string): Promise<ExtractResponse> {
-  const res = await fetch(`${API_BASE}/${websiteId}/extract`, { method: 'POST' });
+  const res = await fetch(`${API_BASE}/${websiteId}/extract`, { method: 'POST', headers: authHeaders() });
   if (!res.ok) throw new Error(`Extraction failed`);
   return res.json();
 }
 
 export async function getWebsiteSummary(websiteId: string): Promise<WebsiteSummary> {
-  const res = await fetch(`${API_BASE}/${websiteId}/summary`);
+  const res = await fetch(`${API_BASE}/${websiteId}/summary`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch summary`);
   return res.json();
 }
@@ -1074,25 +1074,25 @@ export async function exportReportPdf(websiteId: string): Promise<void> {
 }
 
 export async function getIntelligence(websiteId: string): Promise<IntelligenceData> {
-  const res = await fetch(`${API_BASE}/${websiteId}/intelligence`);
+  const res = await fetch(`${API_BASE}/${websiteId}/intelligence`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch intelligence`);
   return res.json();
 }
 
 export async function getTopics(websiteId: string): Promise<TopicsData> {
-  const res = await fetch(`${API_BASE}/${websiteId}/topics`);
+  const res = await fetch(`${API_BASE}/${websiteId}/topics`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch topics`);
   return res.json();
 }
 
 export async function getPipelineStatus(websiteId: string): Promise<PipelineStatus> {
-  const res = await fetch(`${API_BASE}/${websiteId}/pipeline-status`);
+  const res = await fetch(`${API_BASE}/${websiteId}/pipeline-status`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch pipeline status`);
   return res.json();
 }
 
 export async function resumePipeline(websiteId: string): Promise<ResumeResponse> {
-  const res = await fetch(`${API_BASE}/${websiteId}/resume`, { method: 'POST' });
+  const res = await fetch(`${API_BASE}/${websiteId}/resume`, { method: 'POST', headers: authHeaders() });
   if (!res.ok) throw new Error(`Resume failed`);
   return res.json();
 }

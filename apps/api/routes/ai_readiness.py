@@ -8,19 +8,17 @@ GET /{website_id}/ai-readiness  — AI Citability report + schema audit + E-E-A-
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.routes.auth import get_current_user
+from apps.api.access import WebsiteScope, resolve_website
 from core.database import get_db
 from core.database.models import (
-    Website,
     Page,
     EEATScore,
     AnalysisSnapshot,
     SnapshotType,
-    User,
 )
 from core.database.models.page_restructure import PageRestructure
 from core.logging import get_logger
@@ -28,7 +26,6 @@ from modules.billing.entitlements import has_feature, page_restructure_limit
 from modules.ai_readiness.citability import weighted_site_average
 from modules.ai_readiness.schema_audit import (
     generate_schema_audit_report,
-    recommend_schema_for_page,
 )
 from modules.ai_readiness.schema_generator import generate_schema_for_page
 
@@ -42,7 +39,7 @@ _BANDS = ["highly_citable", "partially_citable", "needs_work", "not_ai_ready"]
 @router.get("/{website_id}/ai-readiness")
 async def get_ai_readiness(
     website_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
+    scope: WebsiteScope = Depends(resolve_website()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """AI-readiness report. Always 200 (empty if not computed).
@@ -50,13 +47,7 @@ async def get_ai_readiness(
     Free accounts get the TEASER subset (scores + 5 worst pages); the Audit-Unlock
     tier gets the full payload (page-level breakdown, schema fix plans, progress).
     """
-    website = (
-        await db.execute(select(Website).where(Website.id == website_id))
-    ).scalar_one_or_none()
-    if website is None:
-        raise HTTPException(status_code=404, detail="Website not found")
-    if website.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Not your website")
+    current_user = scope.user   # None for admin sessions
 
     # Per-page AI-readiness fields (only the columns we need)
     pages_r = await db.execute(

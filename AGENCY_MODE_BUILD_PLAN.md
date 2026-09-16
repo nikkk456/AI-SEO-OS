@@ -1,0 +1,1124 @@
+# AGENCY MODE — Build Plan & System Architecture
+
+> **Version:** 1.1
+> **Written:** 2026-09-16
+> **Status:** IN PROGRESS — see the Progress Log below
+> **Branch target:** `AEO-GEO`
+> **Siblings:** `ARCHITECTURE_BUILD_PLAN.md`, `ARTICLE_GENERATION_BUILD_PLAN.md`, `PRODUCT_DOCUMENT.md`
+
+---
+
+## ⏱ PROGRESS LOG — read this first
+
+**This section is the handover.** If you are picking this work up in a fresh
+session with no prior context, this table plus §17 (implementation rules) tells
+you exactly where things stand. **Update it at the end of every phase.**
+
+| Phase | Name | Status | Completed |
+|---|---|---|---|
+| **0** | Tenant isolation hardening 🔴 security | ✅ **DONE** | 2026-09-16 |
+| **1** | Organization layer | ⬜ Not started | — |
+| **2** | Entitlements v2 | ⬜ Not started | — |
+| **3** | Agency shell + portfolio UI | ⬜ Not started | — |
+| **4** | Team, roles, invites | ⬜ Not started | — |
+| **5** | Client folders + client portal | ⬜ Not started | — |
+| **6** | White-labelling | ⬜ Not started | — |
+| **7** | Billing — 3 agency slabs | ⬜ Not started | — |
+| **8** | Bulk actions, Pitch Mode, queue fairness | ⬜ Not started | — |
+| **9** | Scale hardening | ⬜ Not started | — |
+
+### Decisions already locked (do not re-litigate)
+
+1. **Universal Organization layer** — every account gets an org, existing users
+   backfilled into a personal one-member org. Never branch on "is this an
+   agency"; branch on plan tier or role. (§3)
+2. **Read-only white-labelled client portal** — the agency's clients get their
+   own logins. Client viewers are **free and unlimited**, they do not consume
+   paid seats. (§8)
+3. **White-label = logo + accent colour + PDF branding only.** No custom domains
+   in v1. (§9)
+4. **Pricing by client sites with seats bundled** — Studio ₹24,999 / Agency
+   ₹49,999 / Network ₹99,999 per month, ex-GST. (§12)
+
+### How to verify the work so far
+
+```sh
+./scripts/run_tests.sh              # full suite — must be green
+docker compose exec api alembic current
+```
+
+---
+
+### ✅ Phase 0 — Tenant isolation hardening (done 2026-09-16)
+
+**What it fixed.** A live IDOR. Before this, `strategy.py`, `ai_readiness.py`
+and `entity_optimization.py` served any `website_id` from the URL with no
+ownership check, and **nine endpoints in `websites.py` had no authentication at
+all** — `GET /summary`, `/intelligence`, `/topics`, `/crawl-jobs`,
+`/pipeline-status`, `/entity-optimization` and the `POST /classify`,
+`/extract`, `/resume` triggers were reachable by anyone on the internet holding
+a website UUID. The frontend was calling six of them with no token, which is
+why it went unnoticed.
+
+**What was built.**
+
+- **`apps/api/access.py`** (new) — the single gate. `AccessContext`,
+  `WebsiteScope`, `resolve_website(feature=..., write=...)`,
+  `visible_websites()`, `require_context()`. Admin-session bypass preserved.
+  Cross-tenant access returns **404, never 403**, so a caller can never confirm
+  a foreign website exists.
+- **All 30 client-facing `{website_id}` endpoints converted** across
+  `websites.py`, `strategy.py`, `ai_readiness.py`, `entity_optimization.py`,
+  `content_calendar.py`, `ai_visibility.py`, `reports.py`. No route module
+  queries `Website` by primary key any more. The 16 `/api/v1/admin/...` routes
+  are deliberately exempt — they have their own TOTP-backed session auth.
+- **`noload("*")` on the gate's website query.** `Website` declares
+  `lazy="selectin"` on `pages`/`entities`/`topics`/`crawl_jobs`, so a naive
+  `select(Website)` would eagerly load every page of the site on every guarded
+  request. This made the new code *faster* than what it replaced.
+- **`tests/` harness created** (was empty) — `conftest.py` with two isolated
+  throwaway tenants, plus `scripts/run_tests.sh`.
+- **`tests/test_tenant_isolation.py`** — six tests, four of them guards:
+  1. AST guard — fails the build if any route takes `website_id` without
+     `Depends(resolve_website(...))`.
+  2. Grep guard — bans the `Website.id == website_id` lookup pattern in routes.
+  3. Live sweep — auto-discovers every `{website_id}` route from the OpenAPI
+     schema, calls each with tenant A's token and tenant B's website id,
+     asserts 404 on all of them.
+  4. Discovery guard — fails if the sweep finds < 25 routes, so it can never
+     pass vacuously.
+  Plus: own-website-still-reachable (stops "return 404 for everything" passing)
+  and previously-public-endpoints-now-401.
+- **Frontend: 10 calls in `lib/api.ts` now send the bearer token** (they sent
+  none). Without this the dashboard would have broken on the backend change.
+
+**Verified, not assumed.** The guards were proven by deliberately removing the
+gate from one endpoint — three of the six tests failed, naming the exact
+function and the fix. Restored, suite green (6/6). Live checks against the
+running stack: all previously-public endpoints now return 401; a real customer
+reading another real customer's website gets 404 on every route while their own
+site still returns 200. Frontend `tsc -b` clean.
+
+**One behaviour worth knowing.** The tier gate runs *before* the ownership
+lookup, so a caller on a plan that lacks a feature gets `403 upgrade_required`
+rather than 404 — even for a website they don't own. That is intentional and
+leak-free: the 403 is identical whether or not the target website exists, so it
+reveals nothing. (The test fixtures use `plan_tier="agency"` precisely so they
+pass every feature gate and reach the ownership check.)
+
+**Carried into Phase 1.** `gsc.py` and `content_generation.py` were *not*
+leaking — they derive the website from the user via a local `_get_website(user)`
+helper. But that helper hard-codes the one-website-per-user assumption and
+must move to the org model in Phase 1. Same for `auth.py`'s `/me` and `/login`,
+which call `scalar_one_or_none()` on the user's websites and will break the
+moment an account has two.
+
+---
+
+## 0. How to read this document
+
+This is written in **plain English on purpose**. Every section answers three
+questions in order:
+
+1. **What are we building?** (the idea, no jargon)
+2. **How does it work?** (the architecture — tables, code paths, rules)
+3. **Why won't it break when we grow?** (the scaling answer)
+
+If you only read one section, read **§3 (The One Big Idea)** and **§5 (Tenant
+Isolation)**. Everything else follows from those two.
+
+**The golden rule for implementation:** this document is the contract. When
+building, follow the architecture here exactly. Do not invent a shortcut that
+works for 5 agencies but breaks at 500. If reality forces a deviation, update
+this document first, then write the code.
+
+---
+
+## 1. The problem, in one paragraph
+
+Right now OPSYRA is a **one-person, one-website product**. You sign up, you
+attach your website, you get your dashboard. The database technically allows a
+user to own several websites, but the entire application — login, `/me`, the
+dashboard page, the billing quotas — assumes there is exactly **one**.
+
+Marketing agencies don't work that way. A single agency has 10–60 client
+brands. Three to fifteen people inside that agency need to work on them. Each
+client wants to see their own report — under the *agency's* logo, not ours.
+None of that exists today.
+
+So: **agencies literally cannot use the product**, no matter how much they'd
+be willing to pay. That's the gap we're closing.
+
+---
+
+## 2. Why agencies are the right customer
+
+Worth writing down, because it shapes every design decision below:
+
+| Reason | What it means for the build |
+|---|---|
+| They have **many** websites | Volume pricing works; per-site cost drops for them, total revenue rises for us |
+| They **resell** our output to their clients | White-labelling isn't a nice-to-have, it's the purchase reason |
+| They have **budget** (tooling is 3–8% of their retainer revenue) | We can price 3–12× above the Growth plan |
+| They **churn less** — once 25 client sites live inside a tool, leaving is painful | Multi-site data itself becomes the lock-in |
+| They are always **pitching new business** | A feature that helps them *win* clients is worth more than one that helps them *service* clients |
+
+That last row is why **Pitch Mode** (§10) exists in this plan. It's the feature
+an agency owner will actually get excited about on a sales call.
+
+---
+
+## 3. The One Big Idea — the Organization layer
+
+### What we're building
+
+Today the ownership chain is:
+
+```
+User  ──owns──▶  Website  ──▶  all the analysis data
+```
+
+We're inserting one layer in the middle:
+
+```
+Organization  ──has──▶  Members (people, with roles)
+     │
+     ├──has──▶  Clients (a client brand / folder)
+     │              │
+     │              └──has──▶  Websites  ──▶  all the analysis data
+     │
+     └──has──▶  Subscription, plan, quotas, branding
+```
+
+**In plain terms:** an *Organization* is the account. People belong to it.
+Websites belong to it. The bill belongs to it. A "user" is now just a person
+who can log in — they own nothing by themselves.
+
+### The critical decision: EVERY account gets an Organization
+
+Not just agencies. When this ships, every single existing customer — free,
+Audit, Starter, Growth — gets their own Organization created automatically with
+exactly one member (themselves) and their existing website inside it.
+
+**Why this matters more than anything else in this document:**
+
+If we only gave agencies organizations, every endpoint in the codebase would
+need to ask *"is this an agency or a normal user?"* and branch. There are **51
+endpoints that take a `website_id`**. That's 51 places where a future developer
+can forget the branch and create a data leak. Multiply by every new feature
+forever.
+
+With a universal Organization layer there is **one code path**. A solo founder
+is simply an organization of one person with one website. The code never knows
+or cares whether the org is an agency. Agency-ness becomes a *plan tier* and a
+*UI shell*, not a parallel universe of logic.
+
+This is the single decision that makes the system scale cleanly.
+
+### Vocabulary (use these words consistently in code and UI)
+
+| Word | Means | Example |
+|---|---|---|
+| **Organization** (`org`) | The account that owns everything and pays the bill | "Brightwave Digital" |
+| **Member** | A person who can log into an organization | Priya, the SEO lead |
+| **Role** | What a member is allowed to do | `owner`, `admin`, `strategist`, `client_viewer` |
+| **Client** | A folder representing one of the agency's customers | "Kapoor Jewellers" |
+| **Website** | A domain being analysed, inside a Client | `kapoorjewellers.com` |
+| **Portfolio** | The agency's view of all their client sites at once | The new `/agency` home screen |
+| **Personal org** | An auto-created org for a normal single-site customer | Invisible to that customer |
+
+---
+
+## 4. System architecture — the full picture
+
+```
+                       ┌──────────────────────────────────────────┐
+                       │            BROWSER (React)               │
+                       │                                          │
+                       │  /agency          Portfolio overview     │
+                       │  /agency/clients  Client folders         │
+                       │  /agency/site/:id Existing dashboard     │
+                       │  /agency/team     Members + invites      │
+                       │  /agency/branding White-label settings   │
+                       │  /agency/billing  Plan + usage           │
+                       │  /portal          Client read-only view  │
+                       │  /dashboard       Solo user (unchanged)  │
+                       └────────────────────┬─────────────────────┘
+                                            │  JWT: { sub: user_id,
+                                            │         org: org_id }
+                                            ▼
+        ┌───────────────────────────────────────────────────────────────┐
+        │                      FastAPI  (apps/api)                      │
+        │                                                               │
+        │   ┌───────────────────────────────────────────────────────┐   │
+        │   │   ACCESS LAYER  (new — apps/api/access.py)             │   │
+        │   │                                                       │   │
+        │   │   get_access_context()  → AccessContext               │   │
+        │   │   resolve_website()     → WebsiteScope  ◀── THE GATE  │   │
+        │   │   require_role(...)     → role guard                  │   │
+        │   │   require_feature(...)  → tier guard (existing)        │   │
+        │   └───────────────────────────────────────────────────────┘   │
+        │                            │                                  │
+        │        every website_id endpoint MUST pass through it         │
+        │                            ▼                                  │
+        │   routes/  websites · strategy · ai_readiness · gaps ·        │
+        │            content_generation · calendar · reports · gsc ...  │
+        └───────────────────────────┬───────────────────────────────────┘
+                                    │
+          ┌─────────────────────────┼──────────────────────────┐
+          ▼                         ▼                          ▼
+  ┌───────────────┐        ┌────────────────┐        ┌──────────────────┐
+  │  PostgreSQL   │        │  Redis         │        │  Celery workers  │
+  │  + pgvector   │        │                │        │                  │
+  │               │        │  stage locks   │        │  crawl → analyze │
+  │  organizations│        │  org crawl     │        │  → authority →   │
+  │  org_members  │        │   semaphore    │        │  gaps → links →  │
+  │  clients      │        │  usage counters│        │  strategy → plan │
+  │  websites     │        │  OTP / session │        │                  │
+  │  subscriptions│        │                │        │  queues:         │
+  │  org_usage    │        │                │        │   interactive    │
+  │  org_invites  │        │                │        │   bulk (low pri) │
+  └───────────────┘        └────────────────┘        └──────────────────┘
+```
+
+### The layers, explained simply
+
+1. **Browser** — the agency gets a new shell (portfolio, clients, team,
+   branding). Inside a single site, they see the *exact same dashboard that
+   exists today*, unchanged. We are not rebuilding the dashboard.
+
+2. **Access layer** — one new file that answers one question: *"is this person
+   allowed to touch this website, and in what capacity?"* Nothing else in the
+   API is allowed to answer that question itself. This is the security spine.
+
+3. **Database** — five new tables, two altered. No existing analysis table is
+   touched; they all hang off `website_id` as they do today.
+
+4. **Redis** — gains a per-organization crawl semaphore so one agency firing 25
+   crawls can't starve everyone else.
+
+5. **Celery** — gains a second priority lane so bulk agency actions queue
+   *behind* interactive single-site actions.
+
+---
+
+## 5. Tenant isolation — the most important section
+
+### The problem we have today (a real, current bug)
+
+Three route files — [`strategy.py`](apps/api/routes/strategy.py),
+[`ai_readiness.py`](apps/api/routes/ai_readiness.py) and
+[`entity_optimization.py`](apps/api/routes/entity_optimization.py) — take a
+`website_id` from the URL and serve that website's data **without checking who
+is asking**. Any logged-in customer who guesses or obtains another customer's
+website UUID can read their complete SEO strategy, gap analysis and audit.
+
+This is a live data-leak class of bug (IDOR) that exists **right now**, before
+agency mode. It must be fixed first — and fixing it properly *is* the
+foundation of multi-tenancy. That's why it's Phase 0.
+
+### The fix: one gate, no exceptions
+
+Create `apps/api/access.py` with a single dependency every website endpoint uses:
+
+```python
+@dataclass(frozen=True)
+class AccessContext:
+    user_id: uuid.UUID | None     # None = admin session
+    org_id: uuid.UUID | None
+    role: str | None              # owner|admin|strategist|client_viewer
+    tier: str                     # resolved plan tier of the ORG
+    client_scope: list[uuid.UUID] | None   # None = all clients in org
+    is_admin: bool
+
+@dataclass(frozen=True)
+class WebsiteScope:
+    website: Website
+    org: Organization
+    ctx: AccessContext
+    can_write: bool               # client_viewer → False
+
+def resolve_website(*, write: bool = False):
+    """FastAPI dependency factory. Returns WebsiteScope or raises."""
+```
+
+Rules, non-negotiable:
+
+- **Every** endpoint that takes a `website_id` depends on `resolve_website()`.
+  No route may ever call `select(Website).where(Website.id == website_id)`
+  directly again.
+- A website the caller may not see returns **404, never 403**. A 403 confirms
+  the UUID exists — that's an information leak on its own.
+- Read vs write is explicit: `resolve_website(write=True)` on anything that
+  triggers a crawl, generation, or mutation. A `client_viewer` fails this.
+- Admin sessions bypass with `is_admin=True` — the existing admin cookie
+  behaviour in [`require_feature`](apps/api/routes/auth.py) is preserved.
+
+### How we keep it correct forever (the scaling answer)
+
+Discipline doesn't scale; **tests do**. We add a guard test:
+
+`tests/test_tenant_isolation.py`
+
+1. **Static guard** — walks every file in `apps/api/routes/`, parses the AST,
+   and fails the build if any route function takes a `website_id` parameter but
+   does not depend on `resolve_website`. A new developer physically cannot merge
+   an unscoped endpoint.
+2. **Live guard** — creates two orgs with one website each, then hits *every*
+   registered route that contains `{website_id}` with Org A's token and Org B's
+   website id, asserting 404 on all of them. Auto-discovered from
+   `app.routes`, so new endpoints are covered the day they're added.
+
+That second test is the reason this architecture survives another 200
+endpoints. It fails loudly the moment someone forgets.
+
+### Defence in depth (optional, Phase 9)
+
+Postgres Row-Level Security on `websites` and the heavy child tables, with the
+app setting `SET LOCAL app.current_org = '<uuid>'` per request. This makes a
+forgotten `WHERE` clause return zero rows instead of another tenant's data.
+Recommended once we're past ~50 paying orgs; not required for launch.
+
+---
+
+## 6. Database design
+
+### New tables
+
+```sql
+-- ─────────────────────────────────────────────────────────────
+-- organizations — the account. Owns websites, billing, branding.
+-- ─────────────────────────────────────────────────────────────
+CREATE TABLE organizations (
+    id                  UUID PRIMARY KEY,
+    name                VARCHAR(256) NOT NULL,
+    slug                VARCHAR(64)  UNIQUE NOT NULL,   -- URL-safe handle
+    kind                VARCHAR(16)  NOT NULL DEFAULT 'personal',  -- personal|agency
+
+    -- Billing moves here from users. users.plan_tier / subscription_status
+    -- are kept in sync for one release, then dropped (see §13).
+    plan_tier           VARCHAR(24),
+    subscription_status VARCHAR(24)  NOT NULL DEFAULT 'pending_payment',
+
+    -- White-labelling (§9)
+    brand_name          VARCHAR(128),
+    brand_logo_url      VARCHAR(1024),
+    brand_accent_hex    VARCHAR(9),                     -- #RRGGBB
+    brand_enabled       BOOLEAN NOT NULL DEFAULT FALSE,
+
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ─────────────────────────────────────────────────────────────
+-- org_members — who can log into this org, and as what.
+-- ─────────────────────────────────────────────────────────────
+CREATE TABLE org_members (
+    id         UUID PRIMARY KEY,
+    org_id     UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role       VARCHAR(24) NOT NULL,   -- owner|admin|strategist|client_viewer
+
+    -- Only for role='client_viewer': restricts them to ONE client folder.
+    -- NULL for staff roles (they see every client in the org).
+    client_id  UUID REFERENCES clients(id) ON DELETE CASCADE,
+
+    status     VARCHAR(16) NOT NULL DEFAULT 'active',   -- active|suspended
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (org_id, user_id)
+);
+CREATE INDEX ix_org_members_user ON org_members(user_id);
+CREATE INDEX ix_org_members_org  ON org_members(org_id);
+
+-- ─────────────────────────────────────────────────────────────
+-- clients — an agency's customer folder. Personal orgs have none.
+-- ─────────────────────────────────────────────────────────────
+CREATE TABLE clients (
+    id            UUID PRIMARY KEY,
+    org_id        UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    name          VARCHAR(256) NOT NULL,
+    contact_email VARCHAR(256),
+    notes         TEXT,
+    archived_at   TIMESTAMPTZ,          -- archived ≠ deleted; frees a site slot
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_clients_org ON clients(org_id) WHERE archived_at IS NULL;
+
+-- ─────────────────────────────────────────────────────────────
+-- org_invitations — email invites for staff and client viewers.
+-- ─────────────────────────────────────────────────────────────
+CREATE TABLE org_invitations (
+    id          UUID PRIMARY KEY,
+    org_id      UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    email       VARCHAR(256) NOT NULL,
+    role        VARCHAR(24)  NOT NULL,
+    client_id   UUID REFERENCES clients(id) ON DELETE CASCADE,
+    token_hash  VARCHAR(128) NOT NULL UNIQUE,  -- sha256 of the emailed token
+    invited_by  UUID REFERENCES users(id) ON DELETE SET NULL,
+    expires_at  TIMESTAMPTZ NOT NULL,
+    accepted_at TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ─────────────────────────────────────────────────────────────
+-- org_usage_counters — pooled monthly quotas shared across clients.
+-- This is how "40 AI articles/month across all your sites" works.
+-- ─────────────────────────────────────────────────────────────
+CREATE TABLE org_usage_counters (
+    org_id       UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    period_start DATE NOT NULL,          -- first day of the billing period
+    metric       VARCHAR(32) NOT NULL,   -- articles|manual_recrawls|pitch_audits|aiv_runs
+    used         INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (org_id, period_start, metric)
+);
+```
+
+### Altered tables
+
+```sql
+ALTER TABLE websites      ADD COLUMN org_id    UUID REFERENCES organizations(id);
+ALTER TABLE websites      ADD COLUMN client_id UUID REFERENCES clients(id) ON DELETE SET NULL;
+ALTER TABLE websites      ADD COLUMN is_pitch  BOOLEAN NOT NULL DEFAULT FALSE;  -- §10 Pitch Mode
+CREATE INDEX ix_websites_org    ON websites(org_id);
+CREATE INDEX ix_websites_client ON websites(client_id);
+
+ALTER TABLE subscriptions ADD COLUMN org_id UUID REFERENCES organizations(id);
+CREATE INDEX ix_subscriptions_org ON subscriptions(org_id);
+
+ALTER TABLE crawl_jobs    ADD COLUMN org_id UUID;   -- denormalised, for queue fairness
+CREATE INDEX ix_crawl_jobs_org ON crawl_jobs(org_id);
+```
+
+`websites.user_id` and `users.plan_tier` / `users.subscription_status` stay in
+place, dual-written, for one release — then dropped. See §13.
+
+### Why this shape scales
+
+- **Every heavy table stays keyed on `website_id`.** Pages, embeddings, gaps,
+  recommendations — none of them change. We are not rewriting the data layer,
+  only the ownership layer above it. Zero risk to existing analysis.
+- **`org_id` on `websites` is one hop from anything.** Any tenant-scoped query
+  is a single join, always index-backed.
+- **`org_id` denormalised onto `crawl_jobs`** so the scheduler can do fairness
+  accounting without joining to `websites` on every tick.
+- **Archived clients, not deleted.** An agency that loses a client keeps the
+  historical data (and can un-archive on re-signing) while freeing a paid slot.
+
+---
+
+## 7. Roles and permissions
+
+Four roles. Deliberately few — every extra role is a permission matrix that
+someone has to reason about forever.
+
+| Role | Who | Can do |
+|---|---|---|
+| **owner** | The agency founder. Exactly one per org. | Everything, including billing, deleting the org, and transferring ownership |
+| **admin** | Ops lead / account director | Everything except billing and org deletion. Can add/remove members and clients |
+| **strategist** | The person doing the work | Full read + write on all client sites: crawl, generate, restructure, export. No member or client management, no billing |
+| **client_viewer** | The agency's *client* | Read-only, locked to **one** client folder. Sees dashboards and reports. No crawl, no generation, no export of raw data, no pricing/upgrade UI, no OPSYRA branding |
+
+**Permission matrix** (implemented in `apps/api/access.py` as a single dict, the
+same way [`FEATURE_MIN_TIER`](modules/billing/entitlements.py) works today):
+
+| Capability | owner | admin | strategist | client_viewer |
+|---|:--:|:--:|:--:|:--:|
+| View dashboards | ✓ | ✓ | ✓ | own client only |
+| Add / remove client sites | ✓ | ✓ | ✗ | ✗ |
+| Trigger crawl / re-crawl | ✓ | ✓ | ✓ | ✗ |
+| Generate articles / restructure | ✓ | ✓ | ✓ | ✗ |
+| Export PDF | ✓ | ✓ | ✓ | ✓ (branded) |
+| Invite / remove members | ✓ | ✓ | ✗ | ✗ |
+| Edit white-label branding | ✓ | ✓ | ✗ | ✗ |
+| Billing, plan changes, invoices | ✓ | ✗ | ✗ | ✗ |
+| Delete organization | ✓ | ✗ | ✗ | ✗ |
+
+Two enforcement layers, both required:
+- **`require_role("admin")`** — a FastAPI dependency, the security boundary.
+- **`canDo(role, capability)`** in `Frontend/src/lib/roles.ts` — UI only, mirrors
+  the backend dict exactly (same pattern as `featureTiers.ts` mirrors
+  `entitlements.py` today).
+
+---
+
+## 8. The client portal
+
+### What it is
+
+An agency invites `finance@kapoorjewellers.com` as a `client_viewer` on the
+"Kapoor Jewellers" client folder. That person gets an email, sets a password,
+logs in at `/portal`, and sees a dashboard for their own website — carrying
+**the agency's logo and accent colour**. They see no OPSYRA branding, no
+pricing page, no upgrade prompts, no other client, and no buttons that spend
+money.
+
+### Why it's worth building
+
+This is the difference between "a tool my agency uses" and "the platform my
+agency gives its clients". The second one the agency will happily pay 3× for,
+and it makes them dependent on us in front of their own customers — the
+stickiest possible position.
+
+### How it works
+
+- Same `DashboardPage` component. Same tabs. Same theme tokens.
+- `AccessContext.role == 'client_viewer'` flips a `readOnly` flag threaded
+  through the shell, which hides: re-crawl, generate, restructure, rebuild
+  calendar, upgrade CTAs, plan badge, and the account menu's billing entry.
+- Server-side, the same role fails `resolve_website(write=True)` — so a client
+  viewer who crafts the API call by hand gets a 403 regardless of the UI.
+- Route separation: `/portal` has no site switcher and no portfolio. One client,
+  one (or few) websites, nothing else.
+- Signup path: invitation token → set password → auto-join org as
+  `client_viewer` with `client_id` fixed from the invite. Reuses the existing
+  OTP/email infrastructure in [`modules/accounts`](modules/accounts) and
+  [`modules/notifications`](modules/notifications).
+
+**Important:** client viewers do **not** count against the agency's paid seat
+count. Seats are for agency staff. If client logins cost seats, agencies will
+share one password instead — which is worse for us (no usage data, no
+per-client engagement signal) and worse for them.
+
+---
+
+## 9. White-labelling
+
+Scope for v1: **logo + accent colour + PDF branding**. No custom domains (that's
+a Phase-10 idea with real TLS/DNS ops cost; see §14).
+
+### How it plugs into the existing theme — with zero redesign
+
+The shell already resolves every colour through CSS custom properties defined in
+[`components/shell/theme.ts`](Frontend/AI-SEO-OS/src/components/shell/theme.ts).
+The brand green is a single variable:
+
+```css
+--shell-green:        #00d97e;
+--shell-green-soft:   rgba(0,217,126,0.08);
+--shell-green-softer: rgba(0,217,126,0.15);
+--shell-green-faded:  rgba(0,217,126,0.70);
+--on-green:           #03130b;
+```
+
+So white-labelling is: **override five variables at runtime.** Nothing else in
+the dashboard changes. No component edits, no new stylesheet, no theme fork.
+
+```tsx
+// components/BrandThemeProvider.tsx
+// Injects one <style> block when the org has branding enabled.
+// Derives the soft/softer/faded tints and the readable on-green
+// foreground from the single accent hex, so agencies only pick ONE colour.
+:root[data-org-brand] {
+  --shell-green:        <accent>;
+  --shell-green-soft:   <accent @ 8%>;
+  --shell-green-softer: <accent @ 15%>;
+  --shell-green-faded:  <accent @ 70%>;
+  --on-green:           <#03130b or #ffffff, whichever passes contrast>;
+}
+```
+
+Contrast is computed, not chosen — if an agency picks a dark navy accent we flip
+`--on-green` to white automatically so buttons stay readable. Both light and
+dark modes keep working because we only touch the accent family, never the
+surface family.
+
+### What gets branded
+
+| Surface | Branded |
+|---|---|
+| Agency dashboard shell (sidebar logo, accents) | ✓ |
+| Client portal | ✓ (fully — no OPSYRA marks anywhere) |
+| PDF report export ([`modules/reporting`](modules/reporting)) | ✓ header, footer, cover, accent |
+| Notification emails to client viewers | ✓ logo + accent |
+| Auth / invite acceptance screen | ✓ |
+| Public marketing site, pricing, landing | ✗ (always ours) |
+
+### Storage
+
+Logo upload → existing [`infrastructure/storage`](infrastructure/storage).
+Validate: PNG/SVG/WebP only, ≤ 512 KB, ≤ 1000px, strip EXIF, serve from our
+origin (never hotlink the agency's server). Accent stored as a validated
+`#RRGGBB` string — reject anything that isn't, because it lands in a CSS block.
+
+---
+
+## 10. Agency-only features worth building
+
+These are the things that make the price defensible. The single-site dashboard
+is already good; these are about managing *many*.
+
+### 10.1 Portfolio view (`/agency`) — the new home screen
+
+One table, every client site, sorted by whatever the agency cares about today:
+
+| Client | Site | AEO score | Δ 30d | AI Visibility | Open gaps | Last crawl | Status |
+|---|---|---|---|---|---|---|---|
+
+Plus a top strip: total sites, sites improving, sites declining, sites needing
+attention, pooled article credits remaining. The agency opens this every morning
+— it answers "where do I put my team today?" in five seconds.
+
+### 10.2 Attention feed
+
+An automatically ranked list of "things that changed and you should care":
+score drops > 5 points, a site that lost an AI citation it previously had, a
+crawl that failed, a client with no published content in 30 days. This is what
+turns a dashboard into a daily habit.
+
+### 10.3 Bulk actions
+
+Select many sites → re-crawl all / export all PDFs / run AI Visibility on all.
+Runs on the low-priority `bulk` Celery queue (§11) so it never delays
+interactive work for other tenants.
+
+### 10.4 Cross-client benchmarking (Agency slab and above)
+
+"Your 25 client sites, ranked by AEO score" and "average score by industry".
+Agencies use this in quarterly reviews to show a client they're above or below
+the agency's own book average. Purely internal data — no cross-tenant leakage,
+it's all their own clients.
+
+### 10.5 Pitch Mode ⭐ (the differentiator)
+
+**The idea:** an agency pitching a prospect can run a limited audit on the
+**prospect's** site — one they don't own and aren't being paid for yet — and
+walk into the meeting with a white-labelled PDF that says *"here's what's wrong
+with your AI search visibility, and here's what we'd fix."*
+
+**How it's contained:**
+- `websites.is_pitch = TRUE`
+- Capped at 75 pages, audit-only pipeline (stops after `analysis`, exactly like
+  the existing free tier does in [`pipeline_state.py`](apps/worker/pipeline_state.py))
+- Does **not** consume a client-site slot
+- Counted against a monthly `pitch_audits` quota in `org_usage_counters`
+- Auto-expires after 30 days unless converted
+- **One-click convert to client** — on winning the deal, flip `is_pitch` to
+  false, attach to a new Client folder, and the full pipeline runs
+
+**Why this is the feature that closes sales:** every other SEO tool helps an
+agency *service* clients. This one helps them *win* clients. It pays for itself
+with one new retainer, which makes the price argument trivial. It's also a
+natural growth loop — our analysis lands in front of brands who aren't customers
+yet.
+
+---
+
+## 11. Background jobs, queues, and the noisy-neighbour problem
+
+### The problem
+
+An agency on the Network slab clicks "re-crawl all 60 sites". Today that would
+enqueue 60 crawl chains at once. Every other customer's crawl sits behind them.
+One tenant degrades the product for everyone.
+
+### The fix — three mechanisms
+
+**1. Per-organization crawl semaphore (Redis)**
+
+Reuses the exact pattern already proven in
+[`pipeline_state.py`](apps/worker/pipeline_state.py) for stage locks:
+
+```
+org:{org_id}:crawl_slots    →  bounded counter, TTL-guarded
+```
+
+Max concurrent crawls per org by slab: Studio 2, Agency 4, Network 8. Beyond
+that, jobs wait in `pending`. The agency still gets all 60 crawls — just paced.
+Nobody else is affected.
+
+**2. Two priority lanes**
+
+| Queue | Carries | Priority |
+|---|---|---|
+| `crawl`, `analysis`, … (existing) | Anything a human is watching: a new site, a single re-crawl, a generation click | Normal |
+| `bulk` (new) | Bulk multi-site actions, scheduled portfolio sweeps, pitch audits | Low |
+
+Registered in the worker's explicit `-I` include list and the
+`docker-compose` worker command — remember
+[`celery-beat-and-worker-includes`](memory): **new task modules must join the
+include list, and the worker does not hot-reload.**
+
+**3. Staggered scheduled work**
+
+Today the weekly AI-Visibility sweep and the 14-day auto-recrawl fire for
+everyone on a beat schedule. With agencies, one beat tick could enqueue
+hundreds of jobs. Fix: spread each org's scheduled work deterministically
+across the window using `hash(org_id) % window_minutes`. Same total throughput,
+no thundering herd.
+
+### Cost control
+
+Agency slabs multiply LLM and DataForSEO spend. Two guards:
+
+- **Pooled counters** (`org_usage_counters`) — articles, manual re-crawls,
+  AI-Visibility runs and pitch audits are checked-and-incremented atomically
+  before the work is enqueued, never after. Same discipline as the existing
+  `ai_visibility_last_run_at` guard on
+  [`subscriptions`](core/database/models/subscription.py).
+- **Per-org monthly spend ceiling** — a soft alert to us at 80% of expected
+  COGS, hard stop with a clear in-app message at 150%. Protects against a
+  single pathological tenant.
+
+---
+
+## 12. Pricing — three agency slabs
+
+### Positioning
+
+The existing ladder tops out at **Growth ₹8,499/mo for ONE website**. The agency
+slabs are priced per client site far below that, which makes the value story
+obvious on a sales call: *"Growth is ₹8,499 for one site. Studio is ₹2,500 per
+site."*
+
+Existing internal tier ids (`free`, `audit`, `starter`, `pro`, `agency`) are
+kept. The current `agency` tier (rank 4, "PRO", contact-sales) is **replaced**
+by these three. New internal ids: `agency_studio`, `agency_pro`,
+`agency_network`, all at rank 4+ in
+[`TIER_RANK`](modules/billing/entitlements.py).
+
+### The three slabs
+
+All prices **exclusive of 18% GST**, consistent with
+[`plans.ts`](Frontend/AI-SEO-OS/src/lib/plans.ts). Annual = 20% off, matching
+the existing Growth discount ratio.
+
+| | **STUDIO** | **AGENCY** | **NETWORK** |
+|---|---|---|---|
+| **Monthly** | **₹24,999/mo** | **₹49,999/mo** | **₹99,999/mo** |
+| **Annual** (billed yearly) | ₹19,999/mo<br>₹2,39,988/yr | ₹39,999/mo<br>₹4,79,988/yr | ₹79,999/mo<br>₹9,59,988/yr |
+| Effective cost per site | ₹2,500 | ₹2,000 | ₹1,667 |
+| **Client sites** | **10** | **25** | **60** |
+| **Team seats** | **3** | **10** | **Unlimited** |
+| Client portal logins | Unlimited | Unlimited | Unlimited |
+| Pages crawled per site | 1,500 | 2,500 | 5,000 |
+| **Pooled AI articles / mo** | 40 | 120 | 350 |
+| Automatic re-crawl cadence | 14-day | 7-day | 7-day |
+| Manual re-crawls / mo (pooled) | 20 | 75 | Unlimited |
+| AI Visibility runs | Monthly, 3 engines | Bi-weekly, 3 engines | Weekly, 3 engines |
+| Page restructures / mo (pooled) | 20 | 60 | Unlimited |
+| White-label (logo + colour + PDF) | ✓ | ✓ | ✓ |
+| Portfolio view + attention feed | ✓ | ✓ | ✓ |
+| Bulk multi-site actions | ✗ | ✓ | ✓ |
+| Cross-client benchmarking | ✗ | ✓ | ✓ |
+| **Pitch Mode audits / mo** | 3 | 15 | Unlimited |
+| Concurrent crawls | 2 | 4 | 8 |
+| API access | ✗ | Read-only | Full + webhooks |
+| Support | Email, 48h | Priority 24h + onboarding call | Dedicated manager + WhatsApp/Slack |
+| Onboarding | Self-serve | Guided setup session | White-glove migration |
+
+### Add-ons (all slabs)
+
+| Add-on | Price |
+|---|---|
+| Extra client site | ₹1,999 / site / month |
+| Extra seat (Studio & Agency) | ₹1,499 / seat / month |
+| Article credit top-up | ₹4,999 per 25 articles |
+| Extra Pitch Mode audits | ₹2,999 per 10 |
+
+Add-ons matter more than they look: they let an agency grow *inside* a slab
+instead of hitting a wall and shopping around, and they turn every "can I have
+a bit more?" conversation into revenue instead of a discount request.
+
+### Why these numbers
+
+- A mid-size Indian agency bills ₹25,000–1,00,000 per client per month. At 10
+  clients that's ₹2.5–10 lakh monthly revenue. Studio at ₹24,999 is **2.5–10%
+  of revenue** — squarely inside normal tooling spend.
+- Global comparison: Ahrefs Enterprise ≈ ₹83,000/mo, Semrush Business ≈
+  ₹42,000/mo — and neither does AEO/GEO or white-labelled client portals. We
+  are cheaper *and* differentiated.
+- COGS check: at ~₹600–900 per full site analysis per month plus pooled article
+  generation, Studio lands around 35–40% COGS, improving on the higher slabs as
+  pooled quotas grow sub-linearly with price. Healthy.
+- Slab 3 is deliberately priced so that **slab 2 looks like the sensible
+  choice** — classic anchoring. Most agencies will land on Agency at ₹49,999.
+
+### Billing implementation
+
+Six new Razorpay plans (3 slabs × monthly/annual) at **GST-inclusive gross
+amounts**, exactly as done for the current tiers. New settings keys in
+[`core/config/settings.py`](core/config/settings.py):
+
+```
+RAZORPAY_PLAN_AGENCY_STUDIO_MONTHLY / _ANNUAL
+RAZORPAY_PLAN_AGENCY_PRO_MONTHLY    / _ANNUAL
+RAZORPAY_PLAN_AGENCY_NETWORK_MONTHLY/ _ANNUAL
+```
+
+Registered in `_PLAN_SETTING` and `VALID_TIERS` in
+[`razorpay_client.py`](modules/billing/razorpay_client.py). The subscription
+attaches to `org_id`, not `user_id`.
+
+Self-serve checkout for **Studio**; **Agency** and **Network** go through the
+contact form first (the existing `contactSales` flag on
+[`plans.ts`](Frontend/AI-SEO-OS/src/lib/plans.ts) already supports this) —
+because at ₹50k+/mo a human conversation converts far better than a card form,
+and it lets you learn what agencies actually want.
+
+---
+
+## 13. Migration strategy — no downtime, no broken customers
+
+Every existing paying customer must keep working through this. The approach is
+**expand → dual-write → backfill → switch reads → contract**, four migrations
+across two releases.
+
+### Migration A — expand (additive only, zero risk)
+
+Creates the five new tables and adds the new nullable columns. Nothing reads
+them yet. Down-revision from the current head `e9f0a1b2c3d4`.
+
+### Migration B — backfill
+
+For every existing user, in one transaction per user:
+
+```
+org  = Organization(name=user.company_name,
+                    slug=slugify(company_name)+short_uuid,
+                    kind='personal',
+                    plan_tier=user.plan_tier,
+                    subscription_status=user.subscription_status)
+org_members += (org, user, role='owner')
+websites      SET org_id = org.id WHERE user_id = user.id
+subscriptions SET org_id = org.id WHERE user_id = user.id
+```
+
+Idempotent — safe to re-run. Verified by a post-check that asserts
+`COUNT(websites WHERE org_id IS NULL) == 0`.
+
+### Dual-write window (one full release)
+
+Anything that writes `users.plan_tier` / `subscription_status` also writes the
+org's copy, and vice versa. `websites.user_id` keeps being set on creation.
+This means we can roll back the release without losing data.
+
+### Switch reads
+
+The access layer starts resolving through `org_id`. `entitlements.py` resolves
+the tier from the **org**, not the user. `/me` and `/login` stop doing
+`scalar_one_or_none()` on websites and return a **list** plus the active org.
+
+### Migration C — contract (next release, after soak)
+
+`ALTER TABLE websites ALTER COLUMN org_id SET NOT NULL`, drop
+`websites.user_id`, drop `users.plan_tier`, `users.subscription_status`.
+
+### Frontend compatibility
+
+`/me` changes shape. To avoid a hard cutover, it returns **both** for one
+release:
+
+```jsonc
+{
+  "user": { ... },
+  "website_id": "<uuid>",        // deprecated: first website, keeps old FE alive
+  "org": { "id", "name", "kind", "plan_tier", "role", "branding" },
+  "websites": [ { "id", "domain", "client_id", "client_name" } ]
+}
+```
+
+Old frontend keeps reading `website_id` and works. New frontend reads `websites`.
+
+### Rollback plan
+
+Each step is reversible until Migration C. If anything looks wrong after
+"switch reads", redeploy the previous image — the dual-written data means the
+old code path still has everything it needs.
+
+---
+
+## 14. Build phases
+
+Each phase ends in a shippable, verifiable state. **Do not start a phase before
+its predecessor's acceptance criteria pass.**
+
+### Phase 0 — Tenant isolation hardening 🔴 SECURITY, ship standalone ✅ DONE
+
+Fix the live IDOR before anything else. This ships on its own, before any
+agency work, because it's a current production data-leak risk.
+
+- ✅ Create `apps/api/access.py` with `resolve_website()` (pre-org version:
+  resolves via `websites.user_id`, admin bypass preserved)
+- ✅ Convert all 30 client-facing `website_id` endpoints to use it
+  (16 further `{website_id}` routes are admin-only and keep their own auth)
+- ✅ 404-not-403 on cross-tenant access everywhere
+- ✅ Write `tests/test_tenant_isolation.py` — both the AST static guard and the
+  auto-discovered live cross-tenant sweep
+- ✅ Frontend: add the bearer token to the 10 calls that sent none
+
+**Done when:** the live guard hits every `{website_id}` route with a foreign
+token and gets 404 on 100% of them; the AST guard fails the build on a
+deliberately unscoped test endpoint. — **Both verified.** See the Progress Log
+at the top for the full write-up.
+
+### Phase 1 — Organization layer
+
+- Models: `Organization`, `OrgMember`, `Client`, `OrgInvitation`,
+  `OrgUsageCounter` in `core/database/models/`
+- Migrations A + B (expand, backfill)
+- JWT gains `org` claim; `AccessContext` becomes org-aware
+- `/me` returns the new shape (with the deprecated `website_id` kept)
+- Dual-write helpers for plan tier / subscription status
+
+**Done when:** every existing user has exactly one org with themselves as
+owner; every website has a non-null `org_id`; the current single-site dashboard
+works completely unchanged for an existing customer.
+
+### Phase 2 — Entitlements v2
+
+- `entitlements.py` resolves tier from the **org**
+- Add `agency_studio` / `agency_pro` / `agency_network` to `TIER_RANK`,
+  `WEBSITE_LIMITS`, `PAGE_LIMITS`, `SEAT_LIMITS` (new), and the pooled
+  `MONTHLY_QUOTAS` (new)
+- `org_usage_counters` check-and-increment helper, atomic, called **before**
+  enqueue
+- Mirror everything in `featureTiers.ts`
+
+**Done when:** an org at its site cap gets a clean 403 with the upgrade payload;
+a pooled article quota decrements exactly once per generation and blocks at zero.
+
+### Phase 3 — Agency shell + portfolio UI
+
+- Routes `/agency`, `/agency/site/:websiteId`
+- `OrgContext` provider (active org, role, branding, website list)
+- Portfolio table + top stat strip + attention feed
+- Site switcher in `ContentTopbar`
+- **Reuses `DashboardShell`, `Sidebar`, `shellTheme` and every existing
+  `--shell-*` / `--surface-*` token. No new colours. No redesign.**
+
+**Done when:** an agency org with 10 seeded sites renders the portfolio, and
+clicking a site opens the existing dashboard fully functional, in both light
+and dark mode.
+
+### Phase 4 — Team, roles, invites
+
+- Role enforcement (`require_role`) + `roles.ts` UI mirror
+- `/agency/team` — member list, role change, remove, seat counter
+- Email invitation flow (reuses `modules/notifications` + OTP infra)
+- Seat cap enforced server-side on invite acceptance
+
+**Done when:** a `strategist` gets 403 on billing and member endpoints; seat cap
+blocks the 4th member on Studio with an upgrade prompt.
+
+### Phase 5 — Client folders + client portal
+
+- `Client` CRUD, assign websites to clients, archive/unarchive
+- `client_viewer` role with `client_id` scoping
+- `/portal` route, `readOnly` threading through the dashboard shell
+- Invite-a-client flow
+
+**Done when:** a client viewer sees exactly one client's sites, every write
+endpoint returns 403 for them, and no OPSYRA branding or pricing appears
+anywhere in their session.
+
+### Phase 6 — White-labelling
+
+- Branding fields + logo upload + hex validation + contrast-derived `--on-green`
+- `BrandThemeProvider` injecting the five accent variables
+- Branded PDF in `modules/reporting/templates`
+- Branded emails to client viewers
+
+**Done when:** setting an accent hex re-themes the agency dashboard, the client
+portal and the exported PDF, with readable contrast in light and dark mode.
+
+### Phase 7 — Billing
+
+- Six Razorpay plans created at GST-inclusive gross amounts
+- Settings keys + `_PLAN_SETTING` + `VALID_TIERS`
+- Subscription attached to `org_id`
+- `plans.ts` + `PricingPage` gain the three agency slabs
+- Add-on purchase flow (extra sites / seats / credits)
+- `/agency/billing` — plan, usage meters, invoices
+
+**Done when:** a Studio checkout completes end-to-end on Razorpay test keys, the
+org activates, and site/seat caps reflect the purchased slab.
+
+### Phase 8 — Bulk actions, Pitch Mode, queue fairness
+
+- `bulk` Celery queue + worker include list + compose command
+- Per-org crawl semaphore in Redis
+- Staggered beat scheduling by `hash(org_id)`
+- Bulk re-crawl / bulk export / bulk AI-Visibility
+- Pitch Mode: capped audit, quota, 30-day expiry, convert-to-client
+- Cross-client benchmarking (Agency+)
+
+**Done when:** 60 simultaneous bulk crawls never exceed the org's concurrency
+cap and never delay a different tenant's interactive crawl.
+
+### Phase 9 — Scale hardening
+
+- Index review against real query plans (`EXPLAIN` on portfolio queries)
+- Optional Postgres RLS on `websites` and heavy child tables
+- Per-org observability: crawls, LLM spend, error rate, quota burn
+- Load test: 50 orgs × 25 sites = 1,250 websites; portfolio must render < 500ms
+- Migration C (contract: drop the deprecated columns)
+
+**Done when:** the load test passes and per-org spend dashboards are live.
+
+### Phase 10 — Future (not in scope now)
+
+Custom domains (`app.agency.com` + automated TLS), public API + webhooks,
+Slack/WhatsApp alerting, agency-to-agency white-label reselling, scheduled
+auto-emailed client reports.
+
+---
+
+## 15. What could go wrong, and what we do about it
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| A forgotten scope check leaks one tenant's data to another | Catastrophic — company-ending for a B2B tool | Phase 0 single gate + AST guard test + auto-discovered live cross-tenant sweep; optional RLS in Phase 9 |
+| Backfill migration corrupts existing paying customers | Severe | Additive-only expand; idempotent backfill; dual-write window; full rollback until Migration C; dry-run on a production snapshot first |
+| One agency's bulk actions degrade everyone | High churn risk | Per-org semaphore, `bulk` low-priority queue, staggered beat |
+| Agency LLM/DataForSEO spend exceeds revenue | Margin collapse | Pooled quotas checked before enqueue, per-org spend ceiling with alert at 80% |
+| Two parallel ownership models creep back in | Slow rot, future leaks | Universal org layer — no agency branch anywhere; enforced by the AST guard |
+| Frontend breaks on the `/me` shape change | Customer-visible outage | `/me` returns both shapes for a full release |
+| Agencies share one login instead of buying seats | Lost revenue + no usage data | Client viewers are free and unlimited; staff seats priced low enough (₹1,499) that sharing isn't worth the hassle |
+| `plan_tier` drift between user and org during dual-write | Wrong entitlements | Single dual-write helper, never direct assignment; a reconciliation check in the existing billing sweep |
+| Worker runs stale code after a task-module change | Silent "feature doesn't work" | Known issue — `docker compose restart worker` after editing any task module; new modules must join the `-I` include list |
+
+---
+
+## 16. Success criteria for the whole project
+
+**Technical**
+- Zero cross-tenant data access — the live isolation sweep passes on 100% of
+  `{website_id}` routes
+- Portfolio view renders 60 sites in under 500ms
+- No existing customer experiences any change in behaviour
+- Per-org crawl concurrency respected under a 1,250-site load test
+
+**Product**
+- An agency can go from signup to 10 client sites analysed without contacting us
+- A client viewer session contains zero OPSYRA branding
+- Pitch Mode produces a client-ready branded PDF in under 10 minutes from URL
+
+**Business**
+- Agency slab gross margin ≥ 60% after LLM + DataForSEO COGS
+- Pricing page communicates the per-site value story clearly enough that
+  inbound agency leads ask about slabs, not about whether it's possible
+
+---
+
+## 17. Implementation rules (read before writing any code)
+
+1. **Follow this architecture.** If reality forces a deviation, update this
+   document in the same commit as the code.
+2. **Never bypass `resolve_website()`.** No route queries `Website` by id.
+3. **Never branch on "is this an agency".** Branch on plan tier or role. There
+   is one code path.
+4. **Keep the theme.** Every new surface uses the existing `--shell-*` /
+   `--surface-*` tokens and the `DashboardShell` / `Sidebar` primitives. No new
+   colour literals, no new spacing system, no component library. White-labelling
+   overrides exactly five accent variables and nothing else.
+5. **Mirror, don't duplicate.** `roles.ts` mirrors the backend permission dict;
+   `featureTiers.ts` mirrors `entitlements.py`. Backend is always the security
+   boundary; the frontend copy is cosmetics only.
+6. **Quotas are checked before enqueue, atomically, never after.**
+7. **Restart the worker** after touching any task module, and add new task
+   modules to the worker's `-I` include list.
+8. **Every phase ships green.** Its acceptance criteria are tests, not opinions.
+
+---
+
+*End of plan.*

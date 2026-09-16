@@ -13,12 +13,10 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.routes.auth import require_feature
+from apps.api.access import WebsiteScope, resolve_website
 from core.database import get_db
-from core.database.models import User, Website
 from core.logging import get_logger
 from modules.reporting import build_report_context, render_report_pdf
 
@@ -37,18 +35,11 @@ def _safe_filename(domain: str) -> str:
 @router.get("/{website_id}/export/pdf")
 async def export_report_pdf(
     website_id: uuid.UUID,
-    current_user: User | None = Depends(require_feature("exports")),
+    scope: WebsiteScope = Depends(resolve_website(feature="exports")),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     """Render the full dashboard report for a website as a PDF download."""
-    website = (
-        await db.execute(select(Website).where(Website.id == website_id))
-    ).scalar_one_or_none()
-    if website is None:
-        raise HTTPException(status_code=404, detail="Website not found")
-    # current_user is None for admin tokens (full access); otherwise enforce ownership.
-    if current_user is not None and website.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Not your website")
+    current_user = scope.user   # None for admin sessions
 
     context = await build_report_context(website_id, current_user, db)
 

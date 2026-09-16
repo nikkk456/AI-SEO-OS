@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.routes.auth import require_feature
+from apps.api.access import WebsiteScope, resolve_website
 from core.config import settings
 from core.database import get_db
 from core.database.models import (
@@ -22,8 +22,6 @@ from core.database.models import (
     AIVisibilityResult,
     AIVisibilityRun,
     Subscription,
-    User,
-    Website,
 )
 from core.logging import get_logger
 from modules.ai_visibility.engines import ENGINE_LABELS
@@ -87,7 +85,7 @@ def _run_payload(run: AIVisibilityRun, reco_fallback: list | None = None) -> dic
 @router.get("/{website_id}/ai-visibility")
 async def get_ai_visibility(
     website_id: uuid.UUID,
-    current_user: User | None = Depends(require_feature("ai_visibility_view")),
+    scope: WebsiteScope = Depends(resolve_website(feature="ai_visibility_view")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Latest visibility run + per-query citation evidence + run trend.
@@ -98,10 +96,8 @@ async def get_ai_visibility(
     recommendations are stripped for accounts below Audit Unlock (`current_user`
     is None for admin tokens → full access).
     """
+    current_user = scope.user   # None for admin sessions
     reco_locked = current_user is not None and not has_feature(current_user, "ai_visibility")
-    exists = await db.execute(select(Website.id).where(Website.id == website_id))
-    if exists.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     runs_r = await db.execute(
         select(AIVisibilityRun)
@@ -205,7 +201,7 @@ async def get_ai_visibility(
 async def trigger_ai_visibility_run(
     website_id: uuid.UUID,
     body: dict | None = None,
-    current_user: User = Depends(require_feature("ai_visibility")),
+    scope: WebsiteScope = Depends(resolve_website(feature="ai_visibility", write=True)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Queue an AI-visibility tracking run. The dashboard polls the GET.
@@ -214,14 +210,7 @@ async def trigger_ai_visibility_run(
     period (the answer engines are the only expensive external call); higher tiers
     fall back to the 12h cooldown. Free accounts are blocked by require_feature.
     """
-    website = (
-        await db.execute(select(Website).where(Website.id == website_id))
-    ).scalar_one_or_none()
-    if website is None:
-        raise HTTPException(status_code=404, detail="Website not found")
-    # current_user is None for admin tokens (full access, no ownership constraint).
-    if current_user is not None and website.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Not your website")
+    current_user = scope.user   # None for admin sessions
 
     if not any(e["available"] for e in _engines_available()):
         raise HTTPException(

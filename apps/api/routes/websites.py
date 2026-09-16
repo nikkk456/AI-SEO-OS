@@ -12,13 +12,13 @@ from apps.api.schema.website import (
     WebsiteSubmitRequest,
     WebsiteSubmitResponse,
 )
-from fastapi import Query
-from sqlalchemy import func as sa_func, text
+from sqlalchemy import func as sa_func
 
-from apps.api.routes.auth import get_current_user, require_feature
+from apps.api.access import WebsiteScope, resolve_website
+from apps.api.routes.auth import get_current_user
 from core.config import settings
 from core.database import get_db
-from core.database.models import CrawlJob, CrawlStatus, Page, PageStatus, Website, BusinessUnderstanding, Entity, Topic, PageTopic, User
+from core.database.models import CrawlJob, CrawlStatus, Page, PageStatus, Website, BusinessUnderstanding, Entity, Topic, User
 from core.logging import get_logger
 from modules.billing.entitlements import (
     effective_tier,
@@ -158,7 +158,7 @@ async def submit_website(
 @router.post("/{website_id}/recrawl", response_model=CrawlJobResponse, status_code=202)
 async def recrawl_website(
     website_id: uuid.UUID,
-    current_user: User | None = Depends(require_feature("manual_recrawl")),
+    scope: WebsiteScope = Depends(resolve_website(feature="manual_recrawl", write=True)),
     db: AsyncSession = Depends(get_db),
 ) -> CrawlJobResponse:
     """Re-crawl an already-registered website and re-run the full pipeline.
@@ -173,15 +173,8 @@ async def recrawl_website(
     `current_user` is None for admin tokens (full access). Non-admin callers may
     only re-crawl a website they own.
     """
-    result = await db.execute(select(Website).where(Website.id == website_id))
-    website = result.scalar_one_or_none()
-    if website is None:
-        raise HTTPException(status_code=404, detail="Website not found")
-
-    # Ownership: a non-admin caller may only re-crawl their own site. 404 (not
-    # 403) so we never confirm another tenant's website exists.
-    if current_user is not None and website.user_id != current_user.id:
-        raise HTTPException(status_code=404, detail="Website not found")
+    website = scope.website
+    current_user = scope.user   # None for admin sessions
 
     # Don't double-dispatch if a crawl is already running/queued.
     active_job_result = await db.execute(
@@ -264,7 +257,7 @@ async def recrawl_website(
 @router.get("/{website_id}/recrawl-status")
 async def get_recrawl_status(
     website_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
+    scope: WebsiteScope = Depends(resolve_website()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Manual re-crawl entitlement + usage for this website (for the owner).
@@ -275,14 +268,8 @@ async def get_recrawl_status(
     when unlimited (Agency). A user who can't manually re-crawl at all (below Pro)
     gets allowed=false with limit 0.
     """
-    result = await db.execute(
-        select(Website).where(
-            Website.id == website_id, Website.user_id == current_user.id
-        )
-    )
-    website = result.scalar_one_or_none()
-    if website is None:
-        raise HTTPException(status_code=404, detail="Website not found")
+    website = scope.website
+    current_user = scope.user   # None for admin sessions
 
     cap = recrawl_limit(current_user)  # int | None (None = unlimited)
     used = (
@@ -307,19 +294,16 @@ async def get_recrawl_status(
 @router.get("/{website_id}", response_model=WebsiteResponse)
 async def get_website(
     website_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    scope: WebsiteScope = Depends(resolve_website()),
 ) -> WebsiteResponse:
     """Get website details by ID."""
-    result = await db.execute(select(Website).where(Website.id == website_id))
-    website = result.scalar_one_or_none()
-    if website is None:
-        raise HTTPException(status_code=404, detail="Website not found")
-    return WebsiteResponse.model_validate(website)
+    return WebsiteResponse.model_validate(scope.website)
 
 
 @router.get("/{website_id}/crawl-jobs", response_model=list[CrawlJobResponse])
 async def get_crawl_jobs(
     website_id: uuid.UUID,
+    scope: WebsiteScope = Depends(resolve_website()),
     db: AsyncSession = Depends(get_db),
 ) -> list[CrawlJobResponse]:
     """Get all crawl jobs for a website."""
@@ -341,12 +325,10 @@ async def get_crawl_jobs(
 @router.post("/{website_id}/classify")
 async def classify_pages(
     website_id: uuid.UUID,
+    scope: WebsiteScope = Depends(resolve_website()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Classify all crawled pages for a website using rule-based classifier."""
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     # Only fetch columns needed for classification — NOT raw_html
     result = await db.execute(
@@ -400,12 +382,10 @@ async def classify_pages(
 @router.post("/{website_id}/extract")
 async def extract_content(
     website_id: uuid.UUID,
+    scope: WebsiteScope = Depends(resolve_website()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Extract clean content from all crawled pages, removing boilerplate (footer, nav, etc.)."""
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     # Fetch pages with raw_html in batches to avoid loading 500 pages × 100KB into memory at once
     result = await db.execute(
@@ -471,16 +451,11 @@ async def extract_content(
 @router.get("/{website_id}/summary")
 async def get_website_summary(
     website_id: uuid.UUID,
+    scope: WebsiteScope = Depends(resolve_website()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Get a full summary of a website: crawl status, classification breakdown, word stats."""
-    # Project only needed scalar columns — avoids selectin-loading pages/entities/topics
-    website_r = await db.execute(
-        select(Website.id, Website.domain, Website.root_url).where(Website.id == website_id)
-    )
-    website = website_r.one_or_none()
-    if website is None:
-        raise HTTPException(status_code=404, detail="Website not found")
+    website = scope.website
 
     # Get latest crawl job
     result = await db.execute(
@@ -534,12 +509,10 @@ async def get_website_summary(
 @router.get("/{website_id}/intelligence")
 async def get_intelligence(
     website_id: uuid.UUID,
+    scope: WebsiteScope = Depends(resolve_website()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Get Phase 2 intelligence: business understanding, entities, chunk stats."""
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     # Business understanding
     bu_result = await db.execute(
@@ -625,12 +598,10 @@ async def get_intelligence(
 @router.get("/{website_id}/topics")
 async def get_topics(
     website_id: uuid.UUID,
+    scope: WebsiteScope = Depends(resolve_website()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Get the topic hierarchy extracted for a website."""
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     topics_result = await db.execute(
         select(Topic)
@@ -679,6 +650,7 @@ async def get_topics(
 @router.get("/{website_id}/pipeline-status")
 async def get_pipeline_status(
     website_id: uuid.UUID,
+    scope: WebsiteScope = Depends(resolve_website()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -690,9 +662,6 @@ async def get_pipeline_status(
     failed | stalled. The frontend keeps the user on the loading screen until
     `all_complete` is true, so the dashboard never renders empty.
     """
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     from apps.api.pipeline_status import compute_pipeline_state
     return await compute_pipeline_state(db, website_id)
@@ -701,6 +670,7 @@ async def get_pipeline_status(
 @router.post("/{website_id}/resume")
 async def resume_pipeline(
     website_id: uuid.UUID,
+    scope: WebsiteScope = Depends(resolve_website(write=True)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -709,10 +679,7 @@ async def resume_pipeline(
     if that stage is not already queued or running. Safe to call repeatedly;
     a healthy in-flight pipeline is never double-queued.
     """
-    result = await db.execute(select(Website).where(Website.id == website_id))
-    website = result.scalar_one_or_none()
-    if website is None:
-        raise HTTPException(status_code=404, detail="Website not found")
+    _ = scope.website   # access proven by the gate
 
     # Need a completed crawl to resume
     cj_result = await db.execute(
