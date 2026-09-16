@@ -328,6 +328,48 @@ orphans.
 placeholder — the folders and invites they describe are Phases 5 and 4.
 `quotas.reserve()` still has no callers.
 
+#### Phase 3 follow-up — found by opening it in a real browser
+
+Phase 3 was first verified only through the API and `tsc`. When the user tried
+it, **nothing visible had changed**: login always went to `/dashboard`, no menu
+linked to `/agency`, and the only demo agency had been deleted (and never had a
+real password). Driving the actual login form with Playwright then found:
+
+1. **No route to the portfolio.** Fixed with one rule in `App.tsx` rather than
+   four scattered `navigate()` edits: an agency-plan org hitting `/dashboard`
+   is redirected to `/agency`, and a single-site org hitting `/agency` is sent
+   back to `/dashboard`. UX only — the `/agency` API still enforces the plan.
+2. **A dead end.** Opening a client site whose analysis is still running shows
+   the pipeline loader, whose only button was **Sign out**. That is every
+   freshly added client site. The loader and the analysis-error screen now
+   show **← Portfolio** in agency context.
+3. The two console 401s were `/api/v1/admin/me`, the pre-login admin-session
+   probe — existing and expected, not an agency bug.
+
+Browser-verified: demo agency logs in → lands on `/agency` → opens a site →
+**← Portfolio** returns; an agency visiting `/dashboard` is bounced to
+`/agency`; the CricFight starter account visiting `/agency` is bounced to
+`/dashboard`.
+
+**Demo login for local testing** — `scripts/seed_demo_agency.py`:
+
+```
+docker compose exec api python scripts/seed_demo_agency.py            # create / reset
+docker compose exec api python scripts/seed_demo_agency.py --remove   # delete
+  email:    owner@brightwave-demo.com
+  password: Agency@Demo2026        (agency_pro plan)
+```
+
+It seeds 3 client folders, 3 sites with two snapshots each (so scores, deltas
+and a score-drop alert show), one failed crawl, and one pitch site. The sites
+use reserved `.example` domains that cannot be crawled, so **opening a single
+client site shows the analysis loader indefinitely** — the per-site dashboard
+needs a real crawl. Refuses to run with `APP_ENV=production`.
+
+**Lesson recorded for later phases:** any phase with UI is not done until it
+has been driven in a browser. API tests and a clean typecheck proved the
+endpoints and types, and missed that the feature was unreachable.
+
 ---
 
 ## 0. How to read this document
@@ -1337,6 +1379,9 @@ auto-emailed client reports.
 7. **Restart the worker** after touching any task module, and add new task
    modules to the worker's `-I` include list.
 8. **Every phase ships green.** Its acceptance criteria are tests, not opinions.
+9. **UI isn't done until it has been used in a browser.** Log in as the user
+   would and click through it. Phase 3 passed every API test and typecheck and
+   was still unreachable, because nothing routed to it.
 
 ---
 

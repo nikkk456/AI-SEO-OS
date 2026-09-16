@@ -21,10 +21,11 @@ import { ScreenshotGuard } from './components/ScreenshotGuard';
 import { DevToolsGuard } from './components/DevToolsGuard';
 import { PromoBanner } from './components/PromoBanner';
 import { LogoLoader } from './components/LogoLoader';
+import { isAgencyTier, orgTier } from './lib/featureTiers';
 import './App.css';
 
 function AppRoutes() {
-  const { token, currentUser, authChecking } = useAuth();
+  const { token, currentUser, org, authChecking } = useAuth();
   const { isAdmin, adminChecking } = useAdminAuth();
   const location = useLocation();
 
@@ -47,6 +48,12 @@ function AppRoutes() {
   const isAuthenticated = !!(token && currentUser);
   // Payment gate: the dashboard is only reachable once a subscription is active.
   const isActive = currentUser?.subscription_status === 'active';
+  // Agency-plan orgs live on the portfolio; everyone else on the single-site
+  // dashboard. Decided here, once, so every existing navigate('/dashboard')
+  // (login, signup, payment, GSC callback) lands an agency in the right place
+  // without each call site having to know. This is a UX redirect only — the
+  // /agency endpoints enforce the plan server-side.
+  const isAgency = isAgencyTier(orgTier(org));
 
   return (
     <>
@@ -67,13 +74,21 @@ function AppRoutes() {
       <Route path="/auth"     element={isAuthenticated && isActive ? <Navigate to="/dashboard" replace /> : <AuthPage />} />
 
       {/* Client dashboard — requires an active subscription */}
-      <Route path="/dashboard" element={isAuthenticated && isActive ? <DashboardPage /> : <Navigate to="/auth" replace />} />
+      <Route path="/dashboard" element={
+        !(isAuthenticated && isActive) ? <Navigate to="/auth" replace />
+          : isAgency ? <Navigate to="/agency" replace />
+          : <DashboardPage />
+      } />
 
       {/* Agency — portfolio across every client site, and the per-site view.
           Tier gating is enforced server-side (the /agency endpoints return 403
           for a single-site plan); these routes only check authentication, so
           the UI never has to be the security boundary. */}
-      <Route path="/agency" element={isAuthenticated && isActive ? <AgencyPage /> : <Navigate to="/auth" replace />} />
+      <Route path="/agency" element={
+        !(isAuthenticated && isActive) ? <Navigate to="/auth" replace />
+          : !isAgency ? <Navigate to="/dashboard" replace />
+          : <AgencyPage />
+      } />
       <Route path="/agency/site/:websiteId" element={isAuthenticated && isActive ? <DashboardPage /> : <Navigate to="/auth" replace />} />
 
       {/* GSC OAuth callback — must be public so Google can redirect here */}

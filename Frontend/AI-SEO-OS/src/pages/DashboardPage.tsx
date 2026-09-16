@@ -128,6 +128,12 @@ interface PipelineStepperProps {
   progress: number;
   pagesCrawled?: number;
   onSignOut: () => void;
+  /**
+   * Agency context only: return to the portfolio. Without it a client site
+   * whose analysis is still running is a dead end — the only exit on this
+   * screen was "Sign out".
+   */
+  onBack?: () => void;
 }
 
 // ── Loading-screen helpers ────────────────────────────────────────────────
@@ -310,7 +316,7 @@ function _fmtK(n: number): string {
 
 function PipelineStepper({
   domain, state, statusText, progress,
-  pagesCrawled, onSignOut,
+  pagesCrawled, onSignOut, onBack,
 }: PipelineStepperProps) {
   const steps = buildPipelineSteps(statusText);
   const stateIdx = PIPELINE_ORDER.indexOf(state);
@@ -433,6 +439,19 @@ function PipelineStepper({
           </div>
 
           <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            {onBack && (
+              <button
+                onClick={onBack}
+                style={{
+                  padding: '5px 14px', fontSize: 12, fontWeight: 600,
+                  backgroundColor: T.greenSoft, color: T.green,
+                  border: `1px solid ${T.greenSofter}`, borderRadius: 7,
+                  cursor: 'pointer',
+                }}
+              >
+                ← Portfolio
+              </button>
+            )}
             <ThemeToggle />
             <button
               onClick={onSignOut}
@@ -1486,6 +1505,15 @@ export default function DashboardPage() {
               }}>
                 Resume analysis
               </button>
+              {routeWebsiteId && (
+                <button onClick={() => navigate('/agency')} style={{
+                  padding: '11px 20px', fontSize: 14,
+                  backgroundColor: 'transparent', color: T.textSecondary,
+                  border: `1px solid ${T.borderStrong}`, borderRadius: 8, cursor: 'pointer',
+                }}>
+                  ← Portfolio
+                </button>
+              )}
               <button onClick={handleLogoutClick} style={{
                 padding: '11px 20px', fontSize: 14,
                 backgroundColor: 'transparent', color: T.textMuted,
@@ -1522,6 +1550,7 @@ export default function DashboardPage() {
         progress={progress}
         pagesCrawled={summary?.summary?.total_pages}
         onSignOut={handleLogoutClick}
+        onBack={routeWebsiteId ? () => navigate('/agency') : undefined}
       />
     );
   }

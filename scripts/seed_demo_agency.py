@@ -1,0 +1,174 @@
+"""
+Seed (or remove) a loginable DEMO agency for trying out agency mode locally.
+
+    docker compose exec api python scripts/seed_demo_agency.py            # create / reset
+    docker compose exec api python scripts/seed_demo_agency.py --remove   # delete it
+
+Creates "Brightwave Digital" on the `agency_pro` plan with:
+  - an owner login (credentials printed at the end)
+  - three client folders, each with one website
+  - one Pitch Mode prospect site
+  - two analysis snapshots per client site, so the portfolio shows real-looking
+    scores, 30-day deltas and a score-drop alert
+  - one failed crawl, so the attention feed has a "crawl failed" item
+
+What it does NOT create: crawled pages, gaps, strategy or AI-visibility runs.
+The demo sites use reserved `.example` domains that cannot be crawled, so the
+portfolio screen is fully populated but opening an individual client site shows
+an empty dashboard. That is expected — the per-site dashboard needs a real
+crawl. Everything this script creates is removed again by `--remove`.
+
+DEV ONLY. Refuses to run when APP_ENV is production.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from datetime import datetime, timedelta, timezone
+
+import bcrypt
+from sqlalchemy import delete, select
+
+from core.config import settings
+from core.database.models import (
+    AnalysisSnapshot,
+    Client,
+    CrawlJob,
+    CrawlStatus,
+    KIND_AGENCY,
+    OrgMember,
+    Organization,
+    ROLE_OWNER,
+    User,
+    Website,
+)
+from core.database.session import async_session_factory
+
+ORG_SLUG = "brightwave-demo"
+ORG_NAME = "Brightwave Digital"
+OWNER_EMAIL = "owner@brightwave-demo.com"
+OWNER_PASSWORD = "Agency@Demo2026"
+PLAN = "agency_pro"
+
+# (client name, domain, previous score, latest score, crawl status)
+CLIENTS = [
+    ("Kapoor Jewellers", "kapoorjewellers.example", 61.0, 72.5, CrawlStatus.COMPLETED),
+    ("Nova Fitness", "novafitness.example", 78.0, 69.0, CrawlStatus.COMPLETED),
+    ("Greenleaf Organics", "greenleaforganics.example", 44.0, 47.5, CrawlStatus.FAILED),
+]
+PITCH_DOMAIN = "prospect-hotel.example"
+
+
+async def remove() -> int:
+    async with async_session_factory() as s:
+        org = (await s.execute(
+            select(Organization).where(Organization.slug == ORG_SLUG)
+        )).scalar_one_or_none()
+        if org:
+            site_ids = (await s.execute(
+                select(Website.id).where(Website.org_id == org.id)
+            )).scalars().all()
+            if site_ids:
+                await s.execute(delete(AnalysisSnapshot).where(AnalysisSnapshot.website_id.in_(site_ids)))
+                await s.execute(delete(CrawlJob).where(CrawlJob.website_id.in_(site_ids)))
+                await s.execute(delete(Website).where(Website.id.in_(site_ids)))
+            await s.execute(delete(OrgMember).where(OrgMember.org_id == org.id))
+            await s.execute(delete(Client).where(Client.org_id == org.id))
+            await s.execute(delete(Organization).where(Organization.id == org.id))
+        await s.execute(delete(User).where(User.email == OWNER_EMAIL))
+        await s.commit()
+    return 1 if org else 0
+
+
+async def seed() -> None:
+    await remove()  # always start clean so re-running resets the demo
+    now = datetime.now(timezone.utc)
+
+    async with async_session_factory() as s:
+        org = Organization(
+            name=ORG_NAME, slug=ORG_SLUG, kind=KIND_AGENCY,
+            plan_tier=PLAN, subscription_status="active",
+        )
+        s.add(org)
+        await s.flush()
+
+        owner = User(
+            email=OWNER_EMAIL,
+            password_hash=bcrypt.hashpw(OWNER_PASSWORD.encode(), bcrypt.gensalt()).decode(),
+            company_name=ORG_NAME,
+            # Dual-written copy of the org's plan (see modules/accounts/orgs.set_plan).
+            plan_tier=PLAN,
+            subscription_status="active",
+        )
+        s.add(owner)
+        await s.flush()
+        s.add(OrgMember(org_id=org.id, user_id=owner.id, role=ROLE_OWNER, status="active"))
+
+        for name, domain, before, after, crawl_status in CLIENTS:
+            client = Client(org_id=org.id, name=name, contact_email=f"marketing@{domain}")
+            s.add(client)
+            await s.flush()
+
+            site = Website(
+                domain=domain, root_url=f"https://{domain}",
+                org_id=org.id, client_id=client.id, user_id=owner.id,
+            )
+            s.add(site)
+            await s.flush()
+
+            for when, score in ((now - timedelta(days=30), before), (now - timedelta(days=2), after)):
+                s.add(AnalysisSnapshot(
+                    website_id=site.id,
+                    snapshot_type="baseline" if score == before else "update",
+                    captured_at=when,
+                    metrics={
+                        "avg_citability_score": score,
+                        "eeat_score": int(score) - 5,
+                        "total_pages_scored": 40,
+                    },
+                ))
+
+            s.add(CrawlJob(
+                website_id=site.id, org_id=org.id, status=crawl_status,
+                trigger="auto", total_pages_found=40,
+                total_pages_crawled=40 if crawl_status == CrawlStatus.COMPLETED else 0,
+                completed_at=now - timedelta(days=2),
+                error_message="Demo: site unreachable" if crawl_status == CrawlStatus.FAILED else None,
+            ))
+
+        s.add(Website(
+            domain=PITCH_DOMAIN, root_url=f"https://{PITCH_DOMAIN}",
+            org_id=org.id, user_id=owner.id, is_pitch=True,
+        ))
+        await s.commit()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[1])
+    parser.add_argument("--remove", action="store_true", help="delete the demo agency")
+    args = parser.parse_args()
+
+    if (settings.app_env or "").lower() in {"prod", "production"}:
+        sys.exit("Refusing to seed demo data in production.")
+
+    if args.remove:
+        found = asyncio.run(remove())
+        print("Demo agency removed." if found else "No demo agency to remove.")
+        return
+
+    asyncio.run(seed())
+    print()
+    print("Demo agency ready")
+    print("-----------------")
+    print(f"  Organization : {ORG_NAME}  (plan: {PLAN})")
+    print(f"  Email        : {OWNER_EMAIL}")
+    print(f"  Password     : {OWNER_PASSWORD}")
+    print("  Sign in at   : http://localhost:5173/auth  -> lands on /agency")
+    print()
+    print("  Remove with  : docker compose exec api python scripts/seed_demo_agency.py --remove")
+
+
+if __name__ == "__main__":
+    main()
