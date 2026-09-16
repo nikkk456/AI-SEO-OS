@@ -7,6 +7,7 @@ import LandingPage  from './pages/LandingPage';
 import AeoGeoPage   from './pages/AeoGeoPage';
 import AuthPage from './pages/AuthPage';
 import DashboardPage from './pages/DashboardPage';
+import AgencyPage from './pages/AgencyPage';
 import AdminLoginPage from './pages/admin/AdminLoginPage';
 import AdminOverviewPage from './pages/admin/AdminOverviewPage';
 import AdminWebsitePage from './pages/admin/AdminWebsitePage';
@@ -67,6 +68,13 @@ function AppRoutes() {
 
       {/* Client dashboard — requires an active subscription */}
       <Route path="/dashboard" element={isAuthenticated && isActive ? <DashboardPage /> : <Navigate to="/auth" replace />} />
+
+      {/* Agency — portfolio across every client site, and the per-site view.
+          Tier gating is enforced server-side (the /agency endpoints return 403
+          for a single-site plan); these routes only check authentication, so
+          the UI never has to be the security boundary. */}
+      <Route path="/agency" element={isAuthenticated && isActive ? <AgencyPage /> : <Navigate to="/auth" replace />} />
+      <Route path="/agency/site/:websiteId" element={isAuthenticated && isActive ? <DashboardPage /> : <Navigate to="/auth" replace />} />
 
       {/* GSC OAuth callback — must be public so Google can redirect here */}
       <Route path="/gsc/callback" element={<GscCallbackPage />} />

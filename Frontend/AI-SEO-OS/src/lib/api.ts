@@ -2026,3 +2026,109 @@ export async function runAiVisibility(
   }
   return res.json();
 }
+
+// ---------------------------------------------------------------------------
+// Agency — portfolio, usage, clients
+// ---------------------------------------------------------------------------
+// Every one of these is ORGANIZATION-scoped server-side. None of them takes an
+// org id: the server decides what you can see from your session, so there is
+// no id in the URL for anyone to change. See AGENCY_MODE_BUILD_PLAN.md §5.
+
+const AGENCY_BASE = '/api/v1/agency';
+
+export interface PortfolioSite {
+  website_id: string;
+  domain: string;
+  client_id: string | null;
+  client_name: string | null;
+  is_pitch: boolean;
+  /** Site-average AI citability, 0–100. null until the first analysis lands. */
+  aeo_score: number | null;
+  /** Change vs the previous analysis run. null when there is only one. */
+  score_delta: number | null;
+  eeat_score: number | null;
+  pages_scored: number | null;
+  last_analysed_at: string | null;
+  crawl_status: string | null;
+  last_crawled_at: string | null;
+  open_gaps: number;
+  ai_visibility: {
+    cited: number | null;
+    total: number | null;
+    share_of_voice: number | null;
+  };
+}
+
+export type AlertKind =
+  | 'score_drop' | 'crawl_failed' | 'stale' | 'no_citations' | 'never_analysed';
+
+export interface PortfolioAlert {
+  website_id: string;
+  domain: string;
+  kind: AlertKind;
+  severity: 'high' | 'medium' | 'low';
+  message: string;
+  value: number | null;
+}
+
+export interface PortfolioTotals {
+  total_sites: number;
+  pitch_sites: number;
+  analysed_sites: number;
+  avg_aeo_score: number | null;
+  improving: number;
+  declining: number;
+  needs_attention: number;
+  open_gaps: number;
+}
+
+export interface PortfolioResponse {
+  totals: PortfolioTotals;
+  sites: PortfolioSite[];
+  alerts: PortfolioAlert[];
+  limits: { websites: number; seats: number | null };
+}
+
+export async function getPortfolio(clientId?: string): Promise<PortfolioResponse> {
+  const qs = clientId ? `?client_id=${encodeURIComponent(clientId)}` : '';
+  const res = await fetch(`${AGENCY_BASE}/portfolio${qs}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to load portfolio');
+  return res.json();
+}
+
+export interface QuotaMeter {
+  used: number;
+  limit: number | null;      // null = unlimited
+  remaining: number | null;
+}
+
+export interface UsageResponse {
+  period_start: string;
+  tier: string;
+  metrics: Record<string, QuotaMeter>;
+}
+
+export async function getAgencyUsage(): Promise<UsageResponse> {
+  const res = await fetch(`${AGENCY_BASE}/usage`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to load usage');
+  return res.json();
+}
+
+export interface AgencyClient {
+  id: string;
+  name: string;
+  contact_email: string | null;
+  notes: string | null;
+  archived: boolean;
+  site_count: number;
+  created_at: string | null;
+}
+
+export async function getAgencyClients(
+  includeArchived = false,
+): Promise<{ clients: AgencyClient[] }> {
+  const qs = includeArchived ? '?include_archived=true' : '';
+  const res = await fetch(`${AGENCY_BASE}/clients${qs}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to load clients');
+  return res.json();
+}

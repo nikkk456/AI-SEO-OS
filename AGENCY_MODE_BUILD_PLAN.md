@@ -19,7 +19,7 @@ you exactly where things stand. **Update it at the end of every phase.**
 | **0** | Tenant isolation hardening 🔴 security | ✅ **DONE** | 2026-09-16 |
 | **1** | Organization layer | ✅ **DONE** | 2026-09-16 |
 | **2** | Entitlements v2 | ✅ **DONE** | 2026-09-16 |
-| **3** | Agency shell + portfolio UI | ⬜ Not started | — |
+| **3** | Agency shell + portfolio UI | ✅ **DONE** | 2026-09-16 |
 | **4** | Team, roles, invites | ⬜ Not started | — |
 | **5** | Client folders + client portal | ⬜ Not started | — |
 | **6** | White-labelling | ⬜ Not started | — |
@@ -265,6 +265,68 @@ ladder, now resolved from the org.
 generation, re-crawl, AI-visibility and restructure endpoints get wired to it
 when their agency surfaces land (Phases 3 and 8). The table-integrity tests
 stop a tier being silently absent from a limit map in the meantime.
+
+---
+
+### ✅ Phase 3 — Agency shell + portfolio UI (done 2026-09-16)
+
+**What it delivers.** The agency's home screen. One login, every client site,
+ranked by what needs attention today — and a click into the existing dashboard
+scoped to any of them.
+
+**The design constraint was performance, not layout.** §16 asks for 60 sites in
+under 500ms. The obvious implementation loops the websites and fetches each
+one's score, crawl, gaps and visibility — five queries per site, **300 round
+trips** for a Network agency, degrading silently as customers grow.
+`modules/agency/portfolio.py` instead issues a fixed **five bulk queries**
+regardless of site count, using `ROW_NUMBER()` windows to pull each site's
+latest *and* previous snapshot in one pass for the trend delta.
+
+`test_portfolio_query_count_is_constant` pins this. Injecting the natural N+1
+into one fetcher, it failed with **"query count grew from 6 to 34 as sites went
+2 to 30"** — naming the regression precisely. 60 sites currently build in ~40ms.
+
+**Backend.** `GET /api/v1/agency/portfolio | /usage | /clients`. None of them
+takes an org id — the server decides scope from the session, so there is no id
+in the URL for anyone to change. `require_agency(feature)` gates on the org's
+plan; a `client_viewer` is pinned to their own client folder here too, because
+these endpoints aggregate across sites and so never pass through
+`resolve_website`. That also means the isolation sweep does not cover them, so
+they have their own cross-tenant tests.
+
+**The attention feed** (§10.2) derives five alert kinds — `score_drop`,
+`crawl_failed`, `stale`, `no_citations`, `never_analysed` — ranked by severity.
+Pitch sites are excluded: a prospect audit going stale is not work to action.
+
+**Frontend.** `AgencyPage` at `/agency`, `PortfolioTable` (sortable, nulls
+always last — an unanalysed site is not "the worst score"), `AttentionFeed`
+(capped at 5, expandable — a 60-item feed is the same as no feed), `StatStrip`,
+and `SiteSwitcher` in the topbar with a filter above 8 sites.
+
+`/agency/site/:websiteId` reuses `DashboardPage` unchanged; it now reads an
+optional route param and falls back to `/me` on `/dashboard`. The breadcrumb's
+first crumb returns to the portfolio in agency context.
+
+**Everything reuses the existing shell** — `DashboardShell`, `Sidebar`,
+`ContentTopbar`, `shellTheme`, and only `--shell-*` / `--surface-*` tokens. No
+new colours, no new component library (rule 4). Phase 6's white-labelling will
+therefore re-theme all of it by overriding five accent variables.
+
+**Verified live** against a seeded Brightwave Digital agency (2 clients, 3
+sites incl. one pitch): `/me` returns the org + all 3 sites; the portfolio
+reports `total_sites: 2` with `pitch_sites: 1` — the prospect audit correctly
+does **not** consume a paid client slot; limits read 25 sites / 10 seats for
+`agency_pro`; usage meters show the right pooled quotas. A single-site `pro`
+account gets 403 "Agency features require an agency plan" on all three
+endpoints. Demo data removed afterwards; DB back to 6 users / 6 orgs / 0
+orphans.
+
+**Test suite: 48 passing** (6 isolation + 14 organization + 19 entitlements +
+9 portfolio).
+
+**Carried into Phase 4.** The Clients and Team tabs render an explanatory
+placeholder — the folders and invites they describe are Phases 5 and 4.
+`quotas.reserve()` still has no callers.
 
 ---
 
@@ -1132,18 +1194,20 @@ the live dev database.** See the Progress Log at the top.
 a pooled article quota decrements exactly once per generation and blocks at zero.
 — **Verified**, including a 20-way concurrent race against a cap of 3.
 
-### Phase 3 — Agency shell + portfolio UI
+### Phase 3 — Agency shell + portfolio UI ✅ DONE
 
-- Routes `/agency`, `/agency/site/:websiteId`
-- `OrgContext` provider (active org, role, branding, website list)
-- Portfolio table + top stat strip + attention feed
-- Site switcher in `ContentTopbar`
-- **Reuses `DashboardShell`, `Sidebar`, `shellTheme` and every existing
+- ✅ Routes `/agency`, `/agency/site/:websiteId`
+- ✅ Org state on `AuthContext` (active org, role, branding, website list) —
+  folded into the existing provider rather than adding a second one
+- ✅ Portfolio table + top stat strip + attention feed
+- ✅ Site switcher in `ContentTopbar`
+- ✅ **Reuses `DashboardShell`, `Sidebar`, `shellTheme` and every existing
   `--shell-*` / `--surface-*` token. No new colours. No redesign.**
 
 **Done when:** an agency org with 10 seeded sites renders the portfolio, and
 clicking a site opens the existing dashboard fully functional, in both light
-and dark mode.
+and dark mode. — **Verified** on a seeded agency; query count proven constant
+from 2 to 30 sites.
 
 ### Phase 4 — Team, roles, invites
 

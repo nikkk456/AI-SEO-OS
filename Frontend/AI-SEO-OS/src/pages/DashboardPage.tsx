@@ -13,7 +13,7 @@
  *   3. Once analysis_ready, render the dark shell with the tab content.
  */
 import { useState, useEffect, useRef, type FormEvent, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { sleep } from '../lib/utils';
@@ -55,6 +55,7 @@ import { BrandLogo } from '../components/BrandLogo';
 import { BrandWordmark } from '../components/BrandWordmark';
 import { NotifyMeButton } from '../components/NotifyMeButton';
 import { LogoLoader } from '../components/LogoLoader';
+import { SiteSwitcher } from '../components/agency/SiteSwitcher';
 import { LogoMark } from '../components/LogoMark';
 import { UpgradePlanModal } from '../components/dashboard/UpgradePlanModal';
 import { PremiumBlur } from '../components/dashboard/PremiumBlur';
@@ -907,8 +908,10 @@ function Landing({ url, setUrl, onSubmit, error, onReset, onSignOut, companyName
 // ---------------------------------------------------------------------------
 
 export default function DashboardPage() {
+  // Present only on the agency route; undefined on /dashboard.
+  const { websiteId: routeWebsiteId } = useParams<{ websiteId?: string }>();
   const navigate = useNavigate();
-  const { currentUser, handleLogout, refreshUser } = useAuth();
+  const { org, websites, currentUser, handleLogout, refreshUser } = useAuth();
 
   const [url, setUrl] = useState('');
   const [state, setState] = useState<AppState>('idle');
@@ -980,8 +983,17 @@ export default function DashboardPage() {
 
     setState('loading');
 
-    getMe()
-      .then(async ({ website_id }) => {
+    // On /agency/site/:websiteId the agency has already chosen which client
+    // site to open, so the URL wins. /dashboard has no param and falls back to
+    // the account's own site via /me. The server still authorises the id —
+    // resolve_website 404s anything outside the caller's organization — so a
+    // hand-edited URL reveals nothing.
+    const resolveWebsiteId = routeWebsiteId
+      ? Promise.resolve(routeWebsiteId)
+      : getMe().then(({ website_id }) => website_id);
+
+    resolveWebsiteId
+      .then(async (website_id) => {
         if (cancelled) return;
         if (!website_id) { setState('idle'); return; }
 
@@ -1035,8 +1047,11 @@ export default function DashboardPage() {
       });
 
     return () => { cancelled = true; };
+  // Re-runs when the agency switches to a different client site, so the whole
+  // dashboard reloads against the new id instead of showing the previous
+  // site's data under a new URL.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [routeWebsiteId]);
 
   // -----------------------------------------------------------------------
   // Helpers
@@ -1547,14 +1562,31 @@ export default function DashboardPage() {
     />
   );
 
-  const breadcrumb = [
-    { label: currentUser?.company_name ?? 'Dashboard' },
-    { label: summary?.website.domain ?? '…' },
-    { label: TAB_TITLES[activeTab] },
-  ];
+  // In agency context the first crumb goes back to the portfolio, so a
+  // strategist can move between client sites without using the browser's back
+  // button. On /dashboard there is nowhere to go up to, so it stays inert.
+  const breadcrumb = routeWebsiteId
+    ? [
+        { label: org?.name ?? 'Portfolio', onClick: () => navigate('/agency') },
+        { label: summary?.website.domain ?? '…' },
+        { label: TAB_TITLES[activeTab] },
+      ]
+    : [
+        { label: currentUser?.company_name ?? 'Dashboard' },
+        { label: summary?.website.domain ?? '…' },
+        { label: TAB_TITLES[activeTab] },
+      ];
 
   const topbarRight = summary ? (
     <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+      {/* Only meaningful when the org has more than one site. */}
+      {routeWebsiteId && websites.length > 1 && (
+        <SiteSwitcher
+          websites={websites}
+          activeId={routeWebsiteId}
+          onSelect={id => navigate(`/agency/site/${id}`)}
+        />
+      )}
       <TopbarStatStrip stats={[
         { label: 'Pages',    value: summary.summary.total_pages },
         { label: 'Words',    value: `${(summary.summary.total_words / 1000).toFixed(0)}k` },
