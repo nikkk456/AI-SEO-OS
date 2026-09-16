@@ -90,6 +90,10 @@ export interface LoginRequest {
 export interface AuthResponse {
   token: string;
   user: AuthUser;
+  /** Present on /login. Absent on /register, where the org exists but the
+   *  response predates the session payload. */
+  org?: Org;
+  websites?: OrgWebsite[];
   website_id: string | null;
   crawl_job_id?: string;
   already_crawled?: boolean;
@@ -99,8 +103,49 @@ export interface AuthResponse {
   razorpay_key_id?: string;
 }
 
+/** A website inside the caller's organization. */
+export interface OrgWebsite {
+  id: string;
+  domain: string;
+  /** Which client folder it belongs to. null for personal (single-site) orgs. */
+  client_id: string | null;
+  /** Pitch-mode prospect audit — does not consume a paid client slot. */
+  is_pitch: boolean;
+}
+
+/** Agency white-labelling. Applied by overriding the --shell-green family. */
+export interface OrgBranding {
+  enabled: boolean;
+  name: string | null;
+  logo_url: string | null;
+  accent_hex: string | null;
+}
+
+/** The account that owns websites, billing and branding. Every user has one. */
+export interface Org {
+  id: string;
+  name: string;
+  slug: string;
+  kind: 'personal' | 'agency';
+  plan_tier: string | null;
+  subscription_status: string;
+  /** The caller's role IN this org: owner | admin | strategist | client_viewer. */
+  role: OrgRole | null;
+  branding: OrgBranding;
+}
+
+export type OrgRole = 'owner' | 'admin' | 'strategist' | 'client_viewer';
+
 export interface MeResponse {
   user: AuthUser;
+  org: Org;
+  websites: OrgWebsite[];
+  /**
+   * @deprecated Use `websites`. Still returned for one release so the previous
+   * build keeps working through the deploy; it is the org's first website,
+   * which is correct for every single-site account and meaningless for an
+   * agency. See AGENCY_MODE_BUILD_PLAN.md §13.
+   */
   website_id: string | null;
 }
 

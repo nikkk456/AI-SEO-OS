@@ -26,6 +26,7 @@ from core.config import settings
 from core.database import get_db
 from core.database.models import Subscription, User, Website
 from core.logging import get_logger
+from modules.accounts import orgs as org_store
 from modules.accounts import otp as otp_store
 from modules.accounts.email_policy import EmailPolicyError, validate_business_email
 from modules.billing import coupons, razorpay_client
@@ -56,9 +57,19 @@ def _verify(plain: str, hashed: str) -> bool:
         return False
 
 
-def _make_token(user_id: str) -> str:
+def _make_token(user_id: str, org_id: str | None = None) -> str:
+    """Issue a client bearer token.
+
+    The `org` claim selects which organization the session acts in; it is NOT
+    authorisation on its own. apps/api/access.py always re-checks that the user
+    actually holds an active membership in that org, so a forged or stale claim
+    degrades to "sees nothing" rather than granting anything.
+    """
     exp = datetime.now(timezone.utc) + timedelta(days=_TOKEN_DAYS)
-    return jwt.encode({"sub": user_id, "exp": exp}, settings.jwt_secret, algorithm=_ALGORITHM)
+    claims: dict = {"sub": user_id, "exp": exp}
+    if org_id:
+        claims["org"] = org_id
+    return jwt.encode(claims, settings.jwt_secret, algorithm=_ALGORITHM)
 
 
 def _normalise_business_email(email: str) -> str:
@@ -355,16 +366,24 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
     db.add(user)
     await db.flush()  # get user.id
 
-    # Create this user's own website row. Websites are isolated per-user
-    # (UNIQUE(domain, user_id)); we never reuse another row by domain, so a new
-    # account can never inherit a prior occupant's crawl data / recommendations.
-    website = Website(domain=domain, root_url=root_url, user_id=user.id)
+    # Every account gets an organization — this one is `personal` (a single
+    # member, a single site). Agency-ness is a plan tier, never a separate code
+    # path. See AGENCY_MODE_BUILD_PLAN.md §3.
+    org = await org_store.create_org_for_user(db, user, name=body.company_name)
+
+    # Create this user's own website row. Websites are isolated per-org; we
+    # never reuse another row by domain, so a new account can never inherit a
+    # prior occupant's crawl data / recommendations.
+    website = Website(
+        domain=domain, root_url=root_url, user_id=user.id, org_id=org.id
+    )
     db.add(website)
     await db.flush()  # get website.id
 
     # Persist the subscription record (source of billing truth)
     subscription = Subscription(
         user_id=user.id,
+        org_id=org.id,
         plan_tier=tier,
         billing_period=period,
         razorpay_customer_id=customer_id,
@@ -388,7 +407,7 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
         period=period,
     )
 
-    token = _make_token(str(user.id))
+    token = _make_token(str(user.id), str(org.id))
     return {
         "token": token,
         "user": {
@@ -443,9 +462,13 @@ async def register_free(body: RegisterFreeRequest, db: AsyncSession = Depends(ge
     db.add(user)
     await db.flush()  # get user.id
 
-    # Create this user's own website row (isolated per-user; never reuse another
+    org = await org_store.create_org_for_user(db, user, name=body.company_name)
+
+    # Create this user's own website row (isolated per-org; never reuse another
     # account's row by domain — see register() for the rationale).
-    website = Website(domain=domain, root_url=root_url, user_id=user.id)
+    website = Website(
+        domain=domain, root_url=root_url, user_id=user.id, org_id=org.id
+    )
     db.add(website)
     await db.flush()  # get website.id
     await db.commit()
@@ -463,7 +486,7 @@ async def register_free(body: RegisterFreeRequest, db: AsyncSession = Depends(ge
         user_id=str(user.id), website_id=str(website.id), domain=domain,
     )
 
-    token = _make_token(str(user.id))
+    token = _make_token(str(user.id), str(org.id))
     return {
         "token": token,
         "user": {
@@ -479,6 +502,58 @@ async def register_free(body: RegisterFreeRequest, db: AsyncSession = Depends(ge
     }
 
 
+async def _session_payload(db: AsyncSession, user: User) -> dict:
+    """The org + websites block shared by /login and /me.
+
+    `website_id` is DEPRECATED but still returned: the previous frontend reads
+    it, so emitting both shapes for one release lets the two deploy
+    independently. It resolves to the first website in the org — correct for
+    every single-site account, and meaningless (but harmless) for an agency,
+    whose frontend reads `websites` instead. Removed once the FE no longer
+    references it. See AGENCY_MODE_BUILD_PLAN.md §13.
+    """
+    org = await org_store.ensure_personal_org(db, user)
+    member = await org_store.membership(db, org.id, user.id)
+
+    rows = (
+        await db.execute(
+            select(Website.id, Website.domain, Website.client_id, Website.is_pitch)
+            .where(Website.org_id == org.id)
+            .order_by(Website.created_at)
+        )
+    ).all()
+    websites = [
+        {
+            "id": str(r.id),
+            "domain": r.domain,
+            "client_id": str(r.client_id) if r.client_id else None,
+            "is_pitch": r.is_pitch,
+        }
+        for r in rows
+    ]
+
+    return {
+        "org": {
+            "id": str(org.id),
+            "name": org.name,
+            "slug": org.slug,
+            "kind": org.kind,
+            "plan_tier": org.plan_tier,
+            "subscription_status": org.subscription_status,
+            "role": member.role if member else None,
+            "branding": {
+                "enabled": org.brand_enabled,
+                "name": org.brand_name,
+                "logo_url": org.brand_logo_url,
+                "accent_hex": org.brand_accent_hex,
+            },
+        },
+        "websites": websites,
+        # DEPRECATED — see docstring.
+        "website_id": websites[0]["id"] if websites else None,
+    }
+
+
 @router.post("/login")
 async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)) -> dict:
     """Authenticate and return token + website_id."""
@@ -488,13 +563,11 @@ async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)) -> dict:
     if not user or not _verify(body.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    # Fetch the user's website id only — avoids loading pages/chunks via selectin
-    website_result = await db.execute(select(Website.id).where(Website.user_id == user.id))
-    website_id = website_result.scalar_one_or_none()
+    session = await _session_payload(db, user)
+    await db.commit()  # ensure_personal_org may have created a missing org
 
-    token = _make_token(str(user.id))
     return {
-        "token": token,
+        "token": _make_token(str(user.id), session["org"]["id"]),
         "user": {
             "id": str(user.id),
             "email": user.email,
@@ -502,7 +575,7 @@ async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)) -> dict:
             "subscription_status": user.subscription_status,
             "plan_tier": user.plan_tier,
         },
-        "website_id": str(website_id) if website_id else None,
+        **session,
     }
 
 
@@ -511,11 +584,14 @@ async def me(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Return current user info and their website."""
-    website_result = await db.execute(
-        select(Website.id).where(Website.user_id == current_user.id)
-    )
-    website_id = website_result.scalar_one_or_none()
+    """Return the current user, their organization, and every website in it.
+
+    Previously this did `scalar_one_or_none()` on the user's websites, which
+    raised the moment an account had two — the single-site assumption that
+    agency mode removes.
+    """
+    session = await _session_payload(db, current_user)
+    await db.commit()  # ensure_personal_org may have created a missing org
 
     return {
         "user": {
@@ -525,5 +601,5 @@ async def me(
             "subscription_status": current_user.subscription_status,
             "plan_tier": current_user.plan_tier,
         },
-        "website_id": str(website_id) if website_id else None,
+        **session,
     }

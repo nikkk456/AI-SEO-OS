@@ -34,6 +34,7 @@ from core.database.models import (
     Website,
 )
 from core.logging import get_logger
+from modules.accounts import orgs as org_store
 from modules.billing import coupons, razorpay_client
 from modules.billing.entitlements import page_limit, resolve_tier
 
@@ -74,7 +75,9 @@ async def _start_crawl_if_needed(
     if last_job and last_job.status in (CrawlStatus.COMPLETED, CrawlStatus.PENDING, CrawlStatus.IN_PROGRESS):
         return str(last_job.id)
 
-    crawl_job = CrawlJob(website_id=website.id, status=CrawlStatus.PENDING)
+    crawl_job = CrawlJob(
+        website_id=website.id, org_id=website.org_id, status=CrawlStatus.PENDING
+    )
     db.add(crawl_job)
     await db.commit()
 
@@ -116,10 +119,19 @@ async def _apply_subscription_state(
     was_free = resolve_tier(user.plan_tier, user.subscription_status) == "free"
 
     if rzp_status in _ACTIVE_STATES:
-        user.subscription_status = "active"
-        # The activated subscription is now the source of truth for the user's
-        # tier — this is what makes a plan upgrade actually take effect.
-        user.plan_tier = subscription.plan_tier
+        # The activated subscription is now the source of truth for the tier —
+        # this is what makes a plan upgrade actually take effect. Billing state
+        # lives on the ORGANIZATION now; set_plan writes it there and mirrors it
+        # onto the user rows for the dual-write window. Never assign
+        # user.plan_tier directly or the two copies drift.
+        org = await org_store.ensure_personal_org(db, user)
+        if subscription.org_id is None:
+            subscription.org_id = org.id
+        await org_store.set_plan(
+            db, org,
+            plan_tier=subscription.plan_tier,
+            subscription_status="active",
+        )
         # Credit the coupon redemption exactly once, on first activation (so an
         # abandoned checkout never burns a use, and renewals don't re-count).
         credit_coupon_id = None
@@ -145,7 +157,10 @@ async def _apply_subscription_state(
         return {"activated": True, "crawl_job_id": crawl_job_id}
 
     if rzp_status in _DEAD_STATES:
-        user.subscription_status = _DEAD_STATES[rzp_status]
+        org = await org_store.ensure_personal_org(db, user)
+        await org_store.set_plan(
+            db, org, subscription_status=_DEAD_STATES[rzp_status]
+        )
 
     await db.commit()
     return {"activated": False, "crawl_job_id": None}

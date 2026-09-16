@@ -29,9 +29,17 @@ class Subscription(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
+    # DEPRECATED in favour of org_id — kept and dual-written through the
+    # Phase 1 rollout so the release stays rollback-safe. See
+    # AGENCY_MODE_BUILD_PLAN.md §13.
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False, index=True,
+    )
+    # The organization being billed. Nullable until the backfill completes.
+    org_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=True, index=True,
     )
 
     plan_tier: Mapped[str] = mapped_column(String(24), nullable=False)       # starter|pro|agency

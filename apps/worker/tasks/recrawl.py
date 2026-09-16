@@ -69,7 +69,7 @@ def enqueue_due_recrawls() -> dict:
             )
 
             due = db.execute(
-                select(Website.id, Website.root_url)
+                select(Website.id, Website.root_url, Website.org_id)
                 .join(last_completed_subq, last_completed_subq.c.website_id == Website.id)
                 .where(
                     last_completed_subq.c.last_completed < cutoff,
@@ -77,9 +77,10 @@ def enqueue_due_recrawls() -> dict:
                 )
             ).all()
 
-            for website_id, root_url in due:
+            for website_id, root_url, org_id in due:
                 crawl_job = CrawlJob(
-                    website_id=website_id, status=CrawlStatus.PENDING, trigger="auto"
+                    website_id=website_id, org_id=org_id,
+                    status=CrawlStatus.PENDING, trigger="auto",
                 )
                 db.add(crawl_job)
                 db.flush()

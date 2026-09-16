@@ -26,6 +26,13 @@ class CrawlJob(Base):
     website_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("websites.id", ondelete="CASCADE"), nullable=False
     )
+    # Denormalised copy of websites.org_id. Deliberate duplication: the queue
+    # scheduler counts an organization's in-flight crawls on every tick to
+    # enforce the per-tier concurrency cap (AGENCY_MODE_BUILD_PLAN.md §11), and
+    # joining to websites for that on a hot path is wasteful. Set at dispatch.
+    org_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True, index=True
+    )
     status: Mapped[CrawlStatus] = mapped_column(
         Enum(CrawlStatus), default=CrawlStatus.PENDING, nullable=False
     )

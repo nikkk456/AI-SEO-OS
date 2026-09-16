@@ -17,7 +17,7 @@ you exactly where things stand. **Update it at the end of every phase.**
 | Phase | Name | Status | Completed |
 |---|---|---|---|
 | **0** | Tenant isolation hardening 🔴 security | ✅ **DONE** | 2026-09-16 |
-| **1** | Organization layer | ⬜ Not started | — |
+| **1** | Organization layer | ✅ **DONE** | 2026-09-16 |
 | **2** | Entitlements v2 | ⬜ Not started | — |
 | **3** | Agency shell + portfolio UI | ⬜ Not started | — |
 | **4** | Team, roles, invites | ⬜ Not started | — |
@@ -112,6 +112,85 @@ helper. But that helper hard-codes the one-website-per-user assumption and
 must move to the org model in Phase 1. Same for `auth.py`'s `/me` and `/login`,
 which call `scalar_one_or_none()` on the user's websites and will break the
 moment an account has two.
+
+---
+
+### ✅ Phase 1 — Organization layer (done 2026-09-16)
+
+**What it delivers.** One login can now reach many websites. That is the
+capability the entire agency product rests on, and the previous code could not
+do it — `/me` and `/login` called `scalar_one_or_none()` on the user's websites
+and raised the moment an account had two.
+
+**Migration** — `0a9e5d3c71bf_organization_layer.py`, expand + backfill in one
+idempotent step.
+
+- New tables: `organizations`, `org_members`, `clients`, `org_invitations`,
+  `org_usage_counters`.
+- New columns: `websites.org_id / client_id / is_pitch`,
+  `subscriptions.org_id`, `crawl_jobs.org_id`.
+- Backfill: every existing user got a personal org with themselves as owner;
+  their websites, subscriptions and crawl jobs were pointed at it.
+- **Verified on the real dev database:** 6 users → 6 orgs → 6 owner
+  memberships, **0 websites / subscriptions / crawl jobs left without an
+  `org_id`**. Re-running the backfill created 0 extra orgs (idempotent).
+  `downgrade` was executed and left all 6 users, 6 websites and 13
+  subscriptions intact (the §13 rollback promise, tested rather than asserted).
+
+**Application layer.**
+
+- `modules/accounts/orgs.py` — `create_org_for_user`, `ensure_personal_org`,
+  `primary_org`, `membership`, `staff_seat_count`, `unique_slug`, and
+  `set_plan` (the *only* sanctioned way to change billing state, because it
+  writes the org and mirrors the user copy; assigning either directly makes the
+  two drift).
+- `apps/api/access.py` — visibility is now organization membership. The change
+  landed entirely inside `_visible_website_predicate()` and `_load_org()`;
+  **not one route call site changed**, which is exactly what Phase 0's single
+  gate was built to make possible. `client_viewer` scoping to a single client
+  folder is already implemented here, so Phase 5 is UI and invites only.
+- JWT gained an `org` claim; `/me` and `/login` return `org` + `websites` and
+  keep the deprecated `website_id` so the old frontend survives the deploy.
+- Signup (both paths), `submit_website`, billing activation and the auto-recrawl
+  sweep all create/attach the org. Website caps now count **per org** and
+  exclude pitch-mode sites.
+- Frontend: `Org`, `OrgWebsite`, `OrgBranding`, `OrgRole` types; `AuthContext`
+  exposes `org` and `websites`. `tsc -b` clean.
+
+**Two bugs found by trying to break it.**
+
+1. *A guard that did not guard.* Injecting a "trust the `org` claim" regression
+   did **not** fail the suite. Website visibility is re-derived from the user's
+   own memberships, so no site data leaked — but the resolved org also supplies
+   `ctx.tier`, `ctx.role` and `ctx.client_id`, so trusting the claim would let a
+   caller inherit **another organization's plan tier and role**. A test was
+   added at the `_load_org` level (`test_forged_org_claim_does_not_inherit_tier_or_role`)
+   and now fails on that regression. This matters most in Phase 2, which makes
+   `ctx.tier` the entitlement source.
+2. *Foreign claim wiped the caller's own context.* `_load_org` returned
+   `(None, None)` for a valid-but-foreign org claim instead of falling back to
+   the user's default org — safe, but it silently stripped their role and plan,
+   and contradicted its own docstring. Now: the claim is a preference filtered
+   by `OrgMember.user_id`, and an unmatched claim falls back.
+
+**Also verified live:** a real backfilled customer's `/me` returns their org,
+role `owner` and their website; a fresh signup creates org + owner membership +
+org-linked website and issues a token carrying the `org` claim.
+
+**Test suite: 20 passing** (6 isolation + 14 organization).
+
+**Known wart, not introduced here:** `apps/api/main.py` calls
+`Base.metadata.create_all` on startup. With `--reload` it created the five new
+tables from the models *before* alembic ran, so the migration found them
+already present (its idempotency guards handled it, and it still added the
+columns `create_all` cannot). This silently drifts the schema away from the
+migration history and should be removed in Phase 9.
+
+**Carried into Phase 2.** `gsc.py` and `content_generation.py` still use a local
+`_get_website(user)` that assumes one website per user — they must move to the
+org model. `resolve_website(feature=...)` still gates on `has_feature(ctx.user)`
+rather than `ctx.tier`; Phase 2 switches it to the org and deletes the user
+fallback.
 
 ---
 
@@ -951,18 +1030,19 @@ token and gets 404 on 100% of them; the AST guard fails the build on a
 deliberately unscoped test endpoint. — **Both verified.** See the Progress Log
 at the top for the full write-up.
 
-### Phase 1 — Organization layer
+### Phase 1 — Organization layer ✅ DONE
 
-- Models: `Organization`, `OrgMember`, `Client`, `OrgInvitation`,
-  `OrgUsageCounter` in `core/database/models/`
-- Migrations A + B (expand, backfill)
-- JWT gains `org` claim; `AccessContext` becomes org-aware
-- `/me` returns the new shape (with the deprecated `website_id` kept)
-- Dual-write helpers for plan tier / subscription status
+- ✅ Models: `Organization`, `OrgMember`, `Client`, `OrgInvitation`,
+  `OrgUsageCounter` in `core/database/models/organization.py`
+- ✅ Migrations A + B (expand, backfill) — `0a9e5d3c71bf`, idempotent + reversible
+- ✅ JWT gains `org` claim; `AccessContext` becomes org-aware
+- ✅ `/me` returns the new shape (with the deprecated `website_id` kept)
+- ✅ Dual-write helpers for plan tier / subscription status (`orgs.set_plan`)
 
 **Done when:** every existing user has exactly one org with themselves as
 owner; every website has a non-null `org_id`; the current single-site dashboard
-works completely unchanged for an existing customer.
+works completely unchanged for an existing customer. — **All three verified on
+the live dev database.** See the Progress Log at the top.
 
 ### Phase 2 — Entitlements v2
 

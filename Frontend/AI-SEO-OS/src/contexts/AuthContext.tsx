@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
-import type { AuthUser, PlanTier, BillingPeriod } from '../lib/api';
+import type { AuthUser, PlanTier, BillingPeriod, Org, OrgWebsite } from '../lib/api';
 import { getMe, getToken, registerUser, registerFree, loginUser } from '../lib/api';
 
 interface RegisterPayload {
@@ -35,6 +35,14 @@ interface LoginResult {
 interface AuthContextValue {
   token: string | null;
   currentUser: AuthUser | null;
+  /**
+   * The organization the session is acting in. Every account has one — a solo
+   * customer is an org of one. Null only before /me resolves.
+   * See AGENCY_MODE_BUILD_PLAN.md §3.
+   */
+  org: Org | null;
+  /** Every website in that org. Single-site accounts have exactly one. */
+  websites: OrgWebsite[];
   authChecking: boolean;
   authView: 'login' | 'register';
   setAuthView: (v: 'login' | 'register') => void;
@@ -53,6 +61,8 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('aiseo_token'));
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [org, setOrg] = useState<Org | null>(null);
+  const [websites, setWebsites] = useState<OrgWebsite[]>([]);
   const [authChecking, setAuthChecking] = useState(true);
   const [authView, setAuthView] = useState<'login' | 'register'>('login');
   const [authLoading, setAuthLoading] = useState(false);
@@ -62,7 +72,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const storedToken = getToken();
     if (!storedToken) { setAuthChecking(false); return; }
     getMe()
-      .then(({ user }) => { setCurrentUser(user); setAuthChecking(false); })
+      .then(({ user, org: o, websites: ws }) => {
+        setCurrentUser(user);
+        setOrg(o ?? null);
+        setWebsites(ws ?? []);
+        setAuthChecking(false);
+      })
       .catch(() => {
         localStorage.removeItem('aiseo_token');
         setToken(null);
@@ -114,6 +129,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.setItem('aiseo_token', res.token);
       setToken(res.token);
       setCurrentUser(res.user);
+      if (res.org) setOrg(res.org);
+      if (res.websites) setWebsites(res.websites);
       return res;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Login failed';
@@ -128,13 +145,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem('aiseo_token');
     setToken(null);
     setCurrentUser(null);
+    setOrg(null);
+    setWebsites([]);
   };
 
   // Re-fetch the current user (e.g. after payment flips subscription_status to active).
   const refreshUser = async (): Promise<AuthUser | null> => {
     try {
-      const { user } = await getMe();
+      const { user, org: o, websites: ws } = await getMe();
       setCurrentUser(user);
+      setOrg(o ?? null);
+      setWebsites(ws ?? []);
       return user;
     } catch {
       return null;
@@ -143,7 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      token, currentUser, authChecking,
+      token, currentUser, org, websites, authChecking,
       authView, setAuthView,
       authLoading, authError, setAuthError,
       handleRegister, handleRegisterFree, handleLogin, handleLogout, refreshUser,

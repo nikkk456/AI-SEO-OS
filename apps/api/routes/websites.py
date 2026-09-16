@@ -15,6 +15,7 @@ from apps.api.schema.website import (
 from sqlalchemy import func as sa_func
 
 from apps.api.access import WebsiteScope, resolve_website
+from modules.accounts import orgs as org_store
 from apps.api.routes.auth import get_current_user
 from core.config import settings
 from core.database import get_db
@@ -52,10 +53,16 @@ async def submit_website(
     domain = parsed.netloc
     root_url = f"{parsed.scheme}://{parsed.netloc}"
 
-    # Only this user's own website for this domain — never another account's.
+    # The site belongs to the caller's ORGANIZATION, not to them personally —
+    # so a colleague on the same agency account finds the same row rather than
+    # creating a duplicate. ensure_personal_org is the safety net for an
+    # account that predates the org layer.
+    org = await org_store.ensure_personal_org(db, current_user)
+
+    # Only this org's own website for this domain — never another account's.
     result = await db.execute(
         select(Website).where(
-            Website.domain == domain, Website.user_id == current_user.id
+            Website.domain == domain, Website.org_id == org.id
         )
     )
     website = result.scalar_one_or_none()
@@ -65,9 +72,14 @@ async def submit_website(
         # an already-owned domain (website is not None) is always allowed; only a
         # genuinely new website counts against the cap.
         cap = website_limit(current_user)
+        # Counted per ORG (the billing unit), and pitch-mode audits are excluded
+        # because they are prospects, not paid client slots — see §10.5.
         owned = (
             await db.execute(
-                select(sa_func.count(Website.id)).where(Website.user_id == current_user.id)
+                select(sa_func.count(Website.id)).where(
+                    Website.org_id == org.id,
+                    Website.is_pitch.is_(False),
+                )
             )
         ).scalar() or 0
         if owned >= cap:
@@ -84,11 +96,14 @@ async def submit_website(
                     ),
                 },
             )
-        website = Website(domain=domain, root_url=root_url, user_id=current_user.id)
+        website = Website(
+            domain=domain, root_url=root_url,
+            user_id=current_user.id, org_id=org.id,
+        )
         db.add(website)
         await db.flush()
         logger.info("Created new website", domain=domain, website_id=str(website.id),
-                    user_id=str(current_user.id))
+                    user_id=str(current_user.id), org_id=str(org.id))
     else:
         logger.info("Website already exists", domain=domain, website_id=str(website.id),
                     user_id=str(current_user.id))
@@ -118,7 +133,10 @@ async def submit_website(
         )
 
     # Create a new crawl job (the first/sign-up crawl for this website).
-    crawl_job = CrawlJob(website_id=website.id, status=CrawlStatus.PENDING, trigger="initial")
+    crawl_job = CrawlJob(
+        website_id=website.id, org_id=website.org_id,
+        status=CrawlStatus.PENDING, trigger="initial",
+    )
     db.add(crawl_job)
     await db.flush()
 
@@ -223,7 +241,10 @@ async def recrawl_website(
                 },
             )
 
-    crawl_job = CrawlJob(website_id=website.id, status=CrawlStatus.PENDING, trigger="manual")
+    crawl_job = CrawlJob(
+        website_id=website.id, org_id=website.org_id,
+        status=CrawlStatus.PENDING, trigger="manual",
+    )
     db.add(crawl_job)
     await db.flush()
 

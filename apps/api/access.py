@@ -39,13 +39,20 @@ from dataclasses import dataclass
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
-from sqlalchemy import Select, select
+from sqlalchemy import Select, and_, or_, select
+from sqlalchemy import false as sa_false
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import noload
 
 from core.config import settings
 from core.database import get_db
-from core.database.models import User, Website
+from core.database.models import (
+    ROLE_CLIENT_VIEWER,
+    OrgMember,
+    Organization,
+    User,
+    Website,
+)
 from modules.billing.entitlements import effective_tier, has_feature
 
 _bearer = HTTPBearer(auto_error=False)
@@ -58,7 +65,7 @@ _ALGORITHM = "HS256"
 
 @dataclass(frozen=True)
 class AccessContext:
-    """Who is calling, and what their plan allows.
+    """Who is calling, which organization they are acting in, and as what.
 
     `user is None` together with `is_admin is True` means a valid admin-panel
     session (the hardened httpOnly cookie). Admin callers bypass both ownership
@@ -70,16 +77,41 @@ class AccessContext:
 
     user: User | None
     is_admin: bool
+    org: Organization | None = None
+    member: OrgMember | None = None
 
     @property
     def user_id(self) -> uuid.UUID | None:
         return self.user.id if self.user else None
 
     @property
+    def org_id(self) -> uuid.UUID | None:
+        return self.org.id if self.org else None
+
+    @property
+    def role(self) -> str | None:
+        return self.member.role if self.member else None
+
+    @property
+    def client_id(self) -> uuid.UUID | None:
+        """The single client folder a `client_viewer` is pinned to (else None)."""
+        return self.member.client_id if self.member else None
+
+    @property
     def tier(self) -> str:
-        """Effective plan tier. Admins are reported as `admin` (uncapped)."""
+        """Effective plan tier. Admins are reported as `admin` (uncapped).
+
+        Reads the ORGANIZATION's plan, falling back to the user's copy while
+        the dual-write window is open — an account that somehow has no org row
+        must still resolve to its real tier rather than silently dropping to
+        free. Phase 2 makes the org the only source.
+        """
         if self.is_admin:
             return "admin"
+        if self.org is not None:
+            from modules.billing.entitlements import resolve_tier
+
+            return resolve_tier(self.org.plan_tier, self.org.subscription_status)
         return effective_tier(self.user) if self.user else "free"
 
 
@@ -153,7 +185,59 @@ async def _load_context(
     ).scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
-    return AccessContext(user=user, is_admin=False)
+
+    # Resolve the organization this caller is acting in. The token carries an
+    # `org` claim, but it is NOT trusted as authorisation — it only selects
+    # which membership to load, and the membership itself is what grants
+    # access. A forged or stale org claim therefore yields no membership and
+    # degrades to "sees nothing", never to "sees someone else's org".
+    org, member = await _load_org(db, user, payload.get("org"))
+    return AccessContext(user=user, is_admin=False, org=org, member=member)
+
+
+async def _load_org(
+    db: AsyncSession, user: User, claimed_org: str | None
+) -> tuple[Organization | None, OrgMember | None]:
+    """The (organization, membership) pair this user is acting under.
+
+    The `org` claim is a *preference*, never a grant: it picks which of the
+    user's own memberships to act under. Every query below is filtered by
+    `OrgMember.user_id == user.id`, so a claim naming an organization the user
+    does not belong to simply finds nothing and we fall back to their default
+    org — they keep their own context rather than losing it.
+
+    That fallback matters beyond tidiness. The resolved org supplies
+    `ctx.tier`, `ctx.role` and `ctx.client_id`. Returning None for a foreign
+    claim would silently strip a caller's role and plan; honouring the claim
+    would hand them someone else's. Neither is acceptable, so we ignore it.
+    """
+    base = (
+        select(Organization, OrgMember)
+        .join(OrgMember, OrgMember.org_id == Organization.id)
+        .where(OrgMember.user_id == user.id, OrgMember.status == "active")
+    )
+
+    if claimed_org:
+        try:
+            claimed_id = uuid.UUID(claimed_org)
+        except (ValueError, TypeError):
+            claimed_id = None  # malformed claim → fall through to the default
+        if claimed_id is not None:
+            row = (
+                await db.execute(base.where(Organization.id == claimed_id).limit(1))
+            ).first()
+            if row is not None:
+                return row[0], row[1]
+
+    row = (
+        await db.execute(base.order_by(Organization.created_at).limit(1))
+    ).first()
+    if row is None:
+        # No membership at all. Legitimate only for accounts created before the
+        # org layer; the legacy arm of _visible_website_predicate keeps them
+        # working until the backfill catches up.
+        return None, None
+    return row[0], row[1]
 
 
 # ---------------------------------------------------------------------------
@@ -163,13 +247,35 @@ async def _load_context(
 def _visible_website_predicate(stmt: Select, ctx: AccessContext) -> Select:
     """Narrow a `select(Website)` to the rows this caller may see.
 
-    Phase 0: ownership is `websites.user_id`.
-    Phase 1 will replace the body with an organization-membership join. No
-    caller of this function changes.
+    Ownership is organization membership: a website is visible if its owning
+    org has this user as an active member. A `client_viewer` is narrowed
+    further to the single client folder their membership names — that is the
+    whole enforcement for the client portal (AGENCY_MODE_BUILD_PLAN.md §8).
+
+    The legacy `user_id` arm is a transitional safety net for the dual-write
+    window: a website created by the previous build (or restored from a
+    pre-migration dump) has `org_id IS NULL` and would otherwise become
+    invisible to its own owner. Migration C removes that arm along with the
+    column. It can never widen access — it still requires `user_id` to match.
     """
     if ctx.is_admin:
         return stmt
-    return stmt.where(Website.user_id == ctx.user_id)
+
+    member_orgs = select(OrgMember.org_id).where(
+        OrgMember.user_id == ctx.user_id,
+        OrgMember.status == "active",
+    )
+    visible = Website.org_id.in_(member_orgs)
+
+    if ctx.role == ROLE_CLIENT_VIEWER:
+        # A client viewer with no client_id can see nothing — failing closed is
+        # the only safe reading of an incomplete membership row.
+        if ctx.client_id is None:
+            return stmt.where(sa_false())
+        return stmt.where(visible, Website.client_id == ctx.client_id)
+
+    legacy = and_(Website.org_id.is_(None), Website.user_id == ctx.user_id)
+    return stmt.where(or_(visible, legacy))
 
 
 async def visible_websites(ctx: AccessContext, db: AsyncSession) -> list[Website]:
