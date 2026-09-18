@@ -2132,3 +2132,135 @@ export async function getAgencyClients(
   if (!res.ok) throw new Error('Failed to load clients');
   return res.json();
 }
+
+// ---------------------------------------------------------------------------
+// Agency — team, roles and invitations
+// ---------------------------------------------------------------------------
+
+export interface TeamMember {
+  user_id: string;
+  email: string;
+  name: string | null;
+  role: OrgRole;
+  status: string;
+  client_id: string | null;
+  /** Staff occupy a paid seat; client viewers are free. */
+  consumes_seat: boolean;
+  joined_at: string | null;
+}
+
+export interface TeamInvitation {
+  id: string;
+  email: string;
+  role: OrgRole;
+  client_id: string | null;
+  consumes_seat: boolean;
+  expires_at: string;
+  created_at: string | null;
+}
+
+export interface TeamResponse {
+  members: TeamMember[];
+  invitations: TeamInvitation[];
+  /** `limit`/`remaining` are null when the plan has unlimited seats. */
+  seats: { used: number; limit: number | null; remaining: number | null };
+  your_role: OrgRole | null;
+  assignable_roles: OrgRole[];
+}
+
+export async function getTeam(): Promise<TeamResponse> {
+  const res = await fetch(`${AGENCY_BASE}/team`, { headers: authHeaders() });
+  if (!res.ok) throw await agencyError(res, 'Failed to load the team');
+  return res.json();
+}
+
+export interface InviteResult {
+  id: string;
+  email: string;
+  role: OrgRole;
+  expires_at: string;
+  /** False when the invite was created but the email could not be delivered. */
+  email_sent: boolean;
+  /** Always returned so the UI can offer "copy link" if the email failed. */
+  accept_url: string;
+}
+
+export async function inviteMember(
+  email: string, role: OrgRole, clientId?: string,
+): Promise<InviteResult> {
+  const res = await fetch(`${AGENCY_BASE}/team/invites`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ email, role, client_id: clientId ?? null }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not send the invitation');
+  return res.json();
+}
+
+export async function cancelInvitation(invitationId: string): Promise<void> {
+  const res = await fetch(`${AGENCY_BASE}/team/invites/${invitationId}`, {
+    method: 'DELETE', headers: authHeaders(),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not cancel the invitation');
+}
+
+export async function changeMemberRole(userId: string, role: OrgRole): Promise<void> {
+  const res = await fetch(`${AGENCY_BASE}/team/members/${userId}`, {
+    method: 'PATCH', headers: authHeaders(), body: JSON.stringify({ role }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not change that role');
+}
+
+export async function removeMember(userId: string): Promise<void> {
+  const res = await fetch(`${AGENCY_BASE}/team/members/${userId}`, {
+    method: 'DELETE', headers: authHeaders(),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not remove that member');
+}
+
+/**
+ * Surface the server's own message. These endpoints return a structured
+ * `detail` ({error, message, ...}) whose message is already written for the
+ * user — replacing it with a generic string would throw away the useful part
+ * ("Your plan includes 3 team seats…").
+ */
+async function agencyError(res: Response, fallback: string): Promise<Error> {
+  const detail = await res.json().then(d => d?.detail).catch(() => null);
+  if (detail && typeof detail === 'object' && detail.message) {
+    const err = new Error(detail.message) as Error & { code?: string };
+    err.code = detail.error;
+    return err;
+  }
+  return new Error(typeof detail === 'string' ? detail : fallback);
+}
+
+// ---------------------------------------------------------------------------
+// Invitation acceptance (public — the recipient may have no account yet)
+// ---------------------------------------------------------------------------
+
+export interface InvitePreview {
+  email: string;
+  role: OrgRole;
+  organization: string;
+  expires_at: string;
+  /** True when they must choose a password; false if the account exists. */
+  needs_account: boolean;
+}
+
+export async function peekInvite(token: string): Promise<InvitePreview> {
+  const res = await fetch(`${AUTH_BASE}/invite?token=${encodeURIComponent(token)}`);
+  if (!res.ok) throw await agencyError(res, 'This invitation link is not valid');
+  return res.json();
+}
+
+export async function acceptInvite(
+  token: string, password?: string,
+): Promise<{ token: string; user: AuthUser; org: { id: string; name: string; role: OrgRole } }> {
+  const res = await fetch(`${AUTH_BASE}/invite/accept`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, password: password ?? null }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not accept the invitation');
+  return res.json();
+}

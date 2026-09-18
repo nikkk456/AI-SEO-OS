@@ -20,7 +20,7 @@ you exactly where things stand. **Update it at the end of every phase.**
 | **1** | Organization layer | ✅ **DONE** | 2026-09-16 |
 | **2** | Entitlements v2 | ✅ **DONE** | 2026-09-16 |
 | **3** | Agency shell + portfolio UI | ✅ **DONE** | 2026-09-16 |
-| **4** | Team, roles, invites | ⬜ Not started | — |
+| **4** | Team, roles, invites | ✅ **DONE** | 2026-09-18 |
 | **5** | Client folders + client portal | ⬜ Not started | — |
 | **6** | White-labelling | ⬜ Not started | — |
 | **7** | Billing — 3 agency slabs | ⬜ Not started | — |
@@ -369,6 +369,83 @@ needs a real crawl. Refuses to run with `APP_ENV=production`.
 **Lesson recorded for later phases:** any phase with UI is not done until it
 has been driven in a browser. API tests and a clean typecheck proved the
 endpoints and types, and missed that the feature was unreachable.
+
+---
+
+### ✅ Phase 4 — Team, roles and invitations (done 2026-09-18)
+
+**What it delivers.** An agency can put its people in the product: invite
+colleagues by email, give them a role, change it, remove them, and see how many
+of its paid seats are in use.
+
+**The permission matrix** (`modules/agency/permissions.py`, mirrored UI-only in
+`Frontend/src/lib/roles.ts`) is a pure table of role → capabilities. Two rules
+in it are security-relevant rather than cosmetic:
+
+1. **Only an owner can create an owner.** Otherwise an `admin` promotes
+   themselves and takes billing — an escalation path that looks like a feature.
+2. **The last owner cannot be demoted or removed.** An organization with no
+   owner has nobody who can pay for it or delete it, and nothing in the product
+   can repair that.
+
+**Invitations.** The emailed token is never stored — only its SHA-256 hash — so
+a leaked dump cannot be replayed into account access. Accepting signs the user
+straight in; it deliberately skips the OTP/business-email gate that `/register`
+uses, because the invitation *is* the proof: the address was chosen by someone
+holding a paid seat, and the token was delivered to that mailbox.
+
+**Seat caps are enforced at ACCEPTANCE, not just at invite time**, and pending
+staff invites reserve their seat. Checking only on send would let a 3-seat
+agency mint ten invites while it had room and end up with ten members.
+Client-portal viewers are excluded from the count entirely — charging for them
+would just make agencies share one password.
+
+#### Three bugs found while building it
+
+1. **An invitation blocked its own acceptance.** The seat check counted pending
+   invites, and the invite being redeemed is still pending at that moment — so
+   the last seat could be reserved but never filled. `seats_used()` now takes
+   `exclude_invitation_id`. Caught by the tests, not by inspection.
+2. **`APP_PUBLIC_URL` is an origin in production but a path in dev**
+   (`http://localhost:5173/dashboard`). Appending a route produced
+   `/dashboard/invite` — a dead link. This was *pre-existing*: the completion
+   email has been building `/dashboard/dashboard` in dev for the same reason.
+   Added `settings.public_origin`, and both link builders now use it.
+3. **Accepting an invite bounced the user to `/auth`.** `InvitePage` wrote the
+   token to `localStorage` directly, but `AuthContext` reads it into state only
+   at mount — so the route guard still saw a logged-out user. Added
+   `applySession()` to the context; writing storage behind it is now documented
+   as insufficient.
+
+Only (1) was caught by the test suite. (2) and (3) were found by driving the
+flow in a real browser, which is rule 9 earning its place twice in one phase.
+
+**Verified in a browser, end to end:** owner opens Team → sees `1 / 10` seats →
+invites a strategist → seat count becomes `2 / 10` while pending → the invite
+link opens a branded join page → setting a password lands the new member on the
+portfolio seeing all three client sites → and as a strategist they get **no
+Invite button** and an explanatory read-only notice instead.
+
+**Test suite: 77 passing** (+23 team). Regression-checked by injecting both the
+escalation (`admin` may assign `owner`) and the missing acceptance-time seat
+check; each failed loudly with the exact symptom named.
+
+**Demo logins** (`scripts/seed_demo_agency.py`) now seed two roles so the
+difference can be seen without running the invite flow:
+
+```
+owner@brightwave-demo.com       / Agency@Demo2026     (owner)
+strategist@brightwave-demo.com  / Staff@Demo2026      (strategist)
+```
+
+`--remove` now also deletes anyone who *joined* the demo org while testing;
+previously they were left as User rows with no membership, which the
+org-integrity test correctly failed on.
+
+**Carried into Phase 5.** The Clients tab is still a placeholder — folder CRUD
+and the read-only client portal are Phase 5. `client_viewer` already works
+end-to-end at the API and access layers (scoped by `_visible_website_predicate`
+and `_client_scope`), so Phase 5 is largely UI plus the archive flow.
 
 ---
 
@@ -1251,15 +1328,16 @@ clicking a site opens the existing dashboard fully functional, in both light
 and dark mode. — **Verified** on a seeded agency; query count proven constant
 from 2 to 30 sites.
 
-### Phase 4 — Team, roles, invites
+### Phase 4 — Team, roles, invites ✅ DONE
 
-- Role enforcement (`require_role`) + `roles.ts` UI mirror
-- `/agency/team` — member list, role change, remove, seat counter
-- Email invitation flow (reuses `modules/notifications` + OTP infra)
-- Seat cap enforced server-side on invite acceptance
+- ✅ Role enforcement (`require_capability`) + `roles.ts` UI mirror
+- ✅ `/agency/team` — member list, role change, remove, seat counter
+- ✅ Email invitation flow (reuses `modules/notifications`)
+- ✅ Seat cap enforced server-side on invite acceptance
 
 **Done when:** a `strategist` gets 403 on billing and member endpoints; seat cap
-blocks the 4th member on Studio with an upgrade prompt.
+blocks the 4th member on Studio with an upgrade prompt. — **Both verified**, in
+tests and in a browser.
 
 ### Phase 5 — Client folders + client portal
 

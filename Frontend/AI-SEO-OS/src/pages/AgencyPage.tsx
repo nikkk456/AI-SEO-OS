@@ -15,7 +15,10 @@ import { useNavigate } from 'react-router-dom';
 import { Building2, LayoutGrid, Users } from 'lucide-react';
 
 import { useAuth } from '../contexts/AuthContext';
-import { getPortfolio, type PortfolioResponse } from '../lib/api';
+import {
+  getAgencyClients, getPortfolio,
+  type AgencyClient, type PortfolioResponse,
+} from '../lib/api';
 import {
   DashboardShell, SidebarAccountMenu, ThemeToggle, shellTheme as T,
   type SidebarTab,
@@ -23,6 +26,7 @@ import {
 import { planByTier } from '../lib/plans';
 import { PortfolioTable } from '../components/agency/PortfolioTable';
 import { AttentionFeed } from '../components/agency/AttentionFeed';
+import { TeamTab } from '../components/agency/TeamTab';
 
 /** Public plan name for the sidebar badge (falls back to the raw id). */
 function planLabel(tier: string | null | undefined): string {
@@ -44,6 +48,7 @@ export default function AgencyPage() {
 
   const [activeTab, setActiveTab] = useState<AgencyTab>('portfolio');
   const [portfolio, setPortfolio] = useState<PortfolioResponse | null>(null);
+  const [clients, setClients] = useState<AgencyClient[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,6 +59,13 @@ export default function AgencyPage() {
       .then(data => { if (!cancelled) { setPortfolio(data); setError(null); } })
       .catch(err => { if (!cancelled) setError(err?.message || 'Failed to load portfolio'); })
       .finally(() => { if (!cancelled) setLoading(false); });
+    // Client folders are needed by the invite dialog (a client viewer must be
+    // scoped to one), so they load alongside the portfolio rather than on tab
+    // switch — it avoids an empty dropdown on first open.
+    getAgencyClients()
+      .then(d => { if (!cancelled) setClients(d.clients); })
+      .catch(() => { /* non-fatal: the invite dialog explains the empty case */ });
+
     return () => { cancelled = true; };
   }, []);
 
@@ -103,7 +115,13 @@ export default function AgencyPage() {
         </div>
       )}
 
-      {activeTab !== 'portfolio' && (
+      {activeTab === 'team' && (
+        <div style={{ padding: 28 }}>
+          <TeamTab clients={clients} currentUserId={currentUser?.id} />
+        </div>
+      )}
+
+      {activeTab === 'clients' && (
         <div style={{ padding: 28 }}>
           <Placeholder tab={activeTab} />
         </div>

@@ -38,9 +38,11 @@ from core.database.models import (
     CrawlJob,
     CrawlStatus,
     KIND_AGENCY,
+    OrgInvitation,
     OrgMember,
     Organization,
     ROLE_OWNER,
+    ROLE_STRATEGIST,
     User,
     Website,
 )
@@ -50,6 +52,10 @@ ORG_SLUG = "brightwave-demo"
 ORG_NAME = "Brightwave Digital"
 OWNER_EMAIL = "owner@brightwave-demo.com"
 OWNER_PASSWORD = "Agency@Demo2026"
+# A second, lower-privileged login so role differences can be seen without
+# running the invitation flow first.
+STAFF_EMAIL = "strategist@brightwave-demo.com"
+STAFF_PASSWORD = "Staff@Demo2026"
 PLAN = "agency_pro"
 
 # (client name, domain, previous score, latest score, crawl status)
@@ -62,11 +68,25 @@ PITCH_DOMAIN = "prospect-hotel.example"
 
 
 async def remove() -> int:
+    """Delete the demo agency and everyone who joined it.
+
+    Deleting only the two seeded logins is not enough: anyone invited while
+    testing (they get a random address) would be left as a User row with no
+    membership — an orphan the org-integrity test rightly fails on. So every
+    member of the org is collected BEFORE the memberships are dropped, and any
+    of them with no other organization is removed too.
+    """
     async with async_session_factory() as s:
         org = (await s.execute(
             select(Organization).where(Organization.slug == ORG_SLUG)
         )).scalar_one_or_none()
+
+        member_ids: list = []
         if org:
+            member_ids = list((await s.execute(
+                select(OrgMember.user_id).where(OrgMember.org_id == org.id)
+            )).scalars().all())
+
             site_ids = (await s.execute(
                 select(Website.id).where(Website.org_id == org.id)
             )).scalars().all()
@@ -74,10 +94,24 @@ async def remove() -> int:
                 await s.execute(delete(AnalysisSnapshot).where(AnalysisSnapshot.website_id.in_(site_ids)))
                 await s.execute(delete(CrawlJob).where(CrawlJob.website_id.in_(site_ids)))
                 await s.execute(delete(Website).where(Website.id.in_(site_ids)))
+            await s.execute(delete(OrgInvitation).where(OrgInvitation.org_id == org.id))
             await s.execute(delete(OrgMember).where(OrgMember.org_id == org.id))
             await s.execute(delete(Client).where(Client.org_id == org.id))
             await s.execute(delete(Organization).where(Organization.id == org.id))
-        await s.execute(delete(User).where(User.email == OWNER_EMAIL))
+            await s.flush()
+
+        # Former members who now belong to nothing, plus the seeded logins.
+        orphans = []
+        for user_id in member_ids:
+            still_a_member = (await s.execute(
+                select(OrgMember.id).where(OrgMember.user_id == user_id).limit(1)
+            )).scalar_one_or_none()
+            if still_a_member is None:
+                orphans.append(user_id)
+        if orphans:
+            await s.execute(delete(Website).where(Website.user_id.in_(orphans)))
+            await s.execute(delete(User).where(User.id.in_(orphans)))
+        await s.execute(delete(User).where(User.email.in_([OWNER_EMAIL, STAFF_EMAIL])))
         await s.commit()
     return 1 if org else 0
 
@@ -105,6 +139,18 @@ async def seed() -> None:
         s.add(owner)
         await s.flush()
         s.add(OrgMember(org_id=org.id, user_id=owner.id, role=ROLE_OWNER, status="active"))
+
+        staff = User(
+            email=STAFF_EMAIL,
+            password_hash=bcrypt.hashpw(STAFF_PASSWORD.encode(), bcrypt.gensalt()).decode(),
+            company_name=ORG_NAME,
+            plan_tier=PLAN,
+            subscription_status="active",
+        )
+        s.add(staff)
+        await s.flush()
+        s.add(OrgMember(org_id=org.id, user_id=staff.id,
+                        role=ROLE_STRATEGIST, status="active"))
 
         for name, domain, before, after, crawl_status in CLIENTS:
             client = Client(org_id=org.id, name=name, contact_email=f"marketing@{domain}")
@@ -163,8 +209,15 @@ def main() -> None:
     print("Demo agency ready")
     print("-----------------")
     print(f"  Organization : {ORG_NAME}  (plan: {PLAN})")
-    print(f"  Email        : {OWNER_EMAIL}")
-    print(f"  Password     : {OWNER_PASSWORD}")
+    print()
+    print("  OWNER  (full access: invite, change roles, billing)")
+    print(f"    email    : {OWNER_EMAIL}")
+    print(f"    password : {OWNER_PASSWORD}")
+    print()
+    print("  STRATEGIST  (does the work; cannot manage people)")
+    print(f"    email    : {STAFF_EMAIL}")
+    print(f"    password : {STAFF_PASSWORD}")
+    print()
     print("  Sign in at   : http://localhost:5173/auth  -> lands on /agency")
     print()
     print("  Remove with  : docker compose exec api python scripts/seed_demo_agency.py --remove")

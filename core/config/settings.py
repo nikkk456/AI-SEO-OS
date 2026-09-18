@@ -106,6 +106,8 @@ class Settings(BaseSettings):
     # Verified-email pass: how long a verified email may be used to register
     otp_verified_ttl_minutes: int = 30
     # Public app URL used in email links (welcome mail "open dashboard" CTA).
+    # May be configured with or without a trailing path — use `public_origin`
+    # when building a link rather than reading this directly.
     app_public_url: str = "http://localhost:5173"
 
     # Web Push (VAPID) — "your analysis is ready" browser push notifications.
@@ -218,6 +220,23 @@ class Settings(BaseSettings):
     free_tier_max_pages: int = 30
     crawl_delay_seconds: float = 1.0
     request_timeout_seconds: int = 30
+
+    @property
+    def public_origin(self) -> str:
+        """Scheme + host of the public app, with any path stripped.
+
+        `APP_PUBLIC_URL` is configured inconsistently in practice — an origin in
+        production (`https://opsyra.in`) but `http://localhost:5173/dashboard`
+        in development. Appending a route to the raw value therefore produced
+        broken links in dev (`/dashboard/invite`, and `/dashboard/dashboard` in
+        the completion email). Build every link from this instead.
+        """
+        from urllib.parse import urlparse
+
+        parsed = urlparse((self.app_public_url or "").strip())
+        if parsed.scheme and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}"
+        return (self.app_public_url or "").rstrip("/")
 
 
 settings = Settings()

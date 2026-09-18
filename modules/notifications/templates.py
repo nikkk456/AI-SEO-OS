@@ -387,3 +387,67 @@ def completion_push(run_type: str, domain: str, dashboard_url: str) -> dict:
         # Same tag across a run so a re-delivered push replaces rather than stacks.
         "tag": "opsyra-analysis-complete",
     }
+
+
+def team_invite_email(
+    org_name: str,
+    role: str,
+    accept_url: str,
+    inviter_email: str | None = None,
+    is_client_viewer: bool = False,
+) -> tuple[str, str, str]:
+    """Invitation to join an agency's OPSYRA team (or its client portal).
+
+    A client viewer gets deliberately different wording: they are the agency's
+    CUSTOMER, not a colleague, and the email should read as "your agency has
+    set up your reporting access" rather than "join a team".
+    """
+    if is_client_viewer:
+        subject = f"{org_name} has shared your SEO dashboard with you"
+        headline = f"{org_name} has set up your dashboard"
+        blurb = (
+            f"{org_name} uses OPSYRA to track how AI search engines see your "
+            "website. They've given you read-only access to your own reports."
+        )
+        cta = "View my dashboard"
+    else:
+        subject = f"You've been invited to join {org_name} on OPSYRA"
+        headline = f"Join {org_name} on OPSYRA"
+        role_label = {"owner": "an owner", "admin": "an admin",
+                      "strategist": "a strategist"}.get(role, f"a {role}")
+        blurb = (
+            f"You've been invited to join <strong>{org_name}</strong> as "
+            f"{role_label}. You'll be able to work across every client site in "
+            "their account."
+        )
+        cta = "Accept invitation"
+
+    from_line = (
+        f'<p style="margin:0 0 18px;font-size:12.5px;color:{_MUTED};">'
+        f"Invited by {inviter_email}.</p>"
+        if inviter_email else ""
+    )
+
+    inner = f"""\
+<div style="padding:30px 32px 34px;">
+  <p style="margin:0 0 8px;font-size:17px;color:{_INK};font-weight:700;">{headline}</p>
+  <p style="margin:0 0 20px;font-size:14px;color:{_MUTED};line-height:1.65;">{blurb}</p>
+  {from_line}
+  <a href="{accept_url}"
+     style="display:inline-block;padding:13px 26px;background:{_BRAND};color:{_BRAND_DEEP};
+            font-size:14px;font-weight:700;text-decoration:none;border-radius:10px;">
+    {cta}
+  </a>
+  <p style="margin:22px 0 0;font-size:12px;color:{_MUTED};line-height:1.6;">
+    This link expires in 7 days. If you weren't expecting it, you can ignore this email —
+    nothing happens until you open the link.
+  </p>
+</div>"""
+
+    text = (
+        f"{headline}\n\n"
+        f"{blurb.replace('<strong>', '').replace('</strong>', '')}\n\n"
+        f"{cta}: {accept_url}\n\n"
+        "This link expires in 7 days.\n\n— OPSYRA"
+    )
+    return subject, _shell(inner), text

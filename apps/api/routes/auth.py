@@ -603,3 +603,67 @@ async def me(
         },
         **session,
     }
+
+
+# ---------------------------------------------------------------------------
+# Team invitations (public — the recipient has no account yet)
+# ---------------------------------------------------------------------------
+
+class AcceptInviteRequest(BaseModel):
+    token: str
+    password: str | None = None
+
+
+@router.get("/invite")
+async def peek_invite(token: str, db: AsyncSession = Depends(get_db)) -> dict:
+    """What an invitation link points at, before the recipient commits.
+
+    Returns only the organization's NAME and the role — never its sites or any
+    other member — because anyone holding the link can call this.
+    """
+    from modules.agency import team as team_svc
+
+    try:
+        return await team_svc.peek_invitation(db, token)
+    except team_svc.TeamError as exc:
+        raise HTTPException(status_code=404, detail=exc.as_detail())
+
+
+@router.post("/invite/accept")
+async def accept_invite(
+    body: AcceptInviteRequest, db: AsyncSession = Depends(get_db)
+) -> dict:
+    """Join the organization and return a session, so the user lands signed in.
+
+    Deliberately NOT behind the OTP/business-email gate that /register uses:
+    the invitation itself is the proof of identity. The address was chosen by
+    someone who already holds a paid seat in that organization, and the token
+    was delivered to that mailbox — re-verifying it would only add friction to
+    an already-verified path.
+    """
+    from modules.agency import team as team_svc
+
+    try:
+        user, org, member = await team_svc.accept_invitation(
+            db, body.token,
+            password_hash=_hash(body.password) if body.password else None,
+        )
+    except team_svc.TeamError as exc:
+        status = 403 if exc.code == "seat_limit_reached" else 422
+        raise HTTPException(status_code=status, detail=exc.as_detail())
+
+    await db.commit()
+    logger.info("Invitation accepted", org_id=str(org.id), user_id=str(user.id),
+                role=member.role)
+
+    return {
+        "token": _make_token(str(user.id), str(org.id)),
+        "user": {
+            "id": str(user.id),
+            "email": user.email,
+            "company_name": user.company_name,
+            "subscription_status": user.subscription_status,
+            "plan_tier": user.plan_tier,
+        },
+        "org": {"id": str(org.id), "name": org.name, "role": member.role},
+    }

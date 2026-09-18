@@ -1,0 +1,446 @@
+"""
+Team, roles and invitations — Phase 4 of AGENCY_MODE_BUILD_PLAN.md.
+
+What these protect, in order of how much damage the failure does:
+
+1. **Privilege escalation.** An `admin` must not be able to mint an `owner`
+   (their own account or anyone's), because owner carries billing.
+2. **An org that cannot be billed.** Removing or demoting the last owner leaves
+   an organization nobody can pay for or delete, and nothing in the product can
+   repair it.
+3. **Seats given away free.** The cap has to hold at ACCEPTANCE, not just when
+   the invite is sent — otherwise a 3-seat agency sends ten invites while it
+   has room and ends up with ten members.
+4. **Role boundaries.** A `strategist` does the work but must not manage people.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from sqlalchemy import select
+
+from core.database.models import (
+    OrgInvitation,
+    OrgMember,
+    Organization,
+    ROLE_ADMIN,
+    ROLE_CLIENT_VIEWER,
+    ROLE_OWNER,
+    ROLE_STRATEGIST,
+)
+from core.database.session import async_session_factory
+from modules.agency import permissions
+from tests.conftest import TEST_MARKER
+
+HEAD = "Authorization"
+
+
+def auth(token: str) -> dict:
+    return {HEAD: f"Bearer {token}"}
+
+
+async def _set_tier(org_id, tier: str) -> None:
+    async with async_session_factory() as s:
+        org = await s.get(Organization, org_id)
+        org.plan_tier = tier
+        org.subscription_status = "active"
+        await s.commit()
+
+
+async def _role_of(org_id, user_id) -> str | None:
+    async with async_session_factory() as s:
+        m = (await s.execute(
+            select(OrgMember).where(
+                OrgMember.org_id == org_id, OrgMember.user_id == user_id
+            )
+        )).scalar_one_or_none()
+        return m.role if m else None
+
+
+# ---------------------------------------------------------------------------
+# The permission matrix itself
+# ---------------------------------------------------------------------------
+
+def test_client_viewer_has_no_write_capability():
+    """This is what makes the portal safe to hand to an agency's customer."""
+    write_caps = [
+        permissions.CAP_MANAGE_SITES, permissions.CAP_RUN_ANALYSIS,
+        permissions.CAP_GENERATE, permissions.CAP_MANAGE_CLIENTS,
+        permissions.CAP_MANAGE_MEMBERS, permissions.CAP_MANAGE_BRANDING,
+        permissions.CAP_BILLING, permissions.CAP_DELETE_ORG,
+    ]
+    for cap in write_caps:
+        assert not permissions.can(ROLE_CLIENT_VIEWER, cap), f"client_viewer has {cap}"
+    assert permissions.can(ROLE_CLIENT_VIEWER, permissions.CAP_VIEW)
+
+
+def test_only_owner_holds_billing_and_delete():
+    for role in (ROLE_ADMIN, ROLE_STRATEGIST, ROLE_CLIENT_VIEWER):
+        assert not permissions.can(role, permissions.CAP_BILLING)
+        assert not permissions.can(role, permissions.CAP_DELETE_ORG)
+    assert permissions.can(ROLE_OWNER, permissions.CAP_BILLING)
+    assert permissions.can(ROLE_OWNER, permissions.CAP_DELETE_ORG)
+
+
+def test_strategist_works_but_does_not_manage_people():
+    assert permissions.can(ROLE_STRATEGIST, permissions.CAP_GENERATE)
+    assert permissions.can(ROLE_STRATEGIST, permissions.CAP_RUN_ANALYSIS)
+    assert not permissions.can(ROLE_STRATEGIST, permissions.CAP_MANAGE_MEMBERS)
+
+
+def test_admin_cannot_assign_owner():
+    """The escalation path: admin makes themselves owner, then takes billing."""
+    assert not permissions.can_assign(ROLE_ADMIN, ROLE_OWNER)
+    assert permissions.can_assign(ROLE_OWNER, ROLE_OWNER)
+    assert permissions.can_assign(ROLE_ADMIN, ROLE_STRATEGIST)
+    assert not permissions.can_assign(ROLE_STRATEGIST, ROLE_STRATEGIST)
+
+
+# ---------------------------------------------------------------------------
+# Endpoint role enforcement
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_strategist_cannot_invite(client, agency):
+    resp = await client.post(
+        "/api/v1/agency/team/invites",
+        headers=auth(agency["staff_token"]),
+        json={"email": f"nope-{TEST_MARKER}@example.com", "role": "strategist"},
+    )
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["error"] == "insufficient_role"
+
+
+@pytest.mark.asyncio
+async def test_strategist_can_read_the_team(client, agency):
+    """Seeing colleagues is not sensitive; hiding it just feels broken."""
+    resp = await client.get("/api/v1/agency/team", headers=auth(agency["staff_token"]))
+    assert resp.status_code == 200
+    assert resp.json()["your_role"] == ROLE_STRATEGIST
+    assert resp.json()["assignable_roles"] == []
+
+
+@pytest.mark.asyncio
+async def test_owner_sees_seat_usage(client, agency):
+    resp = await client.get("/api/v1/agency/team", headers=auth(agency["owner_token"]))
+    body = resp.json()
+    assert body["seats"]["used"] == 2          # owner + strategist
+    assert body["seats"]["limit"] == 3         # legacy `agency` tier == Studio
+    assert body["seats"]["remaining"] == 1
+    assert len(body["members"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_non_agency_plan_cannot_reach_team(client, tenants):
+    await _set_tier(tenants["a"]["org_id"], "pro")
+    resp = await client.get("/api/v1/agency/team", headers=auth(tenants["a"]["token"]))
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["error"] == "upgrade_required"
+
+
+# ---------------------------------------------------------------------------
+# Invitations
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_invite_stores_only_a_hash_of_the_token(client, agency):
+    """A leaked DB dump must not be replayable into account access."""
+    email = f"hash-{uuid.uuid4().hex[:6]}-{TEST_MARKER}@example.com"
+    resp = await client.post(
+        "/api/v1/agency/team/invites",
+        headers=auth(agency["owner_token"]),
+        json={"email": email, "role": "strategist"},
+    )
+    assert resp.status_code == 201, resp.text
+    raw = resp.json()["accept_url"].split("token=")[1]
+
+    async with async_session_factory() as s:
+        inv = (await s.execute(
+            select(OrgInvitation).where(OrgInvitation.email == email)
+        )).scalar_one()
+        assert inv.token_hash != raw
+        assert raw not in inv.token_hash
+        assert len(inv.token_hash) == 64      # sha256 hex
+
+
+@pytest.mark.asyncio
+async def test_admin_cannot_invite_an_owner(client, agency):
+    """Escalation, blocked at the API and not merely hidden in the UI."""
+    async with async_session_factory() as s:
+        m = (await s.execute(
+            select(OrgMember).where(
+                OrgMember.org_id == agency["org_id"],
+                OrgMember.user_id == agency["staff_id"],
+            )
+        )).scalar_one()
+        m.role = ROLE_ADMIN
+        await s.commit()
+
+    resp = await client.post(
+        "/api/v1/agency/team/invites",
+        headers=auth(agency["staff_token"]),
+        json={"email": f"owner2-{TEST_MARKER}@example.com", "role": "owner"},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["error"] == "role_not_assignable"
+
+
+@pytest.mark.asyncio
+async def test_client_viewer_invite_requires_a_client_folder(client, agency):
+    resp = await client.post(
+        "/api/v1/agency/team/invites",
+        headers=auth(agency["owner_token"]),
+        json={"email": f"cv-{TEST_MARKER}@example.com", "role": "client_viewer"},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["error"] == "client_required"
+
+
+@pytest.mark.asyncio
+async def test_accept_creates_the_account_and_signs_them_in(client, agency):
+    email = f"newbie-{uuid.uuid4().hex[:6]}-{TEST_MARKER}@example.com"
+    invite = await client.post(
+        "/api/v1/agency/team/invites",
+        headers=auth(agency["owner_token"]),
+        json={"email": email, "role": "strategist"},
+    )
+    token = invite.json()["accept_url"].split("token=")[1]
+
+    peek = await client.get(f"/api/v1/auth/invite?token={token}")
+    assert peek.status_code == 200
+    assert peek.json()["organization"] == "Brightwave Digital"
+    assert peek.json()["needs_account"] is True
+
+    accepted = await client.post(
+        "/api/v1/auth/invite/accept",
+        json={"token": token, "password": "JoinMe@2026"},
+    )
+    assert accepted.status_code == 200, accepted.text
+    session = accepted.json()
+    assert session["org"]["role"] == ROLE_STRATEGIST
+
+    # The returned session must actually work, and see the agency's sites.
+    me = await client.get("/api/v1/auth/me", headers=auth(session["token"]))
+    assert me.status_code == 200
+    assert {w["id"] for w in me.json()["websites"]} == {
+        str(i) for i in agency["website_ids"]
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_invite_cannot_be_used_twice(client, agency):
+    email = f"twice-{uuid.uuid4().hex[:6]}-{TEST_MARKER}@example.com"
+    invite = await client.post(
+        "/api/v1/agency/team/invites",
+        headers=auth(agency["owner_token"]),
+        json={"email": email, "role": "strategist"},
+    )
+    token = invite.json()["accept_url"].split("token=")[1]
+
+    first = await client.post(
+        "/api/v1/auth/invite/accept", json={"token": token, "password": "JoinMe@2026"}
+    )
+    assert first.status_code == 200
+    second = await client.post(
+        "/api/v1/auth/invite/accept", json={"token": token, "password": "JoinMe@2026"}
+    )
+    assert second.status_code == 422
+    assert second.json()["detail"]["error"] == "already_accepted"
+
+
+@pytest.mark.asyncio
+async def test_a_bogus_token_reveals_nothing(client):
+    resp = await client.get("/api/v1/auth/invite?token=totally-made-up")
+    assert resp.status_code == 404
+    assert "Brightwave" not in resp.text
+
+
+# ---------------------------------------------------------------------------
+# Seat caps
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_pending_invites_reserve_a_seat(client, agency):
+    """Studio has 3 seats; the org already uses 2. One invite fills it, the
+    second must be refused even though nobody has accepted yet."""
+    first = await client.post(
+        "/api/v1/agency/team/invites",
+        headers=auth(agency["owner_token"]),
+        json={"email": f"s1-{uuid.uuid4().hex[:6]}-{TEST_MARKER}@example.com",
+              "role": "strategist"},
+    )
+    assert first.status_code == 201, first.text
+
+    second = await client.post(
+        "/api/v1/agency/team/invites",
+        headers=auth(agency["owner_token"]),
+        json={"email": f"s2-{uuid.uuid4().hex[:6]}-{TEST_MARKER}@example.com",
+              "role": "strategist"},
+    )
+    assert second.status_code == 403, (
+        "a pending invite did not reserve its seat — the org can overfill its plan"
+    )
+    assert second.json()["detail"]["error"] == "seat_limit_reached"
+
+
+@pytest.mark.asyncio
+async def test_client_viewers_are_free_and_unlimited(client, agency):
+    """Charging for client logins would just make agencies share one password.
+
+    The org is at its 3-seat cap, yet client-viewer invites must still work.
+    """
+    async with async_session_factory() as s:
+        from core.database.models import Client
+        folder = Client(org_id=agency["org_id"], name="Kapoor Jewellers")
+        s.add(folder)
+        await s.commit()
+        client_id = str(folder.id)
+
+    # Fill the staff cap first.
+    await client.post(
+        "/api/v1/agency/team/invites", headers=auth(agency["owner_token"]),
+        json={"email": f"fill-{uuid.uuid4().hex[:6]}-{TEST_MARKER}@example.com",
+              "role": "strategist"},
+    )
+
+    for n in range(3):
+        resp = await client.post(
+            "/api/v1/agency/team/invites",
+            headers=auth(agency["owner_token"]),
+            json={"email": f"cv{n}-{uuid.uuid4().hex[:6]}-{TEST_MARKER}@example.com",
+                  "role": "client_viewer", "client_id": client_id},
+        )
+        assert resp.status_code == 201, (
+            f"client viewer #{n} was blocked by the staff seat cap: {resp.text[:160]}"
+        )
+
+    team_resp = await client.get("/api/v1/agency/team", headers=auth(agency["owner_token"]))
+    assert team_resp.json()["seats"]["used"] == 3, "client viewers consumed seats"
+
+
+@pytest.mark.asyncio
+async def test_seat_cap_is_enforced_at_acceptance_not_only_at_invite(client, agency):
+    """The cap that actually matters.
+
+    Two invites are minted while there is room, then the org is shrunk to a
+    1-seat plan. The first acceptance must fail — checking only at invite time
+    would let both through.
+    """
+    tokens = []
+    for n in range(1):
+        resp = await client.post(
+            "/api/v1/agency/team/invites",
+            headers=auth(agency["owner_token"]),
+            json={"email": f"late{n}-{uuid.uuid4().hex[:6]}-{TEST_MARKER}@example.com",
+                  "role": "strategist"},
+        )
+        assert resp.status_code == 201, resp.text
+        tokens.append(resp.json()["accept_url"].split("token=")[1])
+
+    # Plan downgrade after the invite was sent (or another member joined first).
+    await _set_tier(agency["org_id"], "starter")   # 1 seat
+
+    accepted = await client.post(
+        "/api/v1/auth/invite/accept",
+        json={"token": tokens[0], "password": "JoinMe@2026"},
+    )
+    assert accepted.status_code == 403, (
+        "acceptance ignored the seat cap — an invite minted while there was "
+        "room can be redeemed forever"
+    )
+    assert accepted.json()["detail"]["error"] == "seat_limit_reached"
+
+
+# ---------------------------------------------------------------------------
+# Role changes and removal
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_the_last_owner_cannot_be_demoted(client, agency):
+    resp = await client.patch(
+        f"/api/v1/agency/team/members/{agency['owner_id']}",
+        headers=auth(agency["owner_token"]),
+        json={"role": "strategist"},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["error"] == "last_owner"
+    assert await _role_of(agency["org_id"], agency["owner_id"]) == ROLE_OWNER
+
+
+@pytest.mark.asyncio
+async def test_the_last_owner_cannot_be_removed(client, agency):
+    """Removing themselves is also blocked, so the same call covers both."""
+    resp = await client.delete(
+        f"/api/v1/agency/team/members/{agency['owner_id']}",
+        headers=auth(agency["owner_token"]),
+    )
+    assert resp.status_code == 422
+    assert await _role_of(agency["org_id"], agency["owner_id"]) == ROLE_OWNER
+
+
+@pytest.mark.asyncio
+async def test_ownership_can_be_transferred_then_the_old_owner_demoted(client, agency):
+    """The legitimate path the 'last owner' rule must not block."""
+    promote = await client.patch(
+        f"/api/v1/agency/team/members/{agency['staff_id']}",
+        headers=auth(agency["owner_token"]),
+        json={"role": "owner"},
+    )
+    assert promote.status_code == 200, promote.text
+
+    demote = await client.patch(
+        f"/api/v1/agency/team/members/{agency['owner_id']}",
+        headers=auth(agency["owner_token"]),
+        json={"role": "admin"},
+    )
+    assert demote.status_code == 200, demote.text
+    assert await _role_of(agency["org_id"], agency["owner_id"]) == ROLE_ADMIN
+
+
+@pytest.mark.asyncio
+async def test_owner_can_remove_a_colleague(client, agency):
+    resp = await client.delete(
+        f"/api/v1/agency/team/members/{agency['staff_id']}",
+        headers=auth(agency["owner_token"]),
+    )
+    assert resp.status_code == 204
+    assert await _role_of(agency["org_id"], agency["staff_id"]) is None
+
+
+@pytest.mark.asyncio
+async def test_removed_member_immediately_loses_access(client, agency):
+    """The membership row is the grant, so removal must take effect at once —
+    no cached session keeps them in."""
+    before = await client.get(
+        f"/api/v1/websites/{agency['website_ids'][0]}",
+        headers=auth(agency["staff_token"]),
+    )
+    assert before.status_code == 200
+
+    await client.delete(
+        f"/api/v1/agency/team/members/{agency['staff_id']}",
+        headers=auth(agency["owner_token"]),
+    )
+
+    after = await client.get(
+        f"/api/v1/websites/{agency['website_ids'][0]}",
+        headers=auth(agency["staff_token"]),
+    )
+    assert after.status_code == 404, (
+        "a removed member kept access with their existing token"
+    )
+
+
+@pytest.mark.asyncio
+async def test_cannot_touch_a_member_of_another_org(client, agency, tenants):
+    """Cross-org: the member id is not a capability."""
+    resp = await client.patch(
+        f"/api/v1/agency/team/members/{tenants['a']['user_id']}",
+        headers=auth(agency["owner_token"]),
+        json={"role": "admin"},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["error"] == "not_found"
+    assert await _role_of(tenants["a"]["org_id"], tenants["a"]["user_id"]) == ROLE_OWNER

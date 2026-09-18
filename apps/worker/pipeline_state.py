@@ -316,7 +316,7 @@ def notify_pipeline_complete(engine, website_id: str) -> bool:
                     EmailError, send_email, send_web_push, templates,
                 )
 
-                dashboard_url = f"{settings.app_public_url.rstrip('/')}/dashboard"
+                dashboard_url = f"{settings.public_origin}/dashboard"
                 now = datetime.now(timezone.utc)
 
                 # 1) Email — always, regardless of push opt-in (decision: email + push).

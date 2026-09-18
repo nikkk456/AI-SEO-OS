@@ -54,6 +54,13 @@ interface AuthContextValue {
   handleLogin: (email: string, password: string) => Promise<LoginResult>;
   handleLogout: () => void;
   refreshUser: () => Promise<AuthUser | null>;
+  /**
+   * Adopt a session minted outside the login form (today: accepting a team
+   * invitation). Writing the token straight to localStorage is NOT enough —
+   * `token` is read into state once at mount, so the route guards would still
+   * see a logged-out user and bounce to /auth.
+   */
+  applySession: (token: string, user: AuthUser) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -149,6 +156,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setWebsites([]);
   };
 
+  const applySession = async (newToken: string, user: AuthUser): Promise<void> => {
+    localStorage.setItem('aiseo_token', newToken);
+    setToken(newToken);
+    setCurrentUser(user);
+    // Pull org + websites so the destination screen renders populated instead
+    // of flashing empty while it fetches.
+    try {
+      const me = await getMe();
+      setCurrentUser(me.user);
+      setOrg(me.org ?? null);
+      setWebsites(me.websites ?? []);
+    } catch {
+      /* the token is already set; the destination screen will retry */
+    }
+  };
+
   // Re-fetch the current user (e.g. after payment flips subscription_status to active).
   const refreshUser = async (): Promise<AuthUser | null> => {
     try {
@@ -168,6 +191,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       authView, setAuthView,
       authLoading, authError, setAuthError,
       handleRegister, handleRegisterFree, handleLogin, handleLogout, refreshUser,
+      applySession,
     }}>
       {children}
     </AuthContext.Provider>

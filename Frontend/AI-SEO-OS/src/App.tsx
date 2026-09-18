@@ -8,6 +8,7 @@ import AeoGeoPage   from './pages/AeoGeoPage';
 import AuthPage from './pages/AuthPage';
 import DashboardPage from './pages/DashboardPage';
 import AgencyPage from './pages/AgencyPage';
+import InvitePage from './pages/InvitePage';
 import AdminLoginPage from './pages/admin/AdminLoginPage';
 import AdminOverviewPage from './pages/admin/AdminOverviewPage';
 import AdminWebsitePage from './pages/admin/AdminWebsitePage';
@@ -90,6 +91,10 @@ function AppRoutes() {
           : <AgencyPage />
       } />
       <Route path="/agency/site/:websiteId" element={isAuthenticated && isActive ? <DashboardPage /> : <Navigate to="/auth" replace />} />
+
+      {/* Team invitation link — public: the recipient usually has no account
+          yet, and the token in the URL is the only credential they need. */}
+      <Route path="/invite" element={<InvitePage />} />
 
       {/* GSC OAuth callback — must be public so Google can redirect here */}
       <Route path="/gsc/callback" element={<GscCallbackPage />} />
