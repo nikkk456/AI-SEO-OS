@@ -181,32 +181,48 @@ async def _load_context(
 ) -> AccessContext:
     """Resolve the caller to an AccessContext, or raise 401.
 
-    Admin session cookie wins over a bearer token — the admin panel is
-    same-origin and may also carry a stale client token in localStorage.
+    **A valid bearer token wins; the admin cookie is used only without one.**
+
+    The admin panel never sends a bearer token (see `adminHeaders()` in
+    Frontend/.../adminApi.ts) — it authenticates purely by its httpOnly cookie.
+    So a request that DOES carry a valid token is, unambiguously, a customer's
+    own session, even when the same browser also holds an admin cookie.
+
+    This used to be the other way round, and that broke in two ways for anyone
+    signed into the admin panel in the same browser as a customer account:
+      - org-scoped screens (the agency portfolio) resolved to an admin with no
+        organization and rendered empty, with a 1,000,000-site limit;
+      - every per-site entitlement check resolved to tier "admin", so a Starter
+        account showed every paid feature unlocked — the paywall could not be
+        tested at all.
     """
     from modules.admin import security as admin_sec
 
-    admin_payload = await admin_sec.verify_session(
-        request.cookies.get(admin_sec.ADMIN_SESSION_COOKIE)
-    )
-    if admin_payload:
-        return AccessContext(user=None, is_admin=True)
+    user: User | None = None
+    payload: dict = {}
+    if creds:
+        try:
+            payload = jwt.decode(
+                creds.credentials, settings.jwt_secret, algorithms=[_ALGORITHM]
+            )
+            user = (
+                await db.execute(
+                    select(User).where(User.id == uuid.UUID(payload["sub"]))
+                )
+            ).scalar_one_or_none()
+        except (JWTError, KeyError, ValueError, TypeError):
+            user = None
 
-    if not creds:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    try:
-        payload = jwt.decode(
-            creds.credentials, settings.jwt_secret, algorithms=[_ALGORITHM]
+    if user is None:
+        # No usable customer session. The admin panel is the only other caller.
+        admin_payload = await admin_sec.verify_session(
+            request.cookies.get(admin_sec.ADMIN_SESSION_COOKIE)
         )
-        user_id = uuid.UUID(payload["sub"])
-    except (JWTError, KeyError, ValueError, TypeError):
+        if admin_payload:
+            return AccessContext(user=None, is_admin=True)
+        if not creds:
+            raise HTTPException(status_code=401, detail="Not authenticated")
         raise HTTPException(status_code=401, detail="Invalid or expired token")
-
-    user = (
-        await db.execute(select(User).where(User.id == user_id))
-    ).scalar_one_or_none()
-    if not user:
-        raise HTTPException(status_code=401, detail="User not found")
 
     # Resolve the organization this caller is acting in. The token carries an
     # `org` claim, but it is NOT trusted as authorisation — it only selects

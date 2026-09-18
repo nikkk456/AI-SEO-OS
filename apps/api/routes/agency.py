@@ -45,8 +45,10 @@ def require_agency(feature: str = "agency_portfolio"):
     """
 
     async def _guard(ctx: AccessContext = Depends(require_context())) -> AccessContext:
-        if ctx.is_admin:
-            return ctx
+        # No admin bypass here, unlike resolve_website. These endpoints are
+        # "my organization's …", and an admin session belongs to no
+        # organization — letting it through produced an empty portfolio with a
+        # 1,000,000-site limit instead of an honest error.
         if ctx.org is None:
             raise HTTPException(status_code=404, detail="No organization")
         if not has_feature_for_tier(ctx.tier, feature):
