@@ -2294,3 +2294,56 @@ export async function switchOrg(orgId: string): Promise<{
   if (!res.ok) throw new Error('Could not switch organization');
   return res.json();
 }
+
+export interface ClientsResponse {
+  clients: AgencyClient[];
+  /** Live site usage — archived clients' sites do not count. */
+  site_usage: { used: number; limit: number };
+}
+
+export async function listClients(includeArchived = false): Promise<ClientsResponse> {
+  const qs = includeArchived ? '?include_archived=true' : '';
+  const res = await fetch(`${AGENCY_BASE}/clients${qs}`, { headers: authHeaders() });
+  if (!res.ok) throw await agencyError(res, 'Failed to load clients');
+  return res.json();
+}
+
+export async function createClient(
+  name: string, contactEmail?: string, notes?: string,
+): Promise<{ id: string; name: string }> {
+  const res = await fetch(`${AGENCY_BASE}/clients`, {
+    method: 'POST', headers: authHeaders(),
+    body: JSON.stringify({ name, contact_email: contactEmail ?? null, notes: notes ?? null }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not create the client');
+  return res.json();
+}
+
+export async function renameClient(clientId: string, name: string): Promise<void> {
+  const res = await fetch(`${AGENCY_BASE}/clients/${clientId}`, {
+    method: 'PATCH', headers: authHeaders(), body: JSON.stringify({ name }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not rename the client');
+}
+
+/** Archive keeps the history and frees the paid site slot; restore reverses it. */
+export async function setClientArchived(
+  clientId: string, archived: boolean,
+): Promise<void> {
+  const action = archived ? 'archive' : 'restore';
+  const res = await fetch(`${AGENCY_BASE}/clients/${clientId}/${action}`, {
+    method: 'POST', headers: authHeaders(),
+  });
+  if (!res.ok) throw await agencyError(res, `Could not ${action} the client`);
+}
+
+/** Move a site into a client folder, or out of one with null. */
+export async function assignWebsiteToClient(
+  websiteId: string, clientId: string | null,
+): Promise<void> {
+  const res = await fetch(`${AGENCY_BASE}/websites/${websiteId}/client`, {
+    method: 'PATCH', headers: authHeaders(),
+    body: JSON.stringify({ client_id: clientId }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not move that site');
+}

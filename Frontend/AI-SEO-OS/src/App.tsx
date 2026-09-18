@@ -55,6 +55,10 @@ function AppRoutes() {
   // without each call site having to know. This is a UX redirect only — the
   // /agency endpoints enforce the plan server-side.
   const isAgency = isAgencyTier(orgTier(org));
+  // A client viewer sits INSIDE an agency-tier org, so plan alone would route
+  // them into the agency's own shell — portfolio, Team, seat counts and all.
+  // Role wins over plan here: they only ever get the read-only dashboard.
+  const isClientViewer = org?.role === 'client_viewer';
 
   return (
     <>
@@ -77,7 +81,7 @@ function AppRoutes() {
       {/* Client dashboard — requires an active subscription */}
       <Route path="/dashboard" element={
         !(isAuthenticated && isActive) ? <Navigate to="/auth" replace />
-          : isAgency ? <Navigate to="/agency" replace />
+          : isAgency && !isClientViewer ? <Navigate to="/agency" replace />
           : <DashboardPage />
       } />
 
@@ -87,10 +91,14 @@ function AppRoutes() {
           the UI never has to be the security boundary. */}
       <Route path="/agency" element={
         !(isAuthenticated && isActive) ? <Navigate to="/auth" replace />
-          : !isAgency ? <Navigate to="/dashboard" replace />
+          : isClientViewer || !isAgency ? <Navigate to="/dashboard" replace />
           : <AgencyPage />
       } />
-      <Route path="/agency/site/:websiteId" element={isAuthenticated && isActive ? <DashboardPage /> : <Navigate to="/auth" replace />} />
+      <Route path="/agency/site/:websiteId" element={
+        !(isAuthenticated && isActive) ? <Navigate to="/auth" replace />
+          : isClientViewer ? <Navigate to="/dashboard" replace />
+          : <DashboardPage />
+      } />
 
       {/* Team invitation link — public: the recipient usually has no account
           yet, and the token in the URL is the only credential they need. */}

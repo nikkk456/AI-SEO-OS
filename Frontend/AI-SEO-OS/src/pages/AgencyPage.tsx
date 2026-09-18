@@ -28,6 +28,7 @@ import { PortfolioTable } from '../components/agency/PortfolioTable';
 import { AttentionFeed } from '../components/agency/AttentionFeed';
 import { TeamTab } from '../components/agency/TeamTab';
 import { OrgSwitcher } from '../components/agency/OrgSwitcher';
+import { ClientsTab } from '../components/agency/ClientsTab';
 
 /** Public plan name for the sidebar badge (falls back to the raw id). */
 function planLabel(tier: string | null | undefined): string {
@@ -45,7 +46,7 @@ const TAB_TITLES: Record<AgencyTab, string> = {
 
 export default function AgencyPage() {
   const navigate = useNavigate();
-  const { currentUser, org, handleLogout } = useAuth();
+  const { currentUser, org, websites, handleLogout, refreshUser } = useAuth();
 
   const [activeTab, setActiveTab] = useState<AgencyTab>('portfolio');
   const [portfolio, setPortfolio] = useState<PortfolioResponse | null>(null);
@@ -128,7 +129,15 @@ export default function AgencyPage() {
 
       {activeTab === 'clients' && (
         <div style={{ padding: 28 }}>
-          <Placeholder tab={activeTab} />
+          <ClientsTab
+            websites={websites}
+            onChanged={() => {
+              // Moving or archiving a client changes both the site list in
+              // context and the portfolio's totals, so refresh both.
+              void refreshUser();
+              void getPortfolio().then(setPortfolio).catch(() => {});
+            }}
+          />
         </div>
       )}
     </DashboardShell>
@@ -183,39 +192,6 @@ function StatStrip({
           </div>
         </div>
       ))}
-    </div>
-  );
-}
-
-function Placeholder({ tab }: { tab: AgencyTab }) {
-  const copy: Record<string, { title: string; body: string }> = {
-    clients: {
-      title: 'Client folders',
-      body: 'Group client sites into folders, invite a client contact to their own read-only dashboard, and archive a client without losing their history.',
-    },
-    team: {
-      title: 'Your team',
-      body: 'Invite colleagues as admins or strategists, and see how many of your plan’s seats are in use. Client-portal logins are always free and never count against seats.',
-    },
-  };
-  const { title, body } = copy[tab] ?? { title: '', body: '' };
-  return (
-    <div style={{
-      background: 'var(--surface)', border: '1px solid var(--surface-border)',
-      borderRadius: 10, padding: '40px 28px', maxWidth: 560,
-    }}>
-      <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-strong)' }}>
-        {title}
-      </div>
-      <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.6 }}>
-        {body}
-      </div>
-      <div style={{
-        marginTop: 16, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em',
-        textTransform: 'uppercase', color: T.green,
-      }}>
-        Coming next
-      </div>
     </div>
   );
 }

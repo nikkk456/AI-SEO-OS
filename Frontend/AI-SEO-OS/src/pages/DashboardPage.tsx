@@ -43,6 +43,7 @@ import {
 
 import {
   DashboardShell,
+  ThemeStyles,
   SidebarStatusRow,
   SidebarAccountMenu,
   TopbarStatStrip,
@@ -933,6 +934,18 @@ export default function DashboardPage() {
   const navigate = useNavigate();
   const { org, websites, currentUser, handleLogout, refreshUser } = useAuth();
 
+  /**
+   * Client-portal mode: this session belongs to the agency's CUSTOMER, not to
+   * the agency. Everything that spends money, changes data, or exposes how the
+   * agency's account is billed is hidden. The server refuses those calls too
+   * (access.py `write=True` + require_write_context), so this is presentation,
+   * not the security boundary.
+   *
+   * Keyed on ROLE rather than plan: a client viewer sits inside an agency-tier
+   * organization, so plan alone would hand them the agency's own chrome.
+   */
+  const portalMode = org?.role === 'client_viewer';
+
   const [url, setUrl] = useState('');
   const [state, setState] = useState<AppState>('idle');
   const [progress, setProgress] = useState(0);
@@ -1542,7 +1555,18 @@ export default function DashboardPage() {
 
   // ─── Processing stepper (full-screen, dark) ───────────────────────────────
   if (isProcessing) {
-    const domainLabel = summary?.website?.domain ?? url ?? 'your website';
+    // `||` not `??`: `url` is an empty STRING before submit, which ?? keeps,
+    // producing "is analysing ." with a blank site name.
+    const domainLabel = summary?.website?.domain || url || 'your website';
+
+    // A client viewer must not see the agency-facing pipeline screen: it shows
+    // internal telemetry, offers a "notify me" they did not ask for, and — as
+    // a read-only role they cannot resume it — is a permanent dead end. They
+    // get a plain "not ready yet" instead.
+    if (portalMode) {
+      return <PortalPending domain={domainLabel} agency={org?.name} onSignOut={handleLogoutClick} />;
+    }
+
     return (
       <PipelineStepper
         domain={domainLabel}
@@ -1588,12 +1612,15 @@ export default function DashboardPage() {
           org is oldest and have no way to reach the other. */}
       <OrgSwitcher />
       <SidebarAccountMenu
-        companyName={currentUser?.company_name ?? 'Account'}
+        companyName={portalMode
+          ? (org?.name ?? 'Your reports')
+          : (currentUser?.company_name ?? 'Account')}
         planLabel={planLabel}
         planActive={planActive}
         onUpgrade={() => setShowUpgrade(true)}
         contactHref="/contact"
         onSignOut={handleLogoutClick}
+        hideBilling={portalMode}
       />
     </>
   );
@@ -1657,7 +1684,7 @@ export default function DashboardPage() {
           Manual re-crawl/re-analyse is a Pro+ benefit; Starter and below only
           get the automatic background cadence, so the button is hidden for them.
           The backend gates the endpoint too — hiding it is purely UX. */}
-      {canAccess(currentUser, 'manual_recrawl') && (() => {
+      {!portalMode && canAccess(currentUser, 'manual_recrawl') && (() => {
         // remaining === null means unlimited (Agency); a number is the cap left.
         const remaining = recrawlStatus?.remaining ?? null;
         const exhausted = remaining === 0;
@@ -1702,7 +1729,7 @@ export default function DashboardPage() {
     <>
     <DashboardShell
       brand="OPSYRA"
-      brandSubtitle={currentUser?.company_name ?? undefined}
+      brandSubtitle={portalMode ? (org?.name ?? undefined) : (currentUser?.company_name ?? undefined)}
       pipelineStatus={pipelineStatus}
       tabs={TABS}
       activeTab={activeTab}
@@ -1928,5 +1955,70 @@ export default function DashboardPage() {
       />
     )}
     </>
+  );
+}
+
+
+/**
+ * PortalPending — what a client sees before their first report is ready.
+ *
+ * Deliberately calm and free of internal detail: the agency's customer does
+ * not need crawl telemetry, and cannot act on it anyway.
+ */
+function PortalPending({
+  domain, agency, onSignOut,
+}: { domain: string; agency?: string; onSignOut: () => void }) {
+  return (
+    <div style={{
+      minHeight: '100vh', display: 'flex', flexDirection: 'column',
+      background: T.bg, fontFamily: 'system-ui, sans-serif',
+    }}>
+      <ThemeStyles />
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        padding: '18px 28px', borderBottom: `1px solid ${T.border}`,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <BrandLogo size={26} />
+          <span style={{ fontSize: 13, fontWeight: 600, color: T.textStrong }}>
+            {agency ?? ''}
+          </span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <ThemeToggle />
+          <button onClick={onSignOut} style={{
+            padding: '5px 14px', fontSize: 12, background: 'transparent',
+            color: T.textMuted, border: `1px solid ${T.border}`,
+            borderRadius: 7, cursor: 'pointer',
+          }}>
+            Sign out
+          </button>
+        </div>
+      </div>
+
+      <div style={{
+        flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
+        padding: 24,
+      }}>
+        <div style={{
+          maxWidth: 440, textAlign: 'center',
+          background: 'var(--shell-bg-elevated)', border: `1px solid ${T.border}`,
+          borderRadius: 16, padding: '38px 34px',
+        }}>
+          <LogoLoader size={52} label="" />
+          <h1 style={{ margin: '18px 0 10px', fontSize: 19, color: T.textStrong }}>
+            Your report is being prepared
+          </h1>
+          <p style={{ margin: 0, fontSize: 13.5, color: T.textSecondary, lineHeight: 1.65 }}>
+            {agency ? `${agency} is` : 'We are'} analysing{' '}
+            <strong style={{ color: T.textStrong }}>{domain}</strong>. This page will
+            show your AI search visibility as soon as the first analysis finishes.
+          </p>
+          <p style={{ margin: '16px 0 0', fontSize: 12.5, color: T.textMuted }}>
+            Nothing to do here — check back shortly.
+          </p>
+        </div>
+      </div>
+    </div>
   );
 }

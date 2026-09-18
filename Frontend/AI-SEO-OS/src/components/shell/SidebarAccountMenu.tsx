@@ -18,6 +18,12 @@ interface SidebarAccountMenuProps {
   onUpgrade: () => void;
   contactHref: string;
   onSignOut: () => void;
+  /**
+   * Client-portal mode: hides the plan line and the upgrade action. The viewer
+   * is the AGENCY's customer — showing them the agency's billing tier, or
+   * inviting them to upgrade it, leaks how the agency buys the product.
+   */
+  hideBilling?: boolean;
 }
 
 export function SidebarAccountMenu({
@@ -27,6 +33,7 @@ export function SidebarAccountMenu({
   onUpgrade,
   contactHref,
   onSignOut,
+  hideBilling = false,
 }: SidebarAccountMenuProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -75,17 +82,19 @@ export function SidebarAccountMenu({
           }}>
             {companyName}
           </div>
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: 5, marginTop: 1,
-          }}>
-            <span style={{
-              width: 5, height: 5, borderRadius: '50%', flexShrink: 0,
-              backgroundColor: planActive ? T.green : T.textMuted,
-            }} />
-            <span style={{ fontSize: 10.5, color: T.textMuted, letterSpacing: '0.02em' }}>
-              {planLabel} plan
-            </span>
-          </div>
+          {!hideBilling && (
+            <div style={{
+              display: 'flex', alignItems: 'center', gap: 5, marginTop: 1,
+            }}>
+              <span style={{
+                width: 5, height: 5, borderRadius: '50%', flexShrink: 0,
+                backgroundColor: planActive ? T.green : T.textMuted,
+              }} />
+              <span style={{ fontSize: 10.5, color: T.textMuted, letterSpacing: '0.02em' }}>
+                {planLabel} plan
+              </span>
+            </div>
+          )}
         </div>
         <svg
           width="14" height="14" viewBox="0 0 24 24" fill="none"
@@ -117,15 +126,17 @@ export function SidebarAccountMenu({
             zIndex: 50,
           }}
         >
-          <MenuItem
-            label="Upgrade plan"
-            accent
-            onClick={() => { setOpen(false); onUpgrade(); }}
-            icon={
-              <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" strokeWidth="2"
-                strokeLinecap="round" strokeLinejoin="round" />
-            }
-          />
+          {!hideBilling && (
+            <MenuItem
+              label="Upgrade plan"
+              accent
+              onClick={() => { setOpen(false); onUpgrade(); }}
+              icon={
+                <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" strokeWidth="2"
+                  strokeLinecap="round" strokeLinejoin="round" />
+              }
+            />
+          )}
           <MenuItem
             label="Contact us"
             href={contactHref}

@@ -444,3 +444,148 @@ async def test_cannot_touch_a_member_of_another_org(client, agency, tenants):
     assert resp.status_code == 422
     assert resp.json()["detail"]["error"] == "not_found"
     assert await _role_of(tenants["a"]["org_id"], tenants["a"]["user_id"]) == ROLE_OWNER
+
+
+# ---------------------------------------------------------------------------
+# Client viewer scoping — the client portal's security boundary
+# ---------------------------------------------------------------------------
+
+async def _make_client_viewer(client, agency, folder_name="Kapoor Jewellers"):
+    """Invite + accept a client_viewer, returning (token, client_id, website_id).
+
+    One of the agency's two sites is moved into the folder so the viewer has
+    something of their own, and the other stays outside it.
+    """
+    from core.database.models import Client, Website
+
+    async with async_session_factory() as s:
+        folder = Client(org_id=agency["org_id"], name=folder_name)
+        s.add(folder)
+        await s.flush()
+        site = await s.get(Website, agency["website_ids"][0])
+        site.client_id = folder.id
+        await s.commit()
+        client_id, their_site = folder.id, site.id
+
+    email = f"viewer-{uuid.uuid4().hex[:6]}-{TEST_MARKER}@example.com"
+    invite = await client.post(
+        "/api/v1/agency/team/invites",
+        headers=auth(agency["owner_token"]),
+        json={"email": email, "role": "client_viewer", "client_id": str(client_id)},
+    )
+    assert invite.status_code == 201, invite.text
+    token = invite.json()["accept_url"].split("token=")[1]
+    accepted = await client.post(
+        "/api/v1/auth/invite/accept",
+        json={"token": token, "password": "Viewer@2026"},
+    )
+    assert accepted.status_code == 200, accepted.text
+    return accepted.json()["token"], client_id, their_site
+
+
+@pytest.mark.asyncio
+async def test_client_viewer_session_hides_other_clients_sites(client, agency):
+    """The agency's other customers' DOMAIN NAMES are confidential.
+
+    /me builds its website list directly instead of going through
+    resolve_website, so the client scoping has to be repeated there — this is
+    the test that catches it being forgotten.
+    """
+    viewer_token, _client_id, their_site = await _make_client_viewer(client, agency)
+
+    me = await client.get("/api/v1/auth/me", headers=auth(viewer_token))
+    assert me.status_code == 200, me.text
+    returned = {w["id"] for w in me.json()["websites"]}
+
+    assert returned == {str(their_site)}, (
+        "a client viewer's session listed sites outside their own client folder"
+    )
+
+
+@pytest.mark.asyncio
+async def test_client_viewer_cannot_open_another_clients_site(client, agency):
+    viewer_token, _client_id, their_site = await _make_client_viewer(client, agency)
+    other_site = agency["website_ids"][1]
+
+    mine = await client.get(f"/api/v1/websites/{their_site}", headers=auth(viewer_token))
+    assert mine.status_code == 200, mine.text
+
+    theirs = await client.get(f"/api/v1/websites/{other_site}", headers=auth(viewer_token))
+    assert theirs.status_code == 404, (
+        "client viewer reached a site belonging to a different client"
+    )
+
+
+@pytest.mark.asyncio
+async def test_client_viewer_cannot_write(client, agency):
+    """Read-only is what makes the portal safe to hand out."""
+    viewer_token, _client_id, their_site = await _make_client_viewer(client, agency)
+
+    resp = await client.post(
+        f"/api/v1/websites/{their_site}/resume", headers=auth(viewer_token)
+    )
+    assert resp.status_code in (403, 404), (
+        f"client viewer triggered a pipeline action: {resp.status_code}"
+    )
+
+    invite = await client.post(
+        "/api/v1/agency/team/invites",
+        headers=auth(viewer_token),
+        json={"email": f"x-{TEST_MARKER}@example.com", "role": "strategist"},
+    )
+    assert invite.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_client_viewer_only_sees_their_own_client_folder(client, agency):
+    viewer_token, client_id, _site = await _make_client_viewer(client, agency)
+
+    async with async_session_factory() as s:
+        from core.database.models import Client
+        s.add(Client(org_id=agency["org_id"], name="Nova Fitness"))
+        await s.commit()
+
+    resp = await client.get("/api/v1/agency/clients", headers=auth(viewer_token))
+    assert resp.status_code == 200, resp.text
+    names = [c["name"] for c in resp.json()["clients"]]
+    assert names == ["Kapoor Jewellers"], (
+        f"client viewer saw the agency's other clients: {names}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_client_viewer_is_refused_by_every_write_path(client, agency):
+    """A sweep, not a sample.
+
+    Read-only has to hold on EVERY mutating endpoint, including the ones that
+    do not take a website_id (generation, restructure, GSC) and so never pass
+    through resolve_website. Those were open until this was written.
+    """
+    viewer_token, _client_id, site = await _make_client_viewer(client, agency)
+    h = auth(viewer_token)
+
+    attempts = [
+        ("POST",  f"/api/v1/websites/{site}/resume", None),
+        ("POST",  f"/api/v1/websites/{site}/classify", None),
+        ("POST",  f"/api/v1/websites/{site}/extract", None),
+        ("POST",  f"/api/v1/websites/{site}/run-phase3", None),
+        ("POST",  f"/api/v1/websites/{site}/content-calendar/rebuild", None),
+        ("POST",  f"/api/v1/websites/{site}/ai-visibility/run", {}),
+        ("POST",  f"/api/v1/content/drafts/{uuid.uuid4()}", None),
+        ("POST",  f"/api/v1/page-restructure/{uuid.uuid4()}", None),
+        ("POST",  "/api/v1/gsc/sync", None),
+        ("DELETE", "/api/v1/gsc/disconnect", None),
+    ]
+
+    allowed = []
+    for method, url, body in attempts:
+        resp = await client.request(method, url, headers=h, json=body)
+        # 403 read-only is the intent; 404 is acceptable where the resource is
+        # also invisible. Anything else means the write went through.
+        if resp.status_code not in (403, 404):
+            allowed.append(f"{method} {url} -> {resp.status_code}")
+
+    assert not allowed, (
+        "a read-only client viewer reached these write endpoints:\n  "
+        + "\n  ".join(allowed)
+    )

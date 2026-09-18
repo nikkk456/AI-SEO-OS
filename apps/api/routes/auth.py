@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import settings
 from core.database import get_db
-from core.database.models import Subscription, User, Website
+from core.database.models import ROLE_CLIENT_VIEWER, Subscription, User, Website
 from core.logging import get_logger
 from modules.accounts import orgs as org_store
 from modules.accounts import otp as otp_store
@@ -553,13 +553,22 @@ async def _session_payload(
                 break
     member = await org_store.membership(db, org.id, user.id)
 
-    rows = (
-        await db.execute(
-            select(Website.id, Website.domain, Website.client_id, Website.is_pitch)
-            .where(Website.org_id == org.id)
-            .order_by(Website.created_at)
+    # A client_viewer sees ONLY their own client folder's sites. Without this
+    # narrowing they would receive every domain the agency manages — the names
+    # of the agency's other customers — in their own session payload. This
+    # endpoint builds the list directly rather than going through
+    # `resolve_website`, so the scoping has to be repeated here.
+    site_stmt = (
+        select(Website.id, Website.domain, Website.client_id, Website.is_pitch)
+        .where(Website.org_id == org.id)
+        .order_by(Website.created_at)
+    )
+    viewer_role = member.role if member else role
+    if viewer_role == ROLE_CLIENT_VIEWER:
+        site_stmt = site_stmt.where(
+            Website.client_id == (member.client_id if member else None)
         )
-    ).all()
+    rows = (await db.execute(site_stmt)).all()
     websites = [
         {
             "id": str(r.id),

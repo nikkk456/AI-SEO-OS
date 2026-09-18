@@ -48,6 +48,7 @@ export default function InvitePage() {
       // Must go through the context: writing localStorage directly leaves
       // `token` state null, so the route guard would bounce us to /auth.
       await applySession(res.token, res.user);
+      // A client viewer gets the read-only dashboard, never the agency shell.
       navigate(res.org.role === 'client_viewer' ? '/dashboard' : '/agency', { replace: true });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not accept the invitation');

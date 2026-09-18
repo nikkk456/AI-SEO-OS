@@ -17,6 +17,7 @@ from sqlalchemy import func as sa_func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.routes.auth import get_current_user
+from apps.api.access import AccessContext, require_write_context
 from core.database import get_db
 from core.database.models import User, Website
 from core.database.models.page import Page
@@ -54,6 +55,7 @@ async def _verify_page_ownership(
 async def trigger_restructure(
     page_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
+    _write: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """

@@ -16,6 +16,7 @@ from sqlalchemy import func as sa_func
 
 from apps.api.access import WebsiteScope, resolve_website
 from modules.accounts import orgs as org_store
+from modules.agency import clients as clients_svc
 from apps.api.routes.auth import get_current_user
 from core.config import settings
 from core.database import get_db
@@ -72,16 +73,12 @@ async def submit_website(
         # genuinely new website counts against the cap.
         tier = org_tier(org)
         cap = website_limit_for_tier(tier)
-        # Counted per ORG (the billing unit), and pitch-mode audits are excluded
-        # because they are prospects, not paid client slots — see §10.5.
-        owned = (
-            await db.execute(
-                select(sa_func.count(Website.id)).where(
-                    Website.org_id == org.id,
-                    Website.is_pitch.is_(False),
-                )
-            )
-        ).scalar() or 0
+        # Counted per ORG (the billing unit) over LIVE sites only: pitch audits
+        # are prospects rather than paid slots (§10.5), and an archived client's
+        # sites release their slot (§6). The count comes from the same helper the
+        # Clients screen displays, because a cap and the number shown next to it
+        # must never disagree — "9 / 10" plus a refusal is a support ticket.
+        owned = await clients_svc.live_site_count(db, org.id)
         if owned >= cap:
             raise HTTPException(
                 status_code=403,
@@ -345,7 +342,7 @@ async def get_crawl_jobs(
 @router.post("/{website_id}/classify")
 async def classify_pages(
     website_id: uuid.UUID,
-    scope: WebsiteScope = Depends(resolve_website()),
+    scope: WebsiteScope = Depends(resolve_website(write=True)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Classify all crawled pages for a website using rule-based classifier."""
@@ -402,7 +399,7 @@ async def classify_pages(
 @router.post("/{website_id}/extract")
 async def extract_content(
     website_id: uuid.UUID,
-    scope: WebsiteScope = Depends(resolve_website()),
+    scope: WebsiteScope = Depends(resolve_website(write=True)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Extract clean content from all crawled pages, removing boilerplate (footer, nav, etc.)."""

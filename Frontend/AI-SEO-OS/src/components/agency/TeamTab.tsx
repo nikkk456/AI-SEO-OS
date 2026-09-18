@@ -140,6 +140,7 @@ export function TeamTab({ clients, currentUserId }: Props) {
 
             {mayManage && data.assignable_roles.length > 0 ? (
               <select
+                aria-label={`Role for ${m.email}`}
                 value={m.role}
                 onChange={e => act(
                   () => changeMemberRole(m.user_id, e.target.value as OrgRole),
@@ -289,7 +290,12 @@ function InviteDialog({
         />
 
         <Label>Role</Label>
-        <select value={role} onChange={e => setRole(e.target.value as OrgRole)} style={inputStyle}>
+        <select
+          aria-label="Invite role"
+          value={role}
+          onChange={e => setRole(e.target.value as OrgRole)}
+          style={inputStyle}
+        >
           {assignable.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
         </select>
         <div style={{ fontSize: 11.5, color: T.textMuted, marginTop: 6 }}>
@@ -304,7 +310,12 @@ function InviteDialog({
                 Create a client folder first — a client viewer is always scoped to one.
               </div>
             ) : (
-              <select value={clientId} onChange={e => setClientId(e.target.value)} style={inputStyle}>
+              <select
+                aria-label="Invite client"
+                value={clientId}
+                onChange={e => setClientId(e.target.value)}
+                style={inputStyle}
+              >
                 {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             )}

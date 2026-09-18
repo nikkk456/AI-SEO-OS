@@ -23,11 +23,14 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.access import AccessContext, require_context
+from apps.api.access import (
+    AccessContext, WebsiteScope, require_context, resolve_website,
+)
 from core.config import settings
 from core.database import get_db
-from core.database.models import Client, ROLE_CLIENT_VIEWER, Website
+from core.database.models import ROLE_CLIENT_VIEWER, Website
 from core.logging import get_logger
+from modules.agency import clients as clients_svc
 from modules.agency import permissions, team
 from modules.agency.portfolio import build_portfolio
 from modules.billing import quotas
@@ -65,6 +68,33 @@ def require_agency(feature: str = "agency_portfolio"):
                     "feature": feature,
                     "current_tier": ctx.tier,
                     "message": "Agency features require an agency plan.",
+                },
+            )
+        return ctx
+
+    return _guard
+
+
+def require_capability(capability: str, feature: str = "team"):
+    """Dependency: the caller's ROLE must hold `capability`.
+
+    Distinct from `require_agency`, which gates on the org's PLAN. Both apply:
+    a plan buys the feature, a role decides who inside the org may use it. The
+    matrix lives in modules/agency/permissions.py and is mirrored (for UI only)
+    in Frontend/src/lib/roles.ts.
+    """
+
+    async def _guard(ctx: AccessContext = Depends(require_agency(feature))) -> AccessContext:
+        if ctx.is_admin:
+            return ctx
+        if not permissions.can(ctx.role, capability):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error": "insufficient_role",
+                    "required": capability,
+                    "your_role": ctx.role,
+                    "message": "Your role does not allow this.",
                 },
             )
         return ctx
@@ -127,76 +157,168 @@ async def list_clients(
 ) -> dict:
     """Client folders in this org, each with its live site count.
 
-    The count excludes pitch sites — a prospect audit is not a client site and
-    must not look like one on the screen that reflects the paid allowance.
+    A `client_viewer` is pinned to their own folder — they must never learn
+    that the agency's other clients exist.
     """
-    stmt = select(Client).where(Client.org_id == ctx.org_id)
-    if not include_archived:
-        stmt = stmt.where(Client.archived_at.is_(None))
-    if ctx.role == ROLE_CLIENT_VIEWER and ctx.client_id:
-        stmt = stmt.where(Client.id == ctx.client_id)
-    clients = (await db.execute(stmt.order_by(Client.name))).scalars().all()
-
-    counts = dict(
-        (
-            await db.execute(
-                select(Website.client_id, func.count(Website.id))
-                .where(
-                    Website.org_id == ctx.org_id,
-                    Website.is_pitch.is_(False),
-                    Website.client_id.isnot(None),
-                )
-                .group_by(Website.client_id)
-            )
-        ).all()
-    )
-
+    only = ctx.client_id if ctx.role == ROLE_CLIENT_VIEWER else None
     return {
-        "clients": [
-            {
-                "id": str(c.id),
-                "name": c.name,
-                "contact_email": c.contact_email,
-                "notes": c.notes,
-                "archived": c.archived_at is not None,
-                "site_count": int(counts.get(c.id, 0)),
-                "created_at": c.created_at.isoformat() if c.created_at else None,
-            }
-            for c in clients
-        ],
+        "clients": await clients_svc.list_clients(
+            db, ctx.org_id, include_archived=include_archived, only_client_id=only,
+        ),
+        "site_usage": {
+            "used": await clients_svc.live_site_count(db, ctx.org_id),
+            "limit": website_limit_for_tier(ctx.tier),
+        },
+    }
+
+
+class ClientCreateRequest(BaseModel):
+    name: str
+    contact_email: str | None = None
+    notes: str | None = None
+
+
+class ClientUpdateRequest(BaseModel):
+    name: str | None = None
+    contact_email: str | None = None
+    notes: str | None = None
+
+
+class AssignClientRequest(BaseModel):
+    client_id: uuid.UUID | None = None
+
+
+@router.post("/clients", status_code=201)
+async def create_client(
+    body: ClientCreateRequest,
+    ctx: AccessContext = Depends(require_capability(permissions.CAP_MANAGE_CLIENTS, "clients")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    try:
+        client = await clients_svc.create_client(
+            db, ctx.org_id, name=body.name,
+            contact_email=body.contact_email, notes=body.notes,
+        )
+    except clients_svc.ClientError as exc:
+        raise HTTPException(status_code=422, detail=exc.as_detail())
+    await db.commit()
+    return {"id": str(client.id), "name": client.name}
+
+
+@router.patch("/clients/{client_id}")
+async def update_client(
+    client_id: uuid.UUID,
+    body: ClientUpdateRequest,
+    ctx: AccessContext = Depends(require_capability(permissions.CAP_MANAGE_CLIENTS, "clients")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    try:
+        client = await clients_svc.update_client(
+            db, ctx.org_id, client_id,
+            name=body.name, contact_email=body.contact_email, notes=body.notes,
+        )
+    except clients_svc.ClientError as exc:
+        status = 404 if exc.code == "not_found" else 422
+        raise HTTPException(status_code=status, detail=exc.as_detail())
+    await db.commit()
+    return {"id": str(client.id), "name": client.name}
+
+
+@router.post("/clients/{client_id}/archive")
+async def archive_client(
+    client_id: uuid.UUID,
+    ctx: AccessContext = Depends(require_capability(permissions.CAP_MANAGE_CLIENTS, "clients")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Archive a client. Their history is kept; the site slot is freed."""
+    try:
+        client = await clients_svc.set_archived(db, ctx.org_id, client_id, True)
+    except clients_svc.ClientError as exc:
+        raise HTTPException(status_code=404, detail=exc.as_detail())
+    await db.commit()
+    return {"id": str(client.id), "archived": True}
+
+
+@router.post("/clients/{client_id}/restore")
+async def restore_client(
+    client_id: uuid.UUID,
+    ctx: AccessContext = Depends(require_capability(permissions.CAP_MANAGE_CLIENTS, "clients")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Un-archive a client.
+
+    Their sites come back with them, so this can push the org over its cap —
+    checked here for the same reason adding a site is.
+    """
+    cap = website_limit_for_tier(ctx.tier)
+    try:
+        client = await clients_svc.get_client(db, ctx.org_id, client_id)
+    except clients_svc.ClientError as exc:
+        raise HTTPException(status_code=404, detail=exc.as_detail())
+
+    returning = (await db.execute(
+        select(func.count(Website.id)).where(
+            Website.client_id == client_id, Website.is_pitch.is_(False)
+        )
+    )).scalar() or 0
+    used = await clients_svc.live_site_count(db, ctx.org_id)
+    if used + int(returning) > cap:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "upgrade_required",
+                "feature": "additional_website",
+                "current_tier": ctx.tier,
+                "limit": cap,
+                "message": (
+                    f"Restoring {client.name} brings back {returning} site"
+                    f"{'s' if returning != 1 else ''}, which would exceed your "
+                    f"plan's {cap}. Upgrade or archive another client first."
+                ),
+            },
+        )
+
+    await clients_svc.set_archived(db, ctx.org_id, client_id, False)
+    await db.commit()
+    return {"id": str(client_id), "archived": False}
+
+
+@router.patch("/websites/{website_id}/client")
+async def assign_website_to_client(
+    website_id: uuid.UUID,
+    body: AssignClientRequest,
+    scope: WebsiteScope = Depends(resolve_website(write=True)),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Move a site into a client folder (or out of one with a null client_id).
+
+    Guarded by resolve_website, so the site must already be visible to the
+    caller — this cannot be used to pull a stranger's website into your org.
+    """
+    if not permissions.can(scope.ctx.role, permissions.CAP_MANAGE_CLIENTS):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "insufficient_role",
+                    "required": permissions.CAP_MANAGE_CLIENTS,
+                    "your_role": scope.ctx.role,
+                    "message": "Your role does not allow this."},
+        )
+    try:
+        await clients_svc.assign_website(
+            db, scope.ctx.org_id, scope.website, body.client_id
+        )
+    except clients_svc.ClientError as exc:
+        raise HTTPException(status_code=404, detail=exc.as_detail())
+    await db.commit()
+    return {
+        "website_id": str(website_id),
+        "client_id": str(body.client_id) if body.client_id else None,
     }
 
 
 # ---------------------------------------------------------------------------
 # Team
 # ---------------------------------------------------------------------------
-
-def require_capability(capability: str, feature: str = "team"):
-    """Dependency: the caller's ROLE must hold `capability`.
-
-    Distinct from `require_agency`, which gates on the org's PLAN. Both apply:
-    a plan buys the feature, a role decides who inside the org may use it. The
-    matrix lives in modules/agency/permissions.py and is mirrored (for UI only)
-    in Frontend/src/lib/roles.ts.
-    """
-
-    async def _guard(ctx: AccessContext = Depends(require_agency(feature))) -> AccessContext:
-        if ctx.is_admin:
-            return ctx
-        if not permissions.can(ctx.role, capability):
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "error": "insufficient_role",
-                    "required": capability,
-                    "your_role": ctx.role,
-                    "message": "Your role does not allow this.",
-                },
-            )
-        return ctx
-
-    return _guard
-
 
 class InviteRequest(BaseModel):
     email: str

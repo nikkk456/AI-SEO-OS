@@ -812,7 +812,7 @@ async def get_content_plan(
 @router.post("/{website_id}/run-phase3")
 async def run_phase3(
     website_id: uuid.UUID,
-    scope: WebsiteScope = Depends(resolve_website(feature="generation")),
+    scope: WebsiteScope = Depends(resolve_website(feature="generation", write=True)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """

@@ -136,7 +136,7 @@ async def get_content_calendar(
 @router.post("/api/v1/websites/{website_id}/content-calendar/rebuild")
 async def rebuild_calendar(
     website_id: uuid.UUID,
-    scope: WebsiteScope = Depends(resolve_website(feature="calendar")),
+    scope: WebsiteScope = Depends(resolve_website(feature="calendar", write=True)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -222,7 +222,7 @@ async def update_item_status(
     website_id: uuid.UUID,
     item_id: uuid.UUID,
     body: StatusUpdate,
-    scope: WebsiteScope = Depends(resolve_website(feature="calendar")),
+    scope: WebsiteScope = Depends(resolve_website(feature="calendar", write=True)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Update the status of a calendar item."""

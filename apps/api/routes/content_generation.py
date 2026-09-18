@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.routes.auth import get_current_user
+from apps.api.access import AccessContext, require_write_context
 from core.database import get_db
 from core.database.models import User, Website, Topic
 from core.database.models.article_draft import ArticleDraft
@@ -62,6 +63,7 @@ async def _get_website(user: User, db: AsyncSession) -> Website:
 async def create_draft(
     plan_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
+    _write: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -166,6 +168,7 @@ def _brief_to_plan_fields(brief: dict, topic: Topic) -> dict:
 async def create_draft_from_topic(
     topic_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
+    _write: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -315,6 +318,7 @@ def _calendar_item_to_plan_fields(item: ContentCalendarItem) -> dict:
 async def create_draft_from_calendar(
     item_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
+    _write: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -460,6 +464,7 @@ async def mark_published(
     plan_id: uuid.UUID,
     body: dict,
     current_user: User = Depends(get_current_user),
+    _write: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Phase 6 — record that this draft was published at a live URL. Starts the
@@ -499,6 +504,7 @@ async def mark_published(
 async def trigger_refresh(
     plan_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
+    _write: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Phase 6 — re-run the pipeline in refresh mode for this article."""

@@ -51,11 +51,13 @@ from core.config import settings
 from core.database import get_db
 from core.database.models import (
     ROLE_CLIENT_VIEWER,
+    Client,
     OrgMember,
     Organization,
     User,
     Website,
 )
+from modules.agency import permissions
 from modules.billing.entitlements import (
     ADMIN_TIER,
     effective_tier,
@@ -310,7 +312,18 @@ def _visible_website_predicate(stmt: Select, ctx: AccessContext) -> Select:
         # the only safe reading of an incomplete membership row.
         if ctx.client_id is None:
             return stmt.where(sa_false())
-        return stmt.where(visible, Website.client_id == ctx.client_id)
+        # Archiving a client ends the engagement: their portal login stops
+        # working, while the agency keeps the history. Leaving it open would
+        # mean a former client still watching their reports indefinitely, which
+        # is not what "archive this client" reads as.
+        live_client = select(Client.id).where(
+            Client.id == ctx.client_id, Client.archived_at.is_(None)
+        )
+        return stmt.where(
+            visible,
+            Website.client_id == ctx.client_id,
+            Website.client_id.in_(live_client),
+        )
 
     legacy = and_(Website.org_id.is_(None), Website.user_id == ctx.user_id)
     return stmt.where(or_(visible, legacy))
@@ -396,11 +409,57 @@ def resolve_website(
         if website is None:
             raise WebsiteNotVisible()
 
-        # `write` is enforced here once roles land (Phase 5). Until then an
-        # owner may do anything to their own site, so there is nothing to deny.
-        _ = write
+        # Read-only roles may not mutate anything, spend money, or start work.
+        # This is the enforcement behind the client portal: a client_viewer can
+        # be handed a login safely because every write path refuses them here,
+        # not merely in the UI. Checked AFTER visibility so a viewer probing a
+        # site outside their client folder still gets 404 rather than a 403
+        # that would confirm the site exists.
+        if write and not ctx.is_admin and not permissions.can(
+            ctx.role, permissions.CAP_RUN_ANALYSIS
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error": "read_only",
+                    "your_role": ctx.role,
+                    "message": "Your access to this site is read-only.",
+                },
+            )
 
         return WebsiteScope(website=website, ctx=ctx)
+
+    return _guard
+
+
+def require_write_context():
+    """Dependency for mutating endpoints that do NOT take a website_id.
+
+    Article generation, page restructure and the GSC connection all act on
+    "the account's site" rather than a named one, so they never pass through
+    `resolve_website` and its `write=True` check. Without this they would stay
+    open to a read-only `client_viewer`, who could start paid generation on the
+    agency's behalf.
+    """
+
+    async def _guard(
+        request: Request,
+        creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
+        db: AsyncSession = Depends(get_db),
+    ) -> AccessContext:
+        ctx = await _load_context(request, creds, db)
+        if not ctx.is_admin and not permissions.can(
+            ctx.role, permissions.CAP_RUN_ANALYSIS
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error": "read_only",
+                    "your_role": ctx.role,
+                    "message": "Your access is read-only.",
+                },
+            )
+        return ctx
 
     return _guard
 

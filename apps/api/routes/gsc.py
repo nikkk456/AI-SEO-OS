@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.routes.auth import get_current_user
+from apps.api.access import AccessContext, require_write_context
 from core.database import get_db
 from core.database.models import User, Website
 from core.logging import get_logger
@@ -158,6 +159,7 @@ async def list_properties(
 async def connect_property(
     body: ConnectRequest,
     current_user: User = Depends(get_current_user),
+    _write: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Save the chosen GSC property URL and trigger the first data sync."""
@@ -184,6 +186,7 @@ async def connect_property(
 @router.delete("/disconnect")
 async def disconnect(
     current_user: User = Depends(get_current_user),
+    _write: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Remove GSC credentials and delete all cached snapshots."""
@@ -225,6 +228,7 @@ async def get_status(
 @router.post("/sync")
 async def trigger_sync(
     current_user: User = Depends(get_current_user),
+    _write: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Trigger an immediate GSC data sync for this website."""

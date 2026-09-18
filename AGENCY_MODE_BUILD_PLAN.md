@@ -21,7 +21,7 @@ you exactly where things stand. **Update it at the end of every phase.**
 | **2** | Entitlements v2 | ✅ **DONE** | 2026-09-16 |
 | **3** | Agency shell + portfolio UI | ✅ **DONE** | 2026-09-16 |
 | **4** | Team, roles, invites | ✅ **DONE** | 2026-09-18 |
-| **5** | Client folders + client portal | ⬜ Not started | — |
+| **5** | Client folders + client portal | ✅ **DONE** | 2026-09-18 |
 | **6** | White-labelling | ⬜ Not started | — |
 | **7** | Billing — 3 agency slabs | ⬜ Not started | — |
 | **8** | Bulk actions, Pitch Mode, queue fairness | ⬜ Not started | — |
@@ -482,6 +482,61 @@ membership" and "user and org billing state always agree" were both true before
 invitations existed. They now assert *at least one* membership, and agreement
 for personal orgs only — each with a comment explaining why the weaker form is
 the correct one.
+
+### ✅ Phase 5 — Client folders + client portal (done 2026-09-18)
+
+**What it delivers.** The thing an agency actually resells: their customer logs
+in, sees their own reports, and can touch nothing.
+
+**Client folders** (`modules/agency/clients.py`) — create, rename, archive,
+restore, and move sites between them. **Archived, never deleted**: a client who
+leaves keeps their history, which is exactly when an agency most wants it since
+they may win them back, and the slot returns to the plan.
+
+That promise forced a change to the site cap. `live_site_count()` is now the
+single definition of "a site that occupies a paid slot" (not a pitch audit, not
+in an archived folder), used by BOTH the cap in `submit_website` and the number
+shown on the Clients screen. A cap and the figure displayed beside it must never
+disagree — "9 / 10" plus a refusal is a support ticket every time. Restoring a
+client is checked the same way, since their sites come back with them.
+
+**The portal is a MODE, not a route.** `portalMode` keys on `org.role ===
+'client_viewer'` and reuses the whole dashboard; a separate `/portal` route
+would have meant a second copy of every tab drifting out of step. Role beats
+plan here: a client viewer sits inside an agency-tier org, so plan alone would
+have handed them the agency's own shell — portfolio, Team, seat counts.
+
+#### Three real holes found while building it
+
+1. **`/me` leaked every client's domain.** It built its website list directly
+   from `org_id`, never passing through `resolve_website`, so a client viewer's
+   own session payload listed every site the agency managed — the names of the
+   agency's other customers. Scoping had to be repeated there.
+2. **`resolve_website(write=True)` was still a no-op.** Phase 0 wrote "enforced
+   here once roles land (Phase 5)" and Phase 5 is now. Until this, a read-only
+   viewer could resume a pipeline and **start a paid AI-Visibility run** (202).
+   An audit of every mutating endpoint found five using the gate without
+   `write=True`, plus generation, restructure and GSC which never pass through
+   it at all — those got `require_write_context()`.
+3. **Archived clients kept portal access.** Archiving reads as "this
+   engagement is over", so their login now stops working while the agency keeps
+   the data.
+
+**Portal polish that mattered.** A client viewer with no finished analysis was
+being shown the agency-facing pipeline screen — internal telemetry, a "notify
+me" they never asked for, and, since read-only roles cannot resume it, a
+permanent dead end. They now get a plain "Your report is being prepared".
+
+**Test suite: 86 passing** (+5 client-viewer scoping, including a sweep of ten
+write endpoints). Regression-checked by disabling the write guard: the sweep
+failed naming `/resume`, `/run-phase3` and `/ai-visibility/run`.
+
+**Verified in a browser:** owner sees 3/25 sites, archives a client and the
+count drops to 2/25; invites a client viewer; the client lands on the read-only
+dashboard, sees no other client's domain, no Re-crawl, no Upgrade, no agency
+tabs, and `/agency` redirects them away.
+
+---
 
 **Also fixed:** native `<select>` options rendered white-on-white in dark mode.
 A select's dropdown is drawn by the OS, so an inline background never reaches
@@ -1386,16 +1441,18 @@ from 2 to 30 sites.
 blocks the 4th member on Studio with an upgrade prompt. — **Both verified**, in
 tests and in a browser.
 
-### Phase 5 — Client folders + client portal
+### Phase 5 — Client folders + client portal ✅ DONE
 
-- `Client` CRUD, assign websites to clients, archive/unarchive
-- `client_viewer` role with `client_id` scoping
-- `/portal` route, `readOnly` threading through the dashboard shell
-- Invite-a-client flow
+- ✅ `Client` CRUD, assign websites to clients, archive/unarchive
+- ✅ `client_viewer` role with `client_id` scoping
+- ✅ Read-only portal MODE threaded through the existing dashboard shell — no
+  separate `/portal` route, which would have meant a second copy of every tab
+  drifting out of step
+- ✅ Invite-a-client flow (Phase 4's invitation path, role `client_viewer`)
 
 **Done when:** a client viewer sees exactly one client's sites, every write
 endpoint returns 403 for them, and no OPSYRA branding or pricing appears
-anywhere in their session.
+anywhere in their session. — **All three verified**, in tests and in a browser.
 
 ### Phase 6 — White-labelling
 
@@ -1408,6 +1465,20 @@ anywhere in their session.
 portal and the exported PDF, with readable contrast in light and dark mode.
 
 ### Phase 7 — Billing
+
+> **Known gaps to close here — there is currently NO self-serve agency signup.**
+> An agency account can only be created by hand today
+> (`scripts/seed_demo_agency.py`). Specifically:
+> 1. The six agency Razorpay plans do not exist, so agency checkout 503s. The
+>    Studio option was therefore removed from the signup selector — a missing
+>    option is honest, a failing one is not.
+> 2. `register()` creates `kind='personal'` regardless of the chosen tier, so an
+>    agency signup would produce a mislabelled organization. It only works today
+>    because routing keys off plan tier rather than `kind`.
+> 3. Agency signup still demands a website URL and starts a crawl, which is the
+>    wrong mental model — an agency onboards CLIENT sites, not "their site".
+> 4. Agency and Network are contact-sales by design (§12), but nothing sits
+>    behind that form. An admin "provision agency" action is needed.
 
 - Six Razorpay plans created at GST-inclusive gross amounts
 - Settings keys + `_PLAN_SETTING` + `VALID_TIERS`
