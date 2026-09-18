@@ -2347,3 +2347,28 @@ export async function assignWebsiteToClient(
   });
   if (!res.ok) throw await agencyError(res, 'Could not move that site');
 }
+
+export interface AddSiteResult {
+  website_id: string;
+  domain: string;
+  client_id: string | null;
+  crawl_job_id: string | null;
+  already_tracked: boolean;
+  message: string;
+}
+
+/**
+ * Add a client's website and start its first crawl — the agency's onboarding
+ * action. Distinct from `submitWebsite`, which is the personal signup form and
+ * asks for "your website".
+ */
+export async function addClientSite(
+  url: string, clientId?: string | null,
+): Promise<AddSiteResult> {
+  const res = await fetch(`${AGENCY_BASE}/websites`, {
+    method: 'POST', headers: authHeaders(),
+    body: JSON.stringify({ url, client_id: clientId ?? null }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not add that site');
+  return res.json();
+}

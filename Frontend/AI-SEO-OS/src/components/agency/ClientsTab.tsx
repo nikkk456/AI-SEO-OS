@@ -11,10 +11,10 @@
  * back, so it can be refused if the plan is now full.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Archive, ArchiveRestore, Building2, Pencil, Plus } from 'lucide-react';
+import { Archive, ArchiveRestore, Building2, Globe, Pencil, Plus } from 'lucide-react';
 
 import {
-  assignWebsiteToClient, createClient, listClients, renameClient,
+  addClientSite, assignWebsiteToClient, createClient, listClients, renameClient,
   setClientArchived,
   type AgencyClient, type ClientsResponse, type OrgWebsite,
 } from '../../lib/api';
@@ -35,6 +35,8 @@ export function ClientsTab({ websites, onChanged }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
+  const [newUrl, setNewUrl] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const mayManage = can(org?.role, CAP.MANAGE_CLIENTS);
 
@@ -48,6 +50,33 @@ export function ClientsTab({ websites, onChanged }: Props) {
   }, [showArchived]);
 
   useEffect(() => { void load(); }, [load]);
+
+  /**
+   * Create the folder and, when a URL was given, register the site and kick off
+   * its crawl. Two calls rather than one endpoint because the folder is useful
+   * on its own — an agency may add a client before they have the domain.
+   */
+  async function addClient() {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await createClient(newName.trim());
+      let message = `${newName.trim()} added.`;
+      if (newUrl.trim()) {
+        const site = await addClientSite(newUrl.trim(), created.id);
+        message = site.message;
+      }
+      setNewName(''); setNewUrl(''); setCreating(false);
+      setNotice(message);
+      await load();
+      onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not add that client');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function act(fn: () => Promise<unknown>, success: string) {
     setError(null);
@@ -103,34 +132,39 @@ export function ClientsTab({ websites, onChanged }: Props) {
 
       {creating && (
         <Card>
-          <Label>New client name</Label>
-          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            <input
-              autoFocus value={newName}
-              onChange={e => setNewName(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && newName.trim()) {
-                  void act(() => createClient(newName.trim()),
-                           `${newName.trim()} added.`).then(() => {
-                    setNewName(''); setCreating(false);
-                  });
-                }
-                if (e.key === 'Escape') { setCreating(false); setNewName(''); }
-              }}
-              placeholder="e.g. Kapoor Jewellers"
-              style={{ ...inputStyle, flex: 1 }}
-            />
+          <Label>Client name</Label>
+          <input
+            autoFocus value={newName}
+            onChange={e => setNewName(e.target.value)}
+            placeholder="e.g. Kapoor Jewellers"
+            style={{ ...inputStyle, width: '100%' }}
+          />
+
+          <div style={{ marginTop: 14 }}>
+            <Label>Their website</Label>
+          </div>
+          <input
+            value={newUrl}
+            onChange={e => setNewUrl(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter' && newName.trim()) void addClient(); }}
+            placeholder="ranilgroup.com"
+            style={{ ...inputStyle, width: '100%' }}
+          />
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 6 }}>
+            We start crawling and analysing it straight away. You can add more
+            sites to this client later, or leave this blank for now.
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
             <button
-              disabled={!newName.trim()}
-              onClick={() => act(
-                () => createClient(newName.trim()), `${newName.trim()} added.`,
-              ).then(() => { setNewName(''); setCreating(false); })}
-              style={{ ...primaryBtn, opacity: newName.trim() ? 1 : 0.5 }}
+              disabled={!newName.trim() || busy}
+              onClick={() => void addClient()}
+              style={{ ...primaryBtn, opacity: newName.trim() && !busy ? 1 : 0.5 }}
             >
-              Add
+              {busy ? 'Adding…' : 'Add client'}
             </button>
             <button
-              onClick={() => { setCreating(false); setNewName(''); }}
+              onClick={() => { setCreating(false); setNewName(''); setNewUrl(''); }}
               style={ghostBtn}
             >
               Cancel
@@ -171,6 +205,10 @@ export function ClientsTab({ websites, onChanged }: Props) {
         {data.clients.map(c => (
           <ClientRow
             key={c.id} client={c} mayManage={mayManage}
+            onAddSite={(url) => act(
+              () => addClientSite(url, c.id),
+              `Site added to ${c.name} — the first crawl has started.`,
+            )}
             onRename={(name) => act(() => renameClient(c.id, name), 'Client renamed.')}
             onArchive={() => act(
               () => setClientArchived(c.id, !c.archived),
@@ -224,20 +262,24 @@ export function ClientsTab({ websites, onChanged }: Props) {
 // ---------------------------------------------------------------------------
 
 function ClientRow({
-  client, mayManage, onRename, onArchive,
+  client, mayManage, onRename, onArchive, onAddSite,
 }: {
   client: AgencyClient;
   mayManage: boolean;
   onRename: (name: string) => void;
   onArchive: () => void;
+  onAddSite: (url: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(client.name);
+  const [addingSite, setAddingSite] = useState(false);
+  const [siteUrl, setSiteUrl] = useState('');
 
   return (
+    <div style={{ borderTop: '1px solid var(--surface-border)' }}>
     <div style={{
       display: 'flex', alignItems: 'center', gap: 12,
-      padding: '13px 18px', borderTop: '1px solid var(--surface-border)',
+      padding: '13px 18px',
       opacity: client.archived ? 0.55 : 1,
     }}>
       <Building2 size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
@@ -276,9 +318,17 @@ function ClientRow({
       </div>
 
       {mayManage && !client.archived && !editing && (
-        <IconBtn title={`Rename ${client.name}`} onClick={() => setEditing(true)}>
-          <Pencil size={13} />
-        </IconBtn>
+        <>
+          <IconBtn
+            title={`Add a website for ${client.name}`}
+            onClick={() => setAddingSite(a => !a)}
+          >
+            <Globe size={13} />
+          </IconBtn>
+          <IconBtn title={`Rename ${client.name}`} onClick={() => setEditing(true)}>
+            <Pencil size={13} />
+          </IconBtn>
+        </>
       )}
       {mayManage && (
         <IconBtn
@@ -290,6 +340,35 @@ function ClientRow({
           {client.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
         </IconBtn>
       )}
+    </div>
+
+    {addingSite && (
+      <div style={{
+        display: 'flex', gap: 8, padding: '0 18px 14px 44px', alignItems: 'center',
+      }}>
+        <input
+          autoFocus value={siteUrl}
+          onChange={e => setSiteUrl(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && siteUrl.trim()) {
+              onAddSite(siteUrl.trim()); setSiteUrl(''); setAddingSite(false);
+            }
+            if (e.key === 'Escape') { setSiteUrl(''); setAddingSite(false); }
+          }}
+          placeholder={`Website for ${client.name} — e.g. ranilgroup.com`}
+          style={{ ...inputStyle, flex: 1, marginTop: 0 }}
+        />
+        <button
+          disabled={!siteUrl.trim()}
+          onClick={() => {
+            onAddSite(siteUrl.trim()); setSiteUrl(''); setAddingSite(false);
+          }}
+          style={{ ...primaryBtn, opacity: siteUrl.trim() ? 1 : 0.5 }}
+        >
+          Add &amp; crawl
+        </button>
+      </div>
+    )}
     </div>
   );
 }

@@ -36,6 +36,7 @@ from modules.agency.portfolio import build_portfolio
 from modules.billing import quotas
 from modules.billing.entitlements import (
     has_feature_for_tier,
+    page_limit_for_tier,
     seat_limit_for_tier,
     website_limit_for_tier,
 )
@@ -188,6 +189,11 @@ class AssignClientRequest(BaseModel):
     client_id: uuid.UUID | None = None
 
 
+class AddSiteRequest(BaseModel):
+    url: str
+    client_id: uuid.UUID | None = None
+
+
 @router.post("/clients", status_code=201)
 async def create_client(
     body: ClientCreateRequest,
@@ -281,6 +287,54 @@ async def restore_client(
     await clients_svc.set_archived(db, ctx.org_id, client_id, False)
     await db.commit()
     return {"id": str(client_id), "archived": False}
+
+
+@router.post("/websites", status_code=201)
+async def add_client_site(
+    body: AddSiteRequest,
+    ctx: AccessContext = Depends(require_capability(permissions.CAP_MANAGE_SITES, "clients")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Add a client's website and start its first crawl.
+
+    The agency's primary onboarding action. Before this existed the only way to
+    register a site was the personal signup form, which asks "your website" —
+    the wrong question when an agency is adding a CLIENT's site, and one their
+    client should never be asked at all.
+    """
+    try:
+        website, crawl_job, existed = await clients_svc.add_client_website(
+            db, ctx.org, url=body.url, client_id=body.client_id,
+            added_by_user_id=ctx.user_id,
+        )
+    except clients_svc.ClientError as exc:
+        status = 403 if exc.code == "site_limit_reached" else 422
+        raise HTTPException(status_code=status, detail=exc.as_detail())
+
+    await db.commit()
+
+    # Dispatch only AFTER the commit: a worker can start instantly, and it must
+    # never look for a website row that is still inside an open transaction.
+    if crawl_job is not None:
+        from apps.worker.tasks.crawl import start_crawl_job
+        max_pages = page_limit_for_tier(ctx.tier)
+        start_crawl_job.delay(
+            str(crawl_job.id), str(website.id), website.root_url, max_pages
+        )
+        logger.info("Client site crawl dispatched", website_id=str(website.id),
+                    crawl_job_id=str(crawl_job.id), max_pages=max_pages)
+
+    return {
+        "website_id": str(website.id),
+        "domain": website.domain,
+        "client_id": str(website.client_id) if website.client_id else None,
+        "crawl_job_id": str(crawl_job.id) if crawl_job else None,
+        "already_tracked": existed,
+        "message": (
+            f"{website.domain} is already in your account."
+            if existed else f"Added {website.domain} — the first crawl has started."
+        ),
+    }
 
 
 @router.patch("/websites/{website_id}/client")

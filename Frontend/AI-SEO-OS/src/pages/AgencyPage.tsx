@@ -64,11 +64,20 @@ export default function AgencyPage() {
     // Client folders are needed by the invite dialog (a client viewer must be
     // scoped to one), so they load alongside the portfolio rather than on tab
     // switch — it avoids an empty dropdown on first open.
-    getAgencyClients()
-      .then(d => { if (!cancelled) setClients(d.clients); })
-      .catch(() => { /* non-fatal: the invite dialog explains the empty case */ });
+    void loadClients();
 
     return () => { cancelled = true; };
+  }, []);
+
+  /** Re-read the client folders. Called after any change on the Clients tab,
+   *  otherwise a client added there is missing from the invite dialog until
+   *  the page is reloaded. */
+  const loadClients = useCallback(async () => {
+    try {
+      setClients((await getAgencyClients()).clients);
+    } catch {
+      /* non-fatal: the invite dialog explains the empty case */
+    }
   }, []);
 
   const openSite = useCallback(
@@ -132,9 +141,10 @@ export default function AgencyPage() {
           <ClientsTab
             websites={websites}
             onChanged={() => {
-              // Moving or archiving a client changes both the site list in
-              // context and the portfolio's totals, so refresh both.
+              // A change here moves three things: the site list in context, the
+              // portfolio totals, and the folder list the invite dialog reads.
               void refreshUser();
+              void loadClients();
               void getPortfolio().then(setPortfolio).catch(() => {});
             }}
           />

@@ -11,9 +11,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlparse
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import bcrypt as _bcrypt_lib
@@ -24,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import settings
 from core.database import get_db
+from core.utils.urls import resolve_canonical_root as _resolve_canonical_root
 from core.database.models import ROLE_CLIENT_VIEWER, Subscription, User, Website
 from core.logging import get_logger
 from modules.accounts import orgs as org_store
@@ -90,37 +89,6 @@ async def _require_email_verified(email: str) -> None:
             status_code=403,
             detail="Please verify your email with the code we sent before continuing.",
         )
-
-
-async def _resolve_canonical_root(raw: str) -> tuple[str, str]:
-    """Return (root_url, domain) for the entered site, following the homepage
-    redirect once so e.g. `cricfight.in` is stored as its canonical host
-    `www.cricfight.in`. Storing the canonical host avoids the www<->non-www
-    crawl divergence at the source.
-
-    Best-effort: on any network failure/timeout we fall back to the entered host.
-    The crawler also handles redirects, so this is normalisation, not correctness —
-    signup must never hang on a slow site (hence the short timeout).
-    """
-    raw = (raw or "").strip()
-    if not raw.startswith(("http://", "https://")):
-        raw = "https://" + raw
-    parsed = urlparse(raw)
-    if not parsed.netloc:
-        return "", ""
-    fallback = (f"{parsed.scheme}://{parsed.netloc}", parsed.netloc)
-    try:
-        async with httpx.AsyncClient(
-            follow_redirects=True, timeout=5.0,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; SEO-OS/1.0)"},
-        ) as client:
-            resp = await client.get(fallback[0])
-            fp = urlparse(str(resp.url))
-            if fp.netloc:
-                return f"{fp.scheme}://{fp.netloc}", fp.netloc
-    except Exception:  # noqa: BLE001 — best-effort; fall back to entered host
-        pass
-    return fallback
 
 
 async def get_current_user(

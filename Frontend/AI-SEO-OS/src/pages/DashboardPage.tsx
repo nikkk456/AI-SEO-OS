@@ -62,7 +62,9 @@ import { LogoMark } from '../components/LogoMark';
 import { UpgradePlanModal } from '../components/dashboard/UpgradePlanModal';
 import { PremiumBlur } from '../components/dashboard/PremiumBlur';
 import { AuditTeaser } from '../components/dashboard/tabs/aireadiness/AuditTeaser';
-import { canAccess, canAccessTab, isFree, recommendationLimit } from '../lib/featureTiers';
+import {
+  canAccess, canAccessTab, isAgencyTier, isFree, orgTier, recommendationLimit,
+} from '../lib/featureTiers';
 
 import { OverviewTab }     from '../components/dashboard/tabs/OverviewTab';
 import { IntelligenceTab } from '../components/dashboard/tabs/IntelligenceTab';
@@ -1475,6 +1477,28 @@ export default function DashboardPage() {
 
   // ─── Idle (no website yet) — landing page with URL form ───────────────────
   if (state === 'idle') {
+    // "Analyse your website" is the PERSONAL signup form. Never show it to an
+    // agency's client — being asked to onboard their own site is exactly the
+    // thing the agency is being paid to do, and it destroys the illusion that
+    // this is the agency's product. Nor to agency staff, who add sites from
+    // the Clients screen.
+    if (portalMode) {
+      return (
+        <PortalEmpty
+          agency={org?.name}
+          onSignOut={handleLogoutClick}
+        />
+      );
+    }
+    if (org && isAgencyTier(orgTier(org))) {
+      return (
+        <AgencyNoSite
+          onGoToClients={() => navigate('/agency')}
+          onSignOut={handleLogoutClick}
+        />
+      );
+    }
+
     return (
       <Landing
         url={url} setUrl={setUrl}
@@ -2017,6 +2041,102 @@ function PortalPending({
           <p style={{ margin: '16px 0 0', fontSize: 12.5, color: T.textMuted }}>
             Nothing to do here — check back shortly.
           </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
+/**
+ * PortalEmpty — a client viewer whose folder has no website yet.
+ *
+ * Replaces the personal "Analyse your website" onboarding form, which asked
+ * the AGENCY'S CLIENT to enter a URL and run their own analysis. That is the
+ * work the agency is being paid for, and seeing it would tell the client this
+ * is a generic tool they have been resold.
+ */
+function PortalEmpty({ agency, onSignOut }: { agency?: string; onSignOut: () => void }) {
+  return (
+    <PortalShell agency={agency} onSignOut={onSignOut}>
+      <h1 style={{ margin: '0 0 10px', fontSize: 19, color: T.textStrong }}>
+        Your reports aren’t ready yet
+      </h1>
+      <p style={{ margin: 0, fontSize: 13.5, color: T.textSecondary, lineHeight: 1.65 }}>
+        {agency ?? 'Your agency'} hasn’t connected a website to your account
+        yet. As soon as they do, your AI search visibility will appear here.
+      </p>
+      <p style={{ margin: '16px 0 0', fontSize: 12.5, color: T.textMuted }}>
+        Nothing to do here — they’ll let you know when it’s live.
+      </p>
+    </PortalShell>
+  );
+}
+
+/** An agency staff member who somehow lands on the single-site dashboard. */
+function AgencyNoSite({
+  onGoToClients, onSignOut,
+}: { onGoToClients: () => void; onSignOut: () => void }) {
+  return (
+    <PortalShell agency={undefined} onSignOut={onSignOut}>
+      <h1 style={{ margin: '0 0 10px', fontSize: 19, color: T.textStrong }}>
+        No client site here
+      </h1>
+      <p style={{ margin: '0 0 20px', fontSize: 13.5, color: T.textSecondary, lineHeight: 1.65 }}>
+        Agency accounts add sites from the Clients screen, so each one lands in
+        the right client folder.
+      </p>
+      <button onClick={onGoToClients} style={{
+        padding: '11px 22px', fontSize: 14, fontWeight: 700,
+        background: T.green, color: 'var(--on-green)',
+        border: 'none', borderRadius: 9, cursor: 'pointer',
+      }}>
+        Go to my clients
+      </button>
+    </PortalShell>
+  );
+}
+
+/** Shared chrome for the two "nothing to show yet" screens. */
+function PortalShell({
+  agency, onSignOut, children,
+}: { agency?: string; onSignOut: () => void; children: React.ReactNode }) {
+  return (
+    <div style={{
+      minHeight: '100vh', display: 'flex', flexDirection: 'column',
+      background: T.bg, fontFamily: 'system-ui, sans-serif',
+    }}>
+      <ThemeStyles />
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        padding: '18px 28px', borderBottom: `1px solid ${T.border}`,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <BrandLogo size={26} />
+          <span style={{ fontSize: 13, fontWeight: 600, color: T.textStrong }}>
+            {agency ?? ''}
+          </span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <ThemeToggle />
+          <button onClick={onSignOut} style={{
+            padding: '5px 14px', fontSize: 12, background: 'transparent',
+            color: T.textMuted, border: `1px solid ${T.border}`,
+            borderRadius: 7, cursor: 'pointer',
+          }}>
+            Sign out
+          </button>
+        </div>
+      </div>
+      <div style={{
+        flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
+      }}>
+        <div style={{
+          maxWidth: 440, textAlign: 'center',
+          background: 'var(--shell-bg-elevated)', border: `1px solid ${T.border}`,
+          borderRadius: 16, padding: '38px 34px',
+        }}>
+          {children}
         </div>
       </div>
     </div>

@@ -589,3 +589,183 @@ async def test_client_viewer_is_refused_by_every_write_path(client, agency):
         "a read-only client viewer reached these write endpoints:\n  "
         + "\n  ".join(allowed)
     )
+
+
+# ---------------------------------------------------------------------------
+# Adding a client's website — the agency's primary onboarding action
+# ---------------------------------------------------------------------------
+# This flow did not exist at first: "Add client" created a folder and nothing
+# else, so an agency could not register a client site at all. The only path was
+# the personal signup form, which asks for "your website".
+
+@pytest.mark.asyncio
+async def test_agency_can_add_a_client_site_and_it_queues_a_crawl(client, agency):
+    from core.database.models import Client, CrawlJob, Website
+
+    async with async_session_factory() as s:
+        folder = Client(org_id=agency["org_id"], name="Ranil Group")
+        s.add(folder)
+        await s.commit()
+        folder_id = str(folder.id)
+
+    resp = await client.post(
+        "/api/v1/agency/websites",
+        headers=auth(agency["owner_token"]),
+        json={"url": f"ranil-{uuid.uuid4().hex[:6]}.{TEST_MARKER}.test",
+              "client_id": folder_id},
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["client_id"] == folder_id
+    assert body["crawl_job_id"], "no crawl was queued — the site would never analyse"
+    assert body["already_tracked"] is False
+
+    async with async_session_factory() as s:
+        site = await s.get(Website, uuid.UUID(body["website_id"]))
+        assert site.org_id == agency["org_id"]
+        assert site.client_id == uuid.UUID(folder_id)
+        job = await s.get(CrawlJob, uuid.UUID(body["crawl_job_id"]))
+        assert job is not None and job.org_id == agency["org_id"]
+
+
+@pytest.mark.asyncio
+async def test_adding_the_same_domain_twice_does_not_duplicate(client, agency):
+    """A double click must not create a second row or burn a second slot."""
+    domain = f"dupe-{uuid.uuid4().hex[:6]}.{TEST_MARKER}.test"
+    first = await client.post(
+        "/api/v1/agency/websites",
+        headers=auth(agency["owner_token"]), json={"url": domain},
+    )
+    second = await client.post(
+        "/api/v1/agency/websites",
+        headers=auth(agency["owner_token"]), json={"url": domain},
+    )
+    assert first.status_code == 201 and second.status_code == 201
+    assert second.json()["already_tracked"] is True
+    assert second.json()["website_id"] == first.json()["website_id"]
+    assert second.json()["crawl_job_id"] is None, "a duplicate add re-crawled"
+
+
+@pytest.mark.asyncio
+async def test_adding_a_site_respects_the_plan_cap(client, agency):
+    """Studio allows 10 client sites; the 11th must be refused.
+
+    The org stays on an AGENCY plan throughout — downgrading it to `starter`
+    would trip the feature gate first and return `upgrade_required`, which
+    proves nothing about the cap.
+    """
+    from core.database.models import Website
+
+    await _set_tier(agency["org_id"], "agency_studio")   # 10 sites
+    async with async_session_factory() as s:
+        for n in range(8):   # fixture already has 2
+            s.add(Website(
+                domain=f"fill{n}-{uuid.uuid4().hex[:6]}.{TEST_MARKER}.test",
+                root_url="https://fill.example", org_id=agency["org_id"],
+            ))
+        await s.commit()
+
+    resp = await client.post(
+        "/api/v1/agency/websites",
+        headers=auth(agency["owner_token"]),
+        json={"url": f"over-{uuid.uuid4().hex[:6]}.{TEST_MARKER}.test"},
+    )
+    assert resp.status_code == 403, resp.text
+    detail = resp.json()["detail"]
+    assert detail["error"] == "site_limit_reached"
+    assert detail["limit"] == 10
+
+
+@pytest.mark.asyncio
+async def test_archiving_a_client_frees_a_slot_for_a_new_site(client, agency):
+    """The promise the Clients screen makes, end to end."""
+    from core.database.models import Client, Website
+
+    await _set_tier(agency["org_id"], "agency_studio")
+    async with async_session_factory() as s:
+        folder = Client(org_id=agency["org_id"], name="Leaving Co")
+        s.add(folder)
+        await s.flush()
+        for n in range(8):
+            s.add(Website(
+                domain=f"pack{n}-{uuid.uuid4().hex[:6]}.{TEST_MARKER}.test",
+                root_url="https://pack.example", org_id=agency["org_id"],
+                client_id=folder.id,
+            ))
+        await s.commit()
+        folder_id = str(folder.id)
+
+    blocked = await client.post(
+        "/api/v1/agency/websites", headers=auth(agency["owner_token"]),
+        json={"url": f"new-{uuid.uuid4().hex[:6]}.{TEST_MARKER}.test"},
+    )
+    assert blocked.status_code == 403
+
+    archived = await client.post(
+        f"/api/v1/agency/clients/{folder_id}/archive",
+        headers=auth(agency["owner_token"]),
+    )
+    assert archived.status_code == 200, archived.text
+
+    allowed = await client.post(
+        "/api/v1/agency/websites", headers=auth(agency["owner_token"]),
+        json={"url": f"new-{uuid.uuid4().hex[:6]}.{TEST_MARKER}.test"},
+    )
+    assert allowed.status_code == 201, (
+        "archiving a client did not free a slot — the Clients screen says it does"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_strategist_cannot_add_client_sites(client, agency):
+    """Adding a site spends crawl + LLM budget, so it needs manage_sites."""
+    resp = await client.post(
+        "/api/v1/agency/websites",
+        headers=auth(agency["staff_token"]),
+        json={"url": f"nope-{uuid.uuid4().hex[:6]}.{TEST_MARKER}.test"},
+    )
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["error"] == "insufficient_role"
+
+
+@pytest.mark.asyncio
+async def test_cannot_add_a_site_to_another_orgs_client(client, agency, tenants):
+    from core.database.models import Client
+
+    async with async_session_factory() as s:
+        foreign = Client(org_id=tenants["a"]["org_id"], name="Someone else's client")
+        s.add(foreign)
+        await s.commit()
+        foreign_id = str(foreign.id)
+
+    resp = await client.post(
+        "/api/v1/agency/websites",
+        headers=auth(agency["owner_token"]),
+        json={"url": f"x-{uuid.uuid4().hex[:6]}.{TEST_MARKER}.test",
+              "client_id": foreign_id},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["error"] == "not_found"
+
+
+@pytest.mark.asyncio
+async def test_cannot_add_a_site_to_an_archived_client(client, agency):
+    """Their sites would not count toward the cap, so this would be a free slot."""
+    from core.database.models import Client
+    from datetime import datetime, timezone
+
+    async with async_session_factory() as s:
+        folder = Client(org_id=agency["org_id"], name="Gone Away",
+                        archived_at=datetime.now(timezone.utc))
+        s.add(folder)
+        await s.commit()
+        folder_id = str(folder.id)
+
+    resp = await client.post(
+        "/api/v1/agency/websites",
+        headers=auth(agency["owner_token"]),
+        json={"url": f"arch-{uuid.uuid4().hex[:6]}.{TEST_MARKER}.test",
+              "client_id": folder_id},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["error"] == "client_archived"

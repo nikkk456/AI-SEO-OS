@@ -208,3 +208,91 @@ async def list_clients(
         }
         for c in clients
     ]
+
+
+# ---------------------------------------------------------------------------
+# Adding a client's website — the agency's primary onboarding action
+# ---------------------------------------------------------------------------
+
+async def add_client_website(
+    db: AsyncSession,
+    org,
+    *,
+    url: str,
+    client_id: uuid.UUID | None = None,
+    added_by_user_id: uuid.UUID | None = None,
+    is_pitch: bool = False,
+):
+    """Register a website for this organization and queue its first crawl.
+
+    This is how an agency onboards a client. It exists because the only other
+    way to add a site was the personal signup form — which asks the person in
+    front of it to enter "your website", the wrong question entirely when an
+    agency is adding a CLIENT's site, and a question their client should never
+    be asked at all.
+
+    Returns (website, crawl_job, already_existed). Re-adding a domain the org
+    already tracks returns the existing row rather than erroring, so a double
+    click does not create a duplicate or consume a second slot.
+
+    Does NOT commit — the caller owns the transaction. It also does not
+    dispatch the Celery task: that must happen only after the commit succeeds,
+    or a worker can pick the job up before the row it needs is visible.
+    """
+    from core.database.models import CrawlJob, CrawlStatus
+    from core.utils.urls import resolve_canonical_root
+    from modules.billing.entitlements import website_limit_for_tier, org_tier
+
+    root_url, domain = await resolve_canonical_root(url)
+    if not domain:
+        raise ClientError("invalid_url", "That doesn't look like a website address.")
+
+    if client_id is not None:
+        client = await get_client(db, org.id, client_id)
+        if client.archived_at is not None:
+            raise ClientError(
+                "client_archived",
+                f"{client.name} is archived. Restore them before adding a site.",
+            )
+
+    existing = (await db.execute(
+        select(Website).where(Website.org_id == org.id, Website.domain == domain)
+    )).scalar_one_or_none()
+    if existing is not None:
+        # Adopt it into the folder if it was sitting loose, then hand it back.
+        if client_id is not None and existing.client_id is None:
+            existing.client_id = client_id
+            await db.flush()
+        return existing, None, True
+
+    tier = org_tier(org)
+    cap = website_limit_for_tier(tier)
+    if not is_pitch:
+        used = await live_site_count(db, org.id)
+        if used >= cap:
+            raise ClientError(
+                "site_limit_reached",
+                f"Your plan includes {cap} client site{'s' if cap != 1 else ''}. "
+                "Upgrade, or archive a client you no longer work with.",
+                limit=cap, used=used, current_tier=tier,
+            )
+
+    website = Website(
+        domain=domain, root_url=root_url, org_id=org.id,
+        client_id=client_id, user_id=added_by_user_id, is_pitch=is_pitch,
+    )
+    db.add(website)
+    await db.flush()
+
+    crawl_job = CrawlJob(
+        website_id=website.id, org_id=org.id,
+        status=CrawlStatus.PENDING, trigger="initial",
+    )
+    db.add(crawl_job)
+    await db.flush()
+
+    logger.info(
+        "Client website added", org_id=str(org.id), website_id=str(website.id),
+        domain=domain, client_id=str(client_id) if client_id else None,
+    )
+    return website, crawl_job, False

@@ -536,6 +536,55 @@ count drops to 2/25; invites a client viewer; the client lands on the read-only
 dashboard, sees no other client's domain, no Re-crawl, no Upgrade, no agency
 tabs, and `/agency` redirects them away.
 
+#### Phase 5 follow-up — the flow I missed entirely
+
+Reported by the user, and the failure was not an edge case but **the main
+path**. They added a client called "https://ranilgroup.com/", nothing crawled,
+nothing appeared in the Portfolio — then their client logged in and was shown
+**"Analyse your website"**, the personal signup form.
+
+Two holes, both mine:
+
+1. **There was no way to add a client's website.** "Add client" created a
+   FOLDER and nothing else. The only site-creating endpoint in the product was
+   the personal `/submit` onboarding form; the agency API had only
+   `PATCH /websites/{id}/client`, which *moves an existing site*. So the agency
+   could create folders forever and never register a single site. The user's
+   folder was correctly named after a URL because the form gave them nowhere
+   else to put it.
+2. **A client viewer with no site fell through to the onboarding form.** The
+   agency's customer was asked to enter a URL and run their own analysis — the
+   work the agency is paid for, and an immediate giveaway that this is a
+   resold generic tool.
+
+Fixed:
+
+- `POST /api/v1/agency/websites` — the agency's onboarding action. Resolves the
+  canonical host, enforces the site cap, creates the site in the client folder,
+  queues the crawl, and dispatches it **after** the commit (a worker can start
+  instantly and must not race the transaction). Re-adding a domain returns the
+  existing row rather than duplicating or burning a second slot.
+- "Add client" now asks for **name + their website**, and starts the crawl
+  immediately. Each client row also gets an "add a website" control for second
+  and subsequent sites.
+- `resolve_canonical_root` moved out of `auth.py` into `core/utils/urls.py`:
+  two callers normalising domains differently is how a site gets crawled twice
+  under www and non-www.
+- Client viewers with no site get "Your reports aren't ready yet"; agency staff
+  landing on the single-site dashboard get "No client site here" with a link to
+  Clients. Neither ever sees the personal onboarding form.
+- The client list now refreshes after changes — a newly added client was
+  missing from the invite dialog until a page reload.
+
+**Test suite: 93 passing** (+7 covering add-site, duplicate adds, the cap, role
+enforcement, cross-org folders, archived folders, and archiving freeing a slot
+end to end).
+
+**Verified in a browser:** adding a client with a URL queues a real crawl, the
+site appears in the Portfolio under that client's name, and a client whose
+folder has no site sees a plain "reports aren't ready" message instead of the
+onboarding form.
+
 ---
 
 **Also fixed:** native `<select>` options rendered white-on-white in dark mode.
