@@ -447,6 +447,53 @@ and the read-only client portal are Phase 5. `client_viewer` already works
 end-to-end at the API and access layers (scoped by `_visible_website_predicate`
 and `_client_scope`), so Phase 5 is largely UI plus the archive flow.
 
+#### Phase 4 follow-up — multi-org membership
+
+Inviting an EXISTING customer surfaced a gap the plan had flagged but not
+closed. Phase 1 wrote that `primary_org()` returns one org "so that when
+multi-org membership arrives, the change is confined to this function". It
+arrived the moment invitations shipped: a customer invited into an agency
+belongs to two organizations, and `primary_org()` always returned the **oldest**
+— their personal one. They were silently dropped back onto their own dashboard
+with no way to reach the agency.
+
+Fixed properly rather than special-cased:
+
+- `/me` and `/login` return `orgs[]`, every membership with its role.
+- `/me` resolves the active org from the token's `org` claim (verified against
+  the caller's own memberships) instead of by creation order.
+- New `POST /auth/switch-org` re-checks membership and issues a token for the
+  chosen org — naming an org is not the same as being allowed into it (404).
+- `OrgSwitcher` in the sidebar of BOTH shells, rendering only for people in more
+  than one workspace. `AuthContext.switchOrg()` adopts the new token, because
+  writing localStorage alone leaves route guards disagreeing with the server
+  (the same trap as the invite-accept bug).
+
+**A second bug fell out of this.** `set_plan` mirrored the org's plan onto every
+member's `users` row. `users` has room for exactly one plan, so an AGENCY plan
+change overwrote each member's personal account tier — invite a Starter customer
+into a Network agency and their own account silently became Network everywhere
+`effective_tier(user)` is still read (the worker does). The mirror is now
+restricted to `kind == personal`; for an agency there is nothing meaningful to
+mirror, since Phase 2 made the org the source of truth.
+
+**Two test invariants were wrong, not the code.** "Every user has exactly one
+membership" and "user and org billing state always agree" were both true before
+invitations existed. They now assert *at least one* membership, and agreement
+for personal orgs only — each with a comment explaining why the weaker form is
+the correct one.
+
+**Also fixed:** native `<select>` options rendered white-on-white in dark mode.
+A select's dropdown is drawn by the OS, so an inline background never reaches
+its options; they must be styled in global CSS. The first attempt used the
+existing translucent green token for `:checked`, which composites against the
+OS's white menu and reproduced the same invisible text — the colours are now
+opaque, with a light-theme pair alongside.
+
+**Verified in a browser:** an account in two workspaces sees the switcher, moves
+from its personal dashboard to the agency portfolio, and sees the client sites;
+option colours computed as dark-on-white-text in both states.
+
 ---
 
 ## 0. How to read this document

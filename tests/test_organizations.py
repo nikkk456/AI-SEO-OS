@@ -170,25 +170,28 @@ async def test_agency_cannot_reach_an_unrelated_tenant(client, tenants, agency):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_every_real_user_has_exactly_one_org_membership():
+async def test_every_real_user_belongs_to_at_least_one_org():
     """The backfill's post-condition, asserted against the live database.
 
-    A user with no membership silently loses access to everything once the
-    legacy `user_id` arm is removed in Migration C, so this must hold now.
+    A user with NO membership silently loses access to everything once the
+    legacy `user_id` arm is removed in Migration C.
+
+    This originally asserted *exactly* one, which was true before invitations
+    existed. It is not any more: a customer invited into an agency legitimately
+    belongs to two — their own account and the agency. Zero is still a bug.
     """
     async with async_session_factory() as s:
         users = (await s.execute(select(User.id, User.email))).all()
-        missing = []
+        orphans = []
         for user_id, email in users:
             n = len((await s.execute(
                 select(OrgMember.id).where(OrgMember.user_id == user_id)
             )).all())
-            if n != 1:
-                missing.append(f"{email}: {n} memberships")
+            if n == 0:
+                orphans.append(email)
 
-    assert not missing, (
-        "These users do not have exactly one organization membership:\n  "
-        + "\n  ".join(missing)
+    assert not orphans, (
+        "These users belong to no organization at all:\n  " + "\n  ".join(orphans)
     )
 
 
@@ -208,11 +211,17 @@ async def test_no_website_is_orphaned_from_an_org():
 
 
 @pytest.mark.asyncio
-async def test_org_and_user_billing_state_agree():
-    """The dual-write invariant.
+async def test_personal_org_and_user_billing_state_agree():
+    """The dual-write invariant, scoped to PERSONAL orgs.
 
     While both copies exist they must say the same thing, or `entitlements`
     gives a different answer depending on which one the caller read.
+
+    Only personal orgs are checked, and `set_plan` only mirrors those. `users`
+    has room for exactly one plan, so mirroring an AGENCY's plan onto its
+    members would overwrite each member's own account tier — invite a Starter
+    customer into a Network agency and their personal account silently becomes
+    Network wherever `effective_tier(user)` is still read.
     """
     async with async_session_factory() as s:
         rows = (await s.execute(
@@ -222,6 +231,7 @@ async def test_org_and_user_billing_state_agree():
             )
             .join(OrgMember, OrgMember.user_id == User.id)
             .join(Organization, Organization.id == OrgMember.org_id)
+            .where(Organization.kind == "personal")
         )).all()
 
     drift = [
@@ -306,3 +316,107 @@ async def test_unknown_website_id_is_404_not_500(client, tenants):
         headers={"Authorization": f"Bearer {tenants['a']['token']}"},
     )
     assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Multi-org membership
+# ---------------------------------------------------------------------------
+# A person can belong to more than one organization: their own account plus any
+# agency that invited them. Before this was handled they were silently dropped
+# into whichever org was OLDEST — a customer invited into an agency always
+# landed back on their personal dashboard with no way to reach the agency.
+
+@pytest.mark.asyncio
+async def test_me_lists_every_org_the_user_belongs_to(client, tenants, agency):
+    """Join tenant A's owner to the agency, then check /me reports both."""
+    from core.database.models import OrgMember, ROLE_STRATEGIST
+
+    async with async_session_factory() as s:
+        s.add(OrgMember(
+            org_id=agency["org_id"], user_id=tenants["a"]["user_id"],
+            role=ROLE_STRATEGIST, status="active",
+        ))
+        await s.commit()
+
+    resp = await client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {tenants['a']['token']}"},
+    )
+    assert resp.status_code == 200, resp.text
+    names = {o["name"] for o in resp.json()["orgs"]}
+    assert "Brightwave Digital" in names
+    assert len(names) == 2
+
+
+@pytest.mark.asyncio
+async def test_me_honours_the_org_named_by_the_token(client, tenants, agency):
+    """The active org follows the token, not creation order.
+
+    Without this the session always reverted to the oldest org, so switching
+    workspace could never stick.
+    """
+    from core.database.models import OrgMember, ROLE_STRATEGIST
+
+    async with async_session_factory() as s:
+        s.add(OrgMember(
+            org_id=agency["org_id"], user_id=tenants["a"]["user_id"],
+            role=ROLE_STRATEGIST, status="active",
+        ))
+        await s.commit()
+
+    agency_token = make_token(tenants["a"]["user_id"], agency["org_id"])
+    resp = await client.get(
+        "/api/v1/auth/me", headers={"Authorization": f"Bearer {agency_token}"}
+    )
+    body = resp.json()
+    assert body["org"]["id"] == str(agency["org_id"])
+    assert body["org"]["role"] == "strategist"
+    # …and it shows that org's sites, not the personal one's.
+    assert {w["id"] for w in body["websites"]} == {
+        str(i) for i in agency["website_ids"]
+    }
+
+
+@pytest.mark.asyncio
+async def test_switch_org_issues_a_token_for_the_new_org(client, tenants, agency):
+    from core.database.models import OrgMember, ROLE_STRATEGIST
+
+    async with async_session_factory() as s:
+        s.add(OrgMember(
+            org_id=agency["org_id"], user_id=tenants["a"]["user_id"],
+            role=ROLE_STRATEGIST, status="active",
+        ))
+        await s.commit()
+
+    resp = await client.post(
+        "/api/v1/auth/switch-org",
+        headers={"Authorization": f"Bearer {tenants['a']['token']}"},
+        json={"org_id": str(agency["org_id"])},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["org"]["id"] == str(agency["org_id"])
+
+    # The returned token must actually act in the new org.
+    follow_up = await client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {resp.json()['token']}"},
+    )
+    assert follow_up.json()["org"]["id"] == str(agency["org_id"])
+
+
+@pytest.mark.asyncio
+async def test_cannot_switch_into_an_org_you_do_not_belong_to(client, tenants, agency):
+    """Naming an org is not the same as being allowed into it."""
+    resp = await client.post(
+        "/api/v1/auth/switch-org",
+        headers={"Authorization": f"Bearer {tenants['a']['token']}"},
+        json={"org_id": str(agency["org_id"])},
+    )
+    assert resp.status_code == 404
+
+    # And the session is unchanged.
+    me = await client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {tenants['a']['token']}"},
+    )
+    assert me.json()["org"]["id"] == str(tenants["a"]["org_id"])

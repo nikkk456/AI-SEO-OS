@@ -27,6 +27,7 @@ import { planByTier } from '../lib/plans';
 import { PortfolioTable } from '../components/agency/PortfolioTable';
 import { AttentionFeed } from '../components/agency/AttentionFeed';
 import { TeamTab } from '../components/agency/TeamTab';
+import { OrgSwitcher } from '../components/agency/OrgSwitcher';
 
 /** Public plan name for the sidebar badge (falls back to the raw id). */
 function planLabel(tier: string | null | undefined): string {
@@ -94,6 +95,9 @@ export default function AgencyPage() {
       breadcrumb={[{ label: org?.name || 'Agency' }, { label: TAB_TITLES[activeTab] }]}
       topbarRight={<ThemeToggle />}
       footer={
+        <>
+        {/* Only renders when the person belongs to more than one workspace. */}
+        <OrgSwitcher />
         <SidebarAccountMenu
           companyName={org?.name || currentUser?.company_name || 'Agency'}
           planLabel={planLabel(org?.plan_tier)}
@@ -102,6 +106,7 @@ export default function AgencyPage() {
           contactHref="/contact"
           onSignOut={handleLogout}
         />
+        </>
       }
       loading={loading}
       loadingMessage="Loading your client portfolio…"

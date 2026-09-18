@@ -502,7 +502,30 @@ async def register_free(body: RegisterFreeRequest, db: AsyncSession = Depends(ge
     }
 
 
-async def _session_payload(db: AsyncSession, user: User) -> dict:
+def _claimed_org(
+    creds: HTTPAuthorizationCredentials | None,
+) -> uuid.UUID | None:
+    """The `org` claim on the bearer token, if present and well-formed.
+
+    Safe to trust as a *preference* only: `_session_payload` looks it up among
+    the caller's own memberships, so a claim naming somebody else's org simply
+    finds no match and falls back.
+    """
+    if not creds:
+        return None
+    try:
+        payload = jwt.decode(
+            creds.credentials, settings.jwt_secret, algorithms=[_ALGORITHM]
+        )
+        raw = payload.get("org")
+        return uuid.UUID(raw) if raw else None
+    except (JWTError, ValueError, TypeError):
+        return None
+
+
+async def _session_payload(
+    db: AsyncSession, user: User, active_org_id: uuid.UUID | None = None
+) -> dict:
     """The org + websites block shared by /login and /me.
 
     `website_id` is DEPRECATED but still returned: the previous frontend reads
@@ -512,7 +535,22 @@ async def _session_payload(db: AsyncSession, user: User) -> dict:
     whose frontend reads `websites` instead. Removed once the FE no longer
     references it. See AGENCY_MODE_BUILD_PLAN.md §13.
     """
-    org = await org_store.ensure_personal_org(db, user)
+    memberships = await org_store.list_orgs(db, user.id)
+    if not memberships:
+        await org_store.ensure_personal_org(db, user)
+        memberships = await org_store.list_orgs(db, user.id)
+
+    # A person can belong to several organizations (their own, plus any agency
+    # that invited them). `active_org_id` is the one the session is acting in —
+    # it comes from the token claim, which access.py has already verified is a
+    # real membership. Without it we fall back to the oldest, which is the
+    # personal org for anyone who was a customer before being invited.
+    org, role = memberships[0]
+    if active_org_id is not None:
+        for candidate, candidate_role in memberships:
+            if candidate.id == active_org_id:
+                org, role = candidate, candidate_role
+                break
     member = await org_store.membership(db, org.id, user.id)
 
     rows = (
@@ -540,7 +578,7 @@ async def _session_payload(db: AsyncSession, user: User) -> dict:
             "kind": org.kind,
             "plan_tier": org.plan_tier,
             "subscription_status": org.subscription_status,
-            "role": member.role if member else None,
+            "role": member.role if member else role,
             "branding": {
                 "enabled": org.brand_enabled,
                 "name": org.brand_name,
@@ -549,6 +587,15 @@ async def _session_payload(db: AsyncSession, user: User) -> dict:
             },
         },
         "websites": websites,
+        # Every organization this person can act in, so the UI can offer a
+        # switcher. One entry for an ordinary customer.
+        "orgs": [
+            {
+                "id": str(o.id), "name": o.name, "slug": o.slug,
+                "kind": o.kind, "role": r,
+            }
+            for o, r in memberships
+        ],
         # DEPRECATED — see docstring.
         "website_id": websites[0]["id"] if websites else None,
     }
@@ -581,6 +628,7 @@ async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)) -> dict:
 
 @router.get("/me")
 async def me(
+    creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -590,7 +638,10 @@ async def me(
     raised the moment an account had two — the single-site assumption that
     agency mode removes.
     """
-    session = await _session_payload(db, current_user)
+    # Act in the org the token names. Without this, a person who belongs to
+    # both their own account and an agency would always be dropped back into
+    # whichever org is oldest, no matter which one they were working in.
+    session = await _session_payload(db, current_user, _claimed_org(creds))
     await db.commit()  # ensure_personal_org may have created a missing org
 
     return {
@@ -666,4 +717,44 @@ async def accept_invite(
             "plan_tier": user.plan_tier,
         },
         "org": {"id": str(org.id), "name": org.name, "role": member.role},
+    }
+
+
+class SwitchOrgRequest(BaseModel):
+    org_id: uuid.UUID
+
+
+@router.post("/switch-org")
+async def switch_org(
+    body: SwitchOrgRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Move this session into another organization the user belongs to.
+
+    Needed because a person can be in more than one: their own account plus any
+    agency that invited them. Membership is re-checked here — the request only
+    names an org, it does not grant access to it — so asking for one you are not
+    in returns 404 rather than switching.
+    """
+    membership = await org_store.membership(db, body.org_id, current_user.id)
+    if membership is None:
+        raise HTTPException(status_code=404, detail="You are not a member of that organization")
+
+    session = await _session_payload(db, current_user, body.org_id)
+    await db.commit()
+
+    logger.info("Session switched organization",
+                user_id=str(current_user.id), org_id=str(body.org_id))
+
+    return {
+        "token": _make_token(str(current_user.id), str(body.org_id)),
+        "user": {
+            "id": str(current_user.id),
+            "email": current_user.email,
+            "company_name": current_user.company_name,
+            "subscription_status": current_user.subscription_status,
+            "plan_tier": current_user.plan_tier,
+        },
+        **session,
     }

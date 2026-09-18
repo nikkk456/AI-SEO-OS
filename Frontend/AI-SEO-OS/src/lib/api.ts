@@ -97,6 +97,7 @@ export interface AuthResponse {
   /** Present on /login. Absent on /register, where the org exists but the
    *  response predates the session payload. */
   org?: Org;
+  orgs?: OrgSummary[];
   websites?: OrgWebsite[];
   website_id: string | null;
   crawl_job_id?: string;
@@ -142,7 +143,10 @@ export type OrgRole = 'owner' | 'admin' | 'strategist' | 'client_viewer';
 
 export interface MeResponse {
   user: AuthUser;
+  /** The organization this session is currently acting in. */
   org: Org;
+  /** Every organization the user belongs to — drives the switcher. */
+  orgs?: OrgSummary[];
   websites: OrgWebsite[];
   /**
    * @deprecated Use `websites`. Still returned for one release so the previous
@@ -2262,5 +2266,31 @@ export async function acceptInvite(
     body: JSON.stringify({ token, password: password ?? null }),
   });
   if (!res.ok) throw await agencyError(res, 'Could not accept the invitation');
+  return res.json();
+}
+
+/** An organization this user belongs to (own account, plus any agency). */
+export interface OrgSummary {
+  id: string;
+  name: string;
+  slug: string;
+  kind: 'personal' | 'agency';
+  role: OrgRole;
+}
+
+/**
+ * Move the session into another organization the user belongs to.
+ * Returns a NEW token carrying that org — the caller must adopt it (see
+ * AuthContext.applySession) or the next request reverts to the previous org.
+ */
+export async function switchOrg(orgId: string): Promise<{
+  token: string; user: AuthUser; org: Org; websites: OrgWebsite[]; orgs: OrgSummary[];
+}> {
+  const res = await fetch(`${AUTH_BASE}/switch-org`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ org_id: orgId }),
+  });
+  if (!res.ok) throw new Error('Could not switch organization');
   return res.json();
 }

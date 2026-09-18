@@ -1,6 +1,11 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
-import type { AuthUser, PlanTier, BillingPeriod, Org, OrgWebsite } from '../lib/api';
-import { getMe, getToken, registerUser, registerFree, loginUser } from '../lib/api';
+import type {
+  AuthUser, PlanTier, BillingPeriod, Org, OrgSummary, OrgWebsite,
+} from '../lib/api';
+import {
+  getMe, getToken, registerUser, registerFree, loginUser,
+  switchOrg as switchOrgApi,
+} from '../lib/api';
 
 interface RegisterPayload {
   company_name: string;
@@ -43,6 +48,13 @@ interface AuthContextValue {
   org: Org | null;
   /** Every website in that org. Single-site accounts have exactly one. */
   websites: OrgWebsite[];
+  /**
+   * Every organization this person belongs to. Usually one; more when a
+   * customer has also been invited into an agency.
+   */
+  orgs: OrgSummary[];
+  /** Move the session into another organization and re-point the whole app. */
+  switchOrg: (orgId: string) => Promise<void>;
   authChecking: boolean;
   authView: 'login' | 'register';
   setAuthView: (v: 'login' | 'register') => void;
@@ -70,6 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [org, setOrg] = useState<Org | null>(null);
   const [websites, setWebsites] = useState<OrgWebsite[]>([]);
+  const [orgs, setOrgs] = useState<OrgSummary[]>([]);
   const [authChecking, setAuthChecking] = useState(true);
   const [authView, setAuthView] = useState<'login' | 'register'>('login');
   const [authLoading, setAuthLoading] = useState(false);
@@ -79,10 +92,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const storedToken = getToken();
     if (!storedToken) { setAuthChecking(false); return; }
     getMe()
-      .then(({ user, org: o, websites: ws }) => {
+      .then(({ user, org: o, websites: ws, orgs: all }) => {
         setCurrentUser(user);
         setOrg(o ?? null);
         setWebsites(ws ?? []);
+        setOrgs(all ?? []);
         setAuthChecking(false);
       })
       .catch(() => {
@@ -138,6 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setCurrentUser(res.user);
       if (res.org) setOrg(res.org);
       if (res.websites) setWebsites(res.websites);
+      if (res.orgs) setOrgs(res.orgs);
       return res;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Login failed';
@@ -154,6 +169,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setCurrentUser(null);
     setOrg(null);
     setWebsites([]);
+    setOrgs([]);
+  };
+
+  /**
+   * The server issues a NEW token carrying the chosen org; adopting it here is
+   * what makes the rest of the app follow. Writing localStorage alone would
+   * leave `token` state stale and the route guards would disagree with the
+   * server about which workspace you are in.
+   */
+  const switchOrgAndAdopt = async (orgId: string): Promise<void> => {
+    const res = await switchOrgApi(orgId);
+    localStorage.setItem('aiseo_token', res.token);
+    setToken(res.token);
+    setCurrentUser(res.user);
+    setOrg(res.org);
+    setWebsites(res.websites ?? []);
+    setOrgs(res.orgs ?? []);
   };
 
   const applySession = async (newToken: string, user: AuthUser): Promise<void> => {
@@ -167,6 +199,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setCurrentUser(me.user);
       setOrg(me.org ?? null);
       setWebsites(me.websites ?? []);
+      setOrgs(me.orgs ?? []);
     } catch {
       /* the token is already set; the destination screen will retry */
     }
@@ -175,10 +208,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Re-fetch the current user (e.g. after payment flips subscription_status to active).
   const refreshUser = async (): Promise<AuthUser | null> => {
     try {
-      const { user, org: o, websites: ws } = await getMe();
+      const { user, org: o, websites: ws, orgs: all } = await getMe();
       setCurrentUser(user);
       setOrg(o ?? null);
       setWebsites(ws ?? []);
+      setOrgs(all ?? []);
       return user;
     } catch {
       return null;
@@ -187,7 +221,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      token, currentUser, org, websites, authChecking,
+      token, currentUser, org, websites, orgs, authChecking,
+      switchOrg: switchOrgAndAdopt,
       authView, setAuthView,
       authLoading, authError, setAuthError,
       handleRegister, handleRegisterFree, handleLogin, handleLogout, refreshUser,

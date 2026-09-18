@@ -62,6 +62,43 @@ export const shellTheme = {
  */
 export const SHELL_CSS = `
 /* ============================================================
+   Native form controls
+   ------------------------------------------------------------
+   A select's dropdown list is drawn by the OS, not the page, so an inline
+   background on the select does NOT reach its option elements. On Windows/Chrome
+   that left white-on-white text in dark mode — the options inherited the
+   light system menu background while the page supplied a light text colour.
+   Styling the options explicitly is the only thing that fixes it, and it has
+   to be global CSS because inline styles cannot target a child element.
+   ============================================================ */
+select option,
+select optgroup {
+  background-color: var(--shell-bg-elevated, #111111);
+  color: var(--shell-text-primary, #ffffff);
+}
+/* Some Chrome builds ignore the rule above for the highlighted row unless the
+   checked state is set too.
+   These colours are deliberately OPAQUE. A translucent tint composites against
+   whatever the OS draws behind the menu — which is white — so a low-alpha green
+   would land near-white and reproduce the very white-on-white bug this block
+   exists to fix. */
+select option:checked,
+select option:hover {
+  background-color: #123d2b;
+  color: #ffffff;
+}
+:root[data-theme="light"] select option,
+:root[data-theme="light"] select optgroup {
+  background-color: #ffffff;
+  color: #0b1220;
+}
+:root[data-theme="light"] select option:checked,
+:root[data-theme="light"] select option:hover {
+  background-color: #d8f5e6;
+  color: #0b1220;
+}
+
+/* ============================================================
    Theme tokens
    ============================================================ */
 

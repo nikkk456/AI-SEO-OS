@@ -56,6 +56,7 @@ import { BrandWordmark } from '../components/BrandWordmark';
 import { NotifyMeButton } from '../components/NotifyMeButton';
 import { LogoLoader } from '../components/LogoLoader';
 import { SiteSwitcher } from '../components/agency/SiteSwitcher';
+import { OrgSwitcher } from '../components/agency/OrgSwitcher';
 import { LogoMark } from '../components/LogoMark';
 import { UpgradePlanModal } from '../components/dashboard/UpgradePlanModal';
 import { PremiumBlur } from '../components/dashboard/PremiumBlur';
@@ -1581,14 +1582,20 @@ export default function DashboardPage() {
   const planActive = currentUser?.subscription_status === 'active';
 
   const footer = (
-    <SidebarAccountMenu
-      companyName={currentUser?.company_name ?? 'Account'}
-      planLabel={planLabel}
-      planActive={planActive}
-      onUpgrade={() => setShowUpgrade(true)}
-      contactHref="/contact"
-      onSignOut={handleLogoutClick}
-    />
+    <>
+      {/* Renders only for people in more than one workspace — e.g. a customer
+          who was also invited into an agency. Without it they land in whichever
+          org is oldest and have no way to reach the other. */}
+      <OrgSwitcher />
+      <SidebarAccountMenu
+        companyName={currentUser?.company_name ?? 'Account'}
+        planLabel={planLabel}
+        planActive={planActive}
+        onUpgrade={() => setShowUpgrade(true)}
+        contactHref="/contact"
+        onSignOut={handleLogoutClick}
+      />
+    </>
   );
 
   // In agency context the first crumb goes back to the portfolio, so a

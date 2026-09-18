@@ -140,6 +140,21 @@ async def primary_org(db: AsyncSession, user_id: uuid.UUID) -> Organization | No
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
+async def list_orgs(db: AsyncSession, user_id: uuid.UUID) -> list[tuple]:
+    """Every organization this user belongs to, with their role in each.
+
+    A person can legitimately be in several: their own personal org plus any
+    agency that invited them. Returned oldest-first so the ordering is stable.
+    """
+    stmt = (
+        select(Organization, OrgMember.role)
+        .join(OrgMember, OrgMember.org_id == Organization.id)
+        .where(OrgMember.user_id == user_id, OrgMember.status == "active")
+        .order_by(Organization.created_at)
+    )
+    return list((await db.execute(stmt)).all())
+
+
 async def membership(
     db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID
 ) -> OrgMember | None:
@@ -227,22 +242,31 @@ async def set_plan(
         org.subscription_status = subscription_status
 
     # --- transitional mirror, removed in Migration C ---------------------
-    owner_ids = (
-        await db.execute(
-            select(OrgMember.user_id).where(
-                OrgMember.org_id == org.id, OrgMember.status == "active"
+    # ONLY for a personal org. A person can belong to several organizations —
+    # their own account plus any agency that invited them — and `users` has
+    # room for exactly one plan. Mirroring an agency's plan onto its members
+    # would overwrite each member's personal account tier: invite a Starter
+    # customer into a Network agency and their own account silently becomes
+    # Network everywhere `effective_tier(user)` is still read (the worker does).
+    # The organization is the source of truth; for an agency there is nothing
+    # meaningful to mirror.
+    if org.kind == KIND_PERSONAL:
+        member_ids = (
+            await db.execute(
+                select(OrgMember.user_id).where(
+                    OrgMember.org_id == org.id, OrgMember.status == "active"
+                )
             )
-        )
-    ).scalars().all()
-    if owner_ids:
-        users = (
-            await db.execute(select(User).where(User.id.in_(owner_ids)))
         ).scalars().all()
-        for u in users:
-            if plan_tier is not None:
-                u.plan_tier = plan_tier
-            if subscription_status is not None:
-                u.subscription_status = subscription_status
+        if member_ids:
+            users = (
+                await db.execute(select(User).where(User.id.in_(member_ids)))
+            ).scalars().all()
+            for u in users:
+                if plan_tier is not None:
+                    u.plan_tier = plan_tier
+                if subscription_status is not None:
+                    u.subscription_status = subscription_status
     # ---------------------------------------------------------------------
 
     await db.flush()
