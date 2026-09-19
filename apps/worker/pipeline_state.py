@@ -234,7 +234,23 @@ def chain_stage(engine, website_id: str, next_stage: str) -> None:
     won't hang waiting on stages that will never run)."""
     from modules.billing.entitlements import tier_rank
 
+    from modules.billing.entitlements import TIER_RANK
+
     tier = _website_effective_tier(website_id)
+
+    # An unknown tier silently resolves to rank 0 — i.e. "free" — and quietly
+    # skips every paid stage. That is exactly how a stale worker process (one
+    # started before a new tier was added to TIER_RANK) degraded every agency
+    # client to a free-tier analysis with no error anywhere. Fail LOUD instead:
+    # the pipeline still proceeds on the safe side, but the cause is in the log
+    # rather than invisible.
+    if tier not in TIER_RANK:
+        logger.error(
+            "UNKNOWN TIER — treating as free. This usually means the worker is "
+            "running older code than the database (restart the worker).",
+            website_id=website_id, tier=tier, known_tiers=sorted(TIER_RANK),
+        )
+
     required = STAGE_MIN_TIER.get(next_stage, "free")
     if tier_rank(tier) >= tier_rank(required):
         trigger_stage(engine, website_id, next_stage)

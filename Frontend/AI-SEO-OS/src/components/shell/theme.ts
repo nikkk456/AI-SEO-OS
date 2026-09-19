@@ -61,6 +61,8 @@ export const shellTheme = {
  * Mounted once globally via <ThemeStyles />.
  */
 export const SHELL_CSS = `
+@keyframes opsyra-spin { to { transform: rotate(360deg); } }
+
 /* ============================================================
    Native form controls
    ------------------------------------------------------------

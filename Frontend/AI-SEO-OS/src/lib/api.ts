@@ -2055,6 +2055,13 @@ export interface PortfolioSite {
   last_analysed_at: string | null;
   crawl_status: string | null;
   last_crawled_at: string | null;
+  /** Live progress, so a newly added client reads as "working" not "broken". */
+  analysis: {
+    state: 'not_started' | 'queued' | 'crawling' | 'analysing' | 'ready' | 'failed';
+    stages_done: number;
+    stages_total: number;
+    current_stage: string | null;
+  };
   open_gaps: number;
   ai_visibility: {
     cited: number | null;
@@ -2077,6 +2084,8 @@ export interface PortfolioAlert {
 
 export interface PortfolioTotals {
   total_sites: number;
+  /** Sites currently crawling or analysing. */
+  in_progress: number;
   pitch_sites: number;
   analysed_sites: number;
   avg_aeo_score: number | null;

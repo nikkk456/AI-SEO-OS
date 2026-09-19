@@ -19,10 +19,16 @@ from core.database.base import Base
 
 class Website(Base):
     __tablename__ = "websites"
-    # A domain is unique PER USER, not globally — two customers may legitimately
-    # analyse the same domain, and each must get a fully isolated website row.
+    # A domain is unique PER ORGANIZATION, not globally. Two different accounts
+    # may legitimately analyse the same domain — agencies routinely audit a site
+    # a previous agency already tracked — and each gets a fully isolated row.
+    # One account must not hold the same domain twice.
+    #
+    # Was (domain, user_id) before organizations existed. That was too strict
+    # (one person can belong to several orgs) and was about to disappear with
+    # `user_id` in Migration C. See migration 3c7d21a8fe94.
     __table_args__ = (
-        UniqueConstraint("domain", "user_id", name="uq_website_domain_user"),
+        UniqueConstraint("domain", "org_id", name="uq_website_domain_org"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

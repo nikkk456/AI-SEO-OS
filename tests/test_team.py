@@ -769,3 +769,63 @@ async def test_cannot_add_a_site_to_an_archived_client(client, agency):
     )
     assert resp.status_code == 422
     assert resp.json()["detail"]["error"] == "client_archived"
+
+
+@pytest.mark.asyncio
+async def test_two_orgs_may_track_the_same_domain(client, agency, tenants):
+    """Different accounts routinely audit the same site.
+
+    An agency taking over a client from another agency must be able to add a
+    domain someone else already analyses. The old UNIQUE(domain, user_id)
+    constraint made that a 500 whenever the same PERSON was involved in both.
+    """
+    domain = f"shared-{uuid.uuid4().hex[:6]}.{TEST_MARKER}.test"
+
+    mine = await client.post(
+        "/api/v1/agency/websites",
+        headers=auth(agency["owner_token"]), json={"url": domain},
+    )
+    assert mine.status_code == 201, mine.text
+
+    # The other tenant registers the very same domain in their own account.
+    async with async_session_factory() as s:
+        from core.database.models import Website
+        s.add(Website(
+            domain=domain, root_url=f"https://{domain}",
+            org_id=tenants["a"]["org_id"], user_id=tenants["a"]["user_id"],
+        ))
+        await s.commit()   # must NOT raise
+
+    async with async_session_factory() as s:
+        from core.database.models import Website
+        rows = (await s.execute(
+            select(Website.org_id).where(Website.domain == domain)
+        )).scalars().all()
+    assert len(rows) == 2, "the same domain could not be held by two accounts"
+    assert len(set(rows)) == 2
+
+
+@pytest.mark.asyncio
+async def test_one_person_can_hold_a_domain_in_two_of_their_orgs(agency, tenants):
+    """The exact case the old (domain, user_id) constraint broke.
+
+    A customer invited into an agency is one PERSON in two organizations. If
+    both track the same domain, `user_id` is identical on both rows.
+    """
+    from core.database.models import Website
+
+    domain = f"person-{uuid.uuid4().hex[:6]}.{TEST_MARKER}.test"
+    same_person = tenants["a"]["user_id"]
+
+    async with async_session_factory() as s:
+        s.add(Website(domain=domain, root_url=f"https://{domain}",
+                      org_id=tenants["a"]["org_id"], user_id=same_person))
+        s.add(Website(domain=domain, root_url=f"https://{domain}",
+                      org_id=agency["org_id"], user_id=same_person))
+        await s.commit()   # would violate UNIQUE(domain, user_id)
+
+    async with async_session_factory() as s:
+        n = len((await s.execute(
+            select(Website.id).where(Website.domain == domain)
+        )).all())
+    assert n == 2

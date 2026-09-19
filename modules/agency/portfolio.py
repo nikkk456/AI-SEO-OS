@@ -26,6 +26,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database.models import (
     AIVisibilityRun,
+    PIPELINE_STAGES,
+    PipelineRun,
     AnalysisSnapshot,
     Client,
     ContentGap,
@@ -63,6 +65,14 @@ class SiteRow:
     crawl_status: str | None = None
     last_crawled_at: datetime | None = None
 
+    # Live progress, so the agency can see a newly added client being worked on
+    # instead of an empty row with no explanation.
+    #   queued | crawling | analysing | ready | failed | not_started
+    analysis_state: str = "not_started"
+    stages_done: int = 0
+    stages_total: int = len(PIPELINE_STAGES)
+    current_stage: str | None = None
+
     open_gaps: int = 0
 
     aiv_cited: int | None = None
@@ -83,6 +93,12 @@ class SiteRow:
             "last_analysed_at": _iso(self.last_analysed_at),
             "crawl_status": self.crawl_status,
             "last_crawled_at": _iso(self.last_crawled_at),
+            "analysis": {
+                "state": self.analysis_state,
+                "stages_done": self.stages_done,
+                "stages_total": self.stages_total,
+                "current_stage": self.current_stage,
+            },
             "open_gaps": self.open_gaps,
             "ai_visibility": {
                 "cited": self.aiv_cited,
@@ -134,6 +150,10 @@ class Portfolio:
             ),
             "improving": sum(1 for s in with_delta if s.score_delta > 0),
             "declining": sum(1 for s in with_delta if s.score_delta < 0),
+            "in_progress": sum(
+                1 for s in live
+                if s.analysis_state in ("queued", "crawling", "analysing")
+            ),
             "needs_attention": len({a.website_id for a in self.alerts}),
             "open_gaps": sum(s.open_gaps for s in live),
         }
@@ -198,6 +218,7 @@ async def build_portfolio(
 
     await _attach_scores(db, sites, ids)
     await _attach_crawls(db, sites, ids)
+    await _attach_pipeline(db, sites, ids)
     await _attach_gaps(db, sites, ids)
     await _attach_visibility(db, sites, ids)
 
@@ -280,6 +301,56 @@ async def _attach_crawls(db: AsyncSession, sites: dict, ids: list) -> None:
         site.last_crawled_at = r.completed_at or r.created_at
 
 
+async def _attach_pipeline(db: AsyncSession, sites: dict, ids: list) -> None:
+    """How far each site's analysis has got.
+
+    Without this a freshly added client shows a blank row with no explanation,
+    and the agency has no way to tell "we are working on it" from "something
+    broke" — the single most common question after adding a site.
+
+    One bulk query, keeping build_portfolio O(1) in the number of sites.
+    """
+    rows = (await db.execute(
+        select(PipelineRun.website_id, PipelineRun.stage, PipelineRun.status)
+        .where(PipelineRun.website_id.in_(ids))
+    )).all()
+
+    by_site: dict = {}
+    for website_id, stage, status in rows:
+        by_site.setdefault(website_id, {})[stage] = status
+
+    for website_id, site in sites.items():
+        stages = by_site.get(website_id, {})
+        # `skipped` counts as done: the tier is not entitled to that stage, so
+        # the pipeline is finished as far as this account is concerned.
+        site.stages_done = sum(
+            1 for st in PIPELINE_STAGES
+            if stages.get(st) in ("completed", "skipped")
+        )
+        running = next(
+            (st for st in PIPELINE_STAGES
+             if stages.get(st) in ("queued", "in_progress")),
+            None,
+        )
+        site.current_stage = running
+        failed = any(v == "failed" for v in stages.values())
+
+        if site.crawl_status in ("pending",):
+            site.analysis_state = "queued"
+        elif site.crawl_status == "in_progress":
+            site.analysis_state = "crawling"
+        elif site.crawl_status == "failed" or failed:
+            site.analysis_state = "failed"
+        elif running is not None:
+            site.analysis_state = "analysing"
+        elif site.stages_done >= len(PIPELINE_STAGES) and site.aeo_score is not None:
+            site.analysis_state = "ready"
+        elif not stages:
+            site.analysis_state = "not_started"
+        else:
+            site.analysis_state = "ready" if site.aeo_score is not None else "analysing"
+
+
 async def _attach_gaps(db: AsyncSession, sites: dict, ids: list) -> None:
     for website_id, count in (
         await db.execute(
@@ -351,6 +422,11 @@ def _build_alerts(sites: list[SiteRow]) -> list[Alert]:
                 f"AEO score fell {abs(site.score_delta):.1f} points since the last run.",
                 value=site.score_delta,
             ))
+
+        if site.analysis_state in ("queued", "crawling", "analysing"):
+            # Work in flight is progress, not a problem. Flagging it would
+            # train the agency to ignore the attention feed.
+            continue
 
         if site.last_analysed_at is None:
             alerts.append(Alert(

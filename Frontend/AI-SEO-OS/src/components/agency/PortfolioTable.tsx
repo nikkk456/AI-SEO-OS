@@ -12,7 +12,7 @@
  * accent variables. No new colours. See AGENCY_MODE_BUILD_PLAN.md §17 rule 4.
  */
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Minus } from 'lucide-react';
+import { ArrowDown, ArrowUp, Loader2, Minus } from 'lucide-react';
 import type { PortfolioSite } from '../../lib/api';
 import { shellTheme as T } from '../shell';
 
@@ -156,7 +156,9 @@ export function PortfolioTable({ sites, onOpen }: Props) {
                   )}
                 </td>
                 <td style={{ ...td, textAlign: 'right', fontWeight: 600, color: scoreColor(site.aeo_score) }}>
-                  {site.aeo_score === null ? '—' : site.aeo_score.toFixed(0)}
+                  {site.aeo_score !== null
+                    ? site.aeo_score.toFixed(0)
+                    : <AnalysisChip analysis={site.analysis} />}
                 </td>
                 <td style={{ ...td, textAlign: 'right' }}>
                   <Delta value={site.score_delta} />
@@ -200,6 +202,39 @@ function Delta({ value }: { value: number | null }) {
     }}>
       {up ? <ArrowUp size={11} /> : <ArrowDown size={11} />}
       {Math.abs(value).toFixed(1)}
+    </span>
+  );
+}
+
+
+/**
+ * What is happening to a site that has no score yet.
+ *
+ * A blank cell cannot distinguish "we are working on it" from "something
+ * broke", which is the first question an agency asks after adding a client.
+ */
+function AnalysisChip({ analysis }: { analysis: PortfolioSite['analysis'] }) {
+  const { state, stages_done, stages_total } = analysis;
+
+  if (state === 'failed') {
+    return <span style={{ fontSize: 11, fontWeight: 600, color: T.danger }}>failed</span>;
+  }
+  if (state === 'not_started') {
+    return <span style={{ color: 'var(--text-faint)' }}>—</span>;
+  }
+
+  const label =
+    state === 'queued' ? 'queued'
+    : state === 'crawling' ? 'crawling'
+    : `analysing ${stages_done}/${stages_total}`;
+
+  return (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', gap: 5,
+      fontSize: 11, fontWeight: 600, color: T.green, whiteSpace: 'nowrap',
+    }}>
+      <Loader2 size={11} style={{ animation: 'opsyra-spin 1s linear infinite' }} />
+      {label}
     </span>
   );
 }

@@ -80,6 +80,20 @@ export default function AgencyPage() {
     }
   }, []);
 
+  /**
+   * While any site is still crawling or analysing, refresh quietly so the
+   * agency watches it progress instead of reloading to find out. Stops as soon
+   * as nothing is in flight, so an idle portfolio makes no requests.
+   */
+  useEffect(() => {
+    const working = portfolio?.totals.in_progress ?? 0;
+    if (working === 0) return;
+    const id = setInterval(() => {
+      getPortfolio().then(setPortfolio).catch(() => {});
+    }, 12_000);
+    return () => clearInterval(id);
+  }, [portfolio?.totals.in_progress]);
+
   const openSite = useCallback(
     (websiteId: string) => navigate(`/agency/site/${websiteId}`),
     [navigate],
@@ -168,6 +182,9 @@ function StatStrip({
       label: 'Average AEO',
       value: totals.avg_aeo_score === null ? '—' : totals.avg_aeo_score.toFixed(1),
     },
+    ...(totals.in_progress
+      ? [{ label: 'Analysing now', value: String(totals.in_progress) } as const]
+      : []),
     { label: 'Improving', value: String(totals.improving), tone: 'good' },
     { label: 'Declining', value: String(totals.declining), tone: totals.declining ? 'bad' : undefined },
     { label: 'Needs attention', value: String(totals.needs_attention), tone: totals.needs_attention ? 'bad' : undefined },
