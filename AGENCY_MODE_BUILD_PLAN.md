@@ -812,7 +812,14 @@ that spends money and forgets to spend quota fails the suite by name.
 
 #### What the tests protect
 
-**Test suite: 152 passing** (+24). Regression-checked by injecting three
+**A pre-existing webhook bug fell out of writing these.** The handler logged
+with `event=`, which is structlog's own message key, so it raised TypeError
+*after* applying the state: every successful subscription webhook returned a
+**500** to Razorpay, which retried until the dedupe answered "duplicate". A
+provider that sees enough 500s disables the endpoint. Fixed in both the plan
+and the new one-off path, with a test that fails on the old line.
+
+**Test suite: 156 passing** (+28). Regression-checked by injecting three
 faults, each caught loudly: counting unpaid add-ons as live capacity (sites
 could be minted by opening a payment form and closing it), removing the
 idempotency guard on credit granting (a replayed webhook mints free credits),
@@ -829,6 +836,9 @@ from the live key secret**, which is exactly what Razorpay's callback sends:
 - add-on verified → site cap 25 → **28**, add-on listed live
 - a forged signature on the same subscription → **400**, no capacity
 - credits verified → 25 granted; the **replayed** callback granted nothing
+- webhook paths covered: an add-on's capacity ends when Razorpay says the
+  subscription ended, a credit pack still lands if the client's tab closed
+  before the callback, and a forged webhook signature changes nothing
 - full signup → activation: an `agency_studio` org, `active`, 10 sites /
   3 seats / 40 articles a month, and **no crawl started** (an agency has no
   site of its own)

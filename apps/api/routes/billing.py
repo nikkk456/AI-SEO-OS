@@ -584,7 +584,7 @@ async def razorpay_webhook(
     current_end = sub_entity.get("current_end")
     result = await _apply_subscription_state(db, subscription, rzp_status, current_end)
     logger.info(
-        "Webhook processed", event=event_type, subscription_id=rzp_sub_id,
+        "Webhook processed", razorpay_event=event_type, subscription_id=rzp_sub_id,
         rzp_status=rzp_status, activated=result["activated"],
     )
     return {"status": "ok"}
@@ -643,8 +643,10 @@ async def _handle_one_off_payment(
         purchase.razorpay_payment_id = payment_id
     granted = await addons_svc.grant_purchase(db, purchase)
     await db.commit()
-    logger.info("One-off payment handled", event=event_type, order_id=order_id,
-                granted=granted)
+    # NB: `event` is structlog's own message key — passing it as a field raises
+    # TypeError and would 500 the webhook back to Razorpay.
+    logger.info("One-off payment handled", razorpay_event=event_type,
+                order_id=order_id, granted=granted)
     return {"status": "ok", "granted": granted}
 
 

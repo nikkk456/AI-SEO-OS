@@ -689,3 +689,140 @@ async def test_provisioning_needs_an_admin(client):
               "plan_tier": "agency_pro", "password": "x"},
     )
     assert r.status_code in (401, 403), "agency provisioning was reachable without an admin session"
+
+
+# ---------------------------------------------------------------------------
+# The webhook — the only path that reports renewals, failures and expiry
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_webhook_tracks_addon_state_and_capacity_follows(client, agency, monkeypatch):
+    """Razorpay, not a clock of ours, decides when an add-on stops paying."""
+    org_id = agency["org_id"]
+    await _clear_quota(org_id)
+    await _set_tier(org_id, "agency_pro")
+    addon_id = await _add_addon(org_id, ADDON_EXTRA_SITES, 2, status="active")
+
+    async with async_session_factory() as s:
+        addon = await s.get(OrgAddon, addon_id)
+        sub_id = addon.razorpay_subscription_id
+        assert await addons.site_limit(s, org_id, "agency_pro") == \
+            website_limit_for_tier("agency_pro") + 2
+
+    monkeypatch.setattr(
+        "modules.billing.razorpay_client.verify_webhook_signature", lambda *a, **k: True,
+    )
+    event = {
+        "event": "subscription.completed",
+        "payload": {"subscription": {"entity": {"id": sub_id, "status": "completed"}}},
+    }
+    r = await client.post(
+        "/api/v1/billing/webhook", json=event,
+        headers={"x-razorpay-event-id": f"evt_{uuid.uuid4().hex[:16]}"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json().get("kind") == "addon"
+
+    async with async_session_factory() as s:
+        assert await addons.site_limit(s, org_id, "agency_pro") == \
+            website_limit_for_tier("agency_pro"), "capacity outlived the paid subscription"
+
+
+@pytest.mark.asyncio
+async def test_webhook_grants_credits_when_the_client_callback_never_arrives(
+    client, agency, monkeypatch
+):
+    """A closed tab must not cost the agency the credits they paid for."""
+    org_id = agency["org_id"]
+    await _clear_quota(org_id)
+    order_id = f"order_stub_{uuid.uuid4().hex[:10]}"
+    monkeypatch.setattr(
+        "modules.billing.razorpay_client.create_order",
+        lambda amount_paise, receipt, notes: {"id": order_id, "amount": amount_paise},
+    )
+    started = await client.post(
+        "/api/v1/agency/billing/credits", headers=auth(agency["owner_token"]),
+        json={"metric": "articles", "packs": 1},
+    )
+    assert started.status_code == 201
+
+    monkeypatch.setattr(
+        "modules.billing.razorpay_client.verify_webhook_signature", lambda *a, **k: True,
+    )
+    event = {
+        "event": "order.paid",
+        "payload": {
+            "order": {"entity": {"id": order_id}},
+            "payment": {"entity": {"id": "pay_webhook_1", "order_id": order_id}},
+        },
+    }
+    r = await client.post(
+        "/api/v1/billing/webhook", json=event,
+        headers={"x-razorpay-event-id": f"evt_{uuid.uuid4().hex[:16]}"},
+    )
+    assert r.status_code == 200 and r.json()["granted"] is True, r.text
+
+    async with async_session_factory() as s:
+        assert await addons.balance(s, org_id, "articles") == 25
+
+    # The same event replayed (Razorpay retries) must not grant again.
+    replay = await client.post(
+        "/api/v1/billing/webhook", json=event,
+        headers={"x-razorpay-event-id": f"evt_{uuid.uuid4().hex[:16]}"},
+    )
+    assert replay.json().get("granted") is False
+    async with async_session_factory() as s:
+        assert await addons.balance(s, org_id, "articles") == 25
+
+
+@pytest.mark.asyncio
+async def test_a_webhook_with_a_bad_signature_changes_nothing(client, agency):
+    """Without a valid signature anyone could post 'this add-on is paid'."""
+    org_id = agency["org_id"]
+    await _clear_quota(org_id)
+    addon_id = await _add_addon(org_id, ADDON_EXTRA_SITES, 5, status="created")
+    async with async_session_factory() as s:
+        sub_id = (await s.get(OrgAddon, addon_id)).razorpay_subscription_id
+
+    r = await client.post(
+        "/api/v1/billing/webhook",
+        json={"event": "subscription.activated",
+              "payload": {"subscription": {"entity": {"id": sub_id, "status": "active"}}}},
+        headers={"x-razorpay-signature": "forged",
+                 "x-razorpay-event-id": f"evt_{uuid.uuid4().hex[:16]}"},
+    )
+    assert r.status_code == 400
+    async with async_session_factory() as s:
+        assert await addons.site_limit(s, org_id, "agency_pro") == website_limit_for_tier("agency_pro")
+
+
+@pytest.mark.asyncio
+async def test_a_plan_webhook_returns_200_not_500(client, agency, monkeypatch):
+    """Regression: the handler logged with `event=`, which is structlog's own
+    message key. It raised TypeError AFTER applying the state, so Razorpay saw
+    a 500 on every successful subscription webhook and kept retrying — and a
+    provider that sees enough 500s disables the endpoint."""
+    from core.database.models import Subscription
+
+    async with async_session_factory() as s:
+        sub = Subscription(
+            user_id=agency["owner_id"], org_id=agency["org_id"],
+            plan_tier="agency_studio", billing_period="monthly",
+            razorpay_subscription_id=f"sub_hook_{uuid.uuid4().hex[:10]}",
+            status="created",
+        )
+        s.add(sub)
+        await s.commit()
+        sub_id = sub.razorpay_subscription_id
+
+    monkeypatch.setattr(
+        "modules.billing.razorpay_client.verify_webhook_signature", lambda *a, **k: True,
+    )
+    r = await client.post(
+        "/api/v1/billing/webhook",
+        json={"event": "subscription.charged",
+              "payload": {"subscription": {"entity": {"id": sub_id, "status": "active"}}}},
+        headers={"x-razorpay-event-id": f"evt_{uuid.uuid4().hex[:16]}"},
+    )
+    assert r.status_code == 200, f"webhook 500s back to Razorpay: {r.text[:200]}"
+    assert r.json()["status"] == "ok"
