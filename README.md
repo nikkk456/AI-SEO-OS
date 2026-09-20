@@ -112,3 +112,58 @@ docker compose exec api python scripts/seed_demo_agency.py --remove   # delete
 
 Creates Brightwave Digital (agency_pro, branding on) with three logins: owner,
 strategist, and a client viewer for the read-only portal.
+
+### Razorpay webhooks
+
+**What the handler listens for** (`/api/v1/billing/webhook`):
+
+| Event | Why it matters |
+|---|---|
+| `subscription.activated` | first payment — unlocks the account |
+| `subscription.charged` | monthly renewal — keeps it unlocked |
+| `subscription.halted` | payments failing — marks it past due |
+| `subscription.cancelled` | plan ended |
+| `subscription.completed` | an add-on's term ended — its extra sites/seats stop counting |
+| `order.paid` | a one-off credit top-up lands on the wallet |
+| `payment.captured` | same, as a backstop if `order.paid` is missed |
+
+`RAZORPAY_WEBHOOK_SECRET` must match the secret typed into the Razorpay
+dashboard. **Empty means every webhook is rejected** — renewals, failures and
+add-on expiry are all lost. (`GET /billing/status` reconciles directly with
+Razorpay as a safety net, but that only runs when someone opens the app.)
+
+After changing the secret, recreate the containers — `restart` does **not**
+re-read `.env`:
+
+```bash
+docker compose up -d api worker
+```
+
+**Testing webhooks locally.** Razorpay cannot reach `localhost`, so either skip
+them in dev (reconciliation covers it) or expose the API through a tunnel:
+
+```bash
+cloudflared tunnel --url http://localhost:8000    # or: ngrok http 8000
+# then use https://<the-tunnel-host>/api/v1/billing/webhook as the webhook URL
+```
+
+To check the handler itself without any tunnel, send a correctly signed event:
+
+```bash
+docker compose exec api python - <<'PY'
+import hashlib, hmac, json, urllib.request
+from core.config import settings
+body = json.dumps({"event": "subscription.charged", "payload": {"subscription":
+        {"entity": {"id": "sub_XXXXXXXX", "status": "active"}}}}).encode()
+req = urllib.request.Request("http://localhost:8000/api/v1/billing/webhook",
+                             data=body, method="POST")
+req.add_header("Content-Type", "application/json")
+req.add_header("X-Razorpay-Event-Id", "evt_local_test_1")
+req.add_header("X-Razorpay-Signature",
+               hmac.new(settings.razorpay_webhook_secret.encode(), body, hashlib.sha256).hexdigest())
+print(urllib.request.urlopen(req).read())
+PY
+```
+
+Expect `{"status": "ok"}`; the same event id again returns `{"status":
+"duplicate"}` (retries are safe), and a wrong signature returns 400.
