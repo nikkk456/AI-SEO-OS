@@ -39,6 +39,7 @@ from core.database.models import (
     Website,
 )
 from core.logging import get_logger
+from core.database.models import KIND_PERSONAL
 from modules.accounts import orgs as org_store
 from modules.billing import addons as addons_svc
 from modules.billing import coupons, razorpay_client
@@ -64,9 +65,18 @@ async def _start_crawl_if_needed(
     """Start the site crawl once, if the user's website has no completed crawl yet.
 
     `max_pages` caps the crawl for free signups (None = paid default).
+
+    Takes the OLDEST website deterministically rather than
+    `scalar_one_or_none()`, which RAISES the moment an account owns two — and
+    an agency owner owns every client site their org added. That turned
+    activation into a 500 for exactly the customer who had just paid.
     """
-    website_result = await db.execute(select(Website).where(Website.user_id == user_id))
-    website = website_result.scalar_one_or_none()
+    website = (await db.execute(
+        select(Website)
+        .where(Website.user_id == user_id)
+        .order_by(Website.created_at.asc())
+        .limit(1)
+    )).scalar_one_or_none()
     if website is None:
         return None
 
@@ -156,10 +166,16 @@ async def _apply_subscription_state(
         await _cancel_other_subscriptions(
             db, user.id, keep_id=subscription.id, org_id=org.id,
         )
-        if was_free:
+        if was_free and org.kind == KIND_PERSONAL:
             # Fresh signup → start the crawl (idempotent), capped to the new tier's
             # page limit. Free→paid upgrade → crawl already ran (idempotent no-op),
             # so resume the now-unlocked downstream stages.
+            #
+            # PERSONAL orgs only. An agency has no site of its own — it adds
+            # client sites afterwards, and each one starts its own crawl when
+            # it is added. Crawling "their" website here would either do
+            # nothing or, worse, spend a client's crawl on whichever site
+            # happened to be first.
             crawl_job_id = await _start_crawl_if_needed(
                 db, user.id, max_pages=page_limit(user)
             )
@@ -204,9 +220,13 @@ async def _resume_pipeline_if_analyzed(db: AsyncSession, user_id: uuid.UUID) -> 
     which now runs in 'full' mode (the tier is paid) and auto-chains forward to
     authority → gaps → the AI-Visibility run. For a brand-new paid signup the
     crawl was just started and will trigger analysis itself, so we no-op."""
-    website = (
-        await db.execute(select(Website).where(Website.user_id == user_id))
-    ).scalar_one_or_none()
+    # Oldest first, never scalar_one_or_none() — see _start_crawl_if_needed.
+    website = (await db.execute(
+        select(Website)
+        .where(Website.user_id == user_id)
+        .order_by(Website.created_at.asc())
+        .limit(1)
+    )).scalar_one_or_none()
     if website is None:
         return
 
@@ -653,19 +673,51 @@ async def _handle_one_off_payment(
 @router.get("/status")
 async def billing_status(
     current_user: User = Depends(get_current_user),
+    ctx: AccessContext = Depends(require_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Current subscription status for the logged-in user — used to gate the dashboard."""
-    sub_result = await db.execute(
-        select(Subscription)
-        .where(Subscription.user_id == current_user.id)
-        .order_by(Subscription.created_at.desc())
-        .limit(1)
-    )
-    subscription = sub_result.scalar_one_or_none()
+    """Current billing state for the session — used to gate the dashboard.
+
+    Reports the ORGANIZATION's state, because that is what is billed. An
+    agency's plan is deliberately never mirrored onto its members' user rows
+    (orgs.set_plan), so reading the user row told a paid agency it had not paid.
+
+    It also RECONCILES: if we think the plan is unpaid but Razorpay says the
+    subscription is live, we apply that here. Two ordinary situations leave us
+    behind otherwise — the payer closed the tab before the browser callback
+    ran, and the webhook is not configured (RAZORPAY_WEBHOOK_SECRET unset means
+    every webhook is rejected). Both end with money taken and the customer
+    staring at "Activate your account", which is the worst screen we own.
+    """
+    conditions = [Subscription.user_id == current_user.id]
+    if ctx.org_id is not None:
+        conditions.append(Subscription.org_id == ctx.org_id)
+    subscription = (await db.execute(
+        select(Subscription).where(*conditions)
+        .order_by(Subscription.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
+
+    org = ctx.org
+    status = org.subscription_status if org else current_user.subscription_status
+    plan_tier = org.plan_tier if org else current_user.plan_tier
+
+    if (
+        status != "active"
+        and subscription is not None
+        and subscription.razorpay_subscription_id
+        and subscription.status not in _ACTIVE_STATES
+    ):
+        reconciled = await _reconcile_with_razorpay(db, subscription, current_user)
+        if reconciled:
+            await db.refresh(current_user)
+            if org is not None:
+                await db.refresh(org)
+            status = org.subscription_status if org else current_user.subscription_status
+            plan_tier = org.plan_tier if org else current_user.plan_tier
+
     return {
-        "subscription_status": current_user.subscription_status,
-        "plan_tier": current_user.plan_tier,
+        "subscription_status": status,
+        "plan_tier": plan_tier,
         "billing_period": subscription.billing_period if subscription else None,
         "current_period_end": (
             subscription.current_period_end.isoformat()
@@ -674,3 +726,32 @@ async def billing_status(
         "subscription_id": subscription.razorpay_subscription_id if subscription else None,
         "razorpay_key_id": settings.razorpay_key_id,
     }
+
+
+async def _reconcile_with_razorpay(
+    db: AsyncSession, subscription: Subscription, user: User
+) -> bool:
+    """Ask Razorpay what really happened to this subscription, and apply it.
+
+    Best-effort: a payment provider being unreachable must not break the
+    status endpoint (the caller simply sees the state we already had).
+    """
+    try:
+        remote = razorpay_client.fetch_subscription(subscription.razorpay_subscription_id)
+    except Exception as exc:  # noqa: BLE001 — network / config / unknown id
+        logger.warning("Could not reconcile subscription with Razorpay",
+                       subscription_id=subscription.razorpay_subscription_id,
+                       error=str(exc))
+        return False
+
+    remote_status = remote.get("status", "")
+    if remote_status == subscription.status:
+        return False
+
+    logger.info("Reconciled subscription from Razorpay",
+                subscription_id=subscription.razorpay_subscription_id,
+                was=subscription.status, now=remote_status, user_id=str(user.id))
+    await _apply_subscription_state(
+        db, subscription, remote_status, remote.get("current_end")
+    )
+    return remote_status in _ACTIVE_STATES

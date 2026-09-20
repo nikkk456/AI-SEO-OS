@@ -163,6 +163,26 @@ export function orgTier(org: Org | null | undefined): Tier {
 }
 
 /**
+ * Is this workspace paid for? The single answer the paywall asks.
+ *
+ * It must read the ORGANIZATION, not the user. Billing belongs to the org, and
+ * an agency's plan is deliberately NOT mirrored onto its members' user rows —
+ * `users` has room for one plan, and mirroring would overwrite a member's own
+ * personal account tier (see modules/accounts/orgs.set_plan). Reading the user
+ * row instead left an agency that had just PAID staring at "Activate your
+ * account", because their user row still said pending_payment.
+ *
+ * The user row is the fallback for an account with no org (pre-org rows), and
+ * disappears with users.subscription_status in Migration C.
+ */
+export function workspaceActive(
+  user: AuthUser | null | undefined, org: Org | null | undefined,
+): boolean {
+  if (org) return org.subscription_status === 'active';
+  return user?.subscription_status === 'active';
+}
+
+/**
  * Effective tier of a user, from the dual-written `users` copy.
  * @deprecated Prefer {@link orgTier}. Removed when users.plan_tier is dropped
  * in Migration C (AGENCY_MODE_BUILD_PLAN.md §13).

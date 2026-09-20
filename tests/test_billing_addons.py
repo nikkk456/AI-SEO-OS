@@ -826,3 +826,139 @@ async def test_a_plan_webhook_returns_200_not_500(client, agency, monkeypatch):
     )
     assert r.status_code == 200, f"webhook 500s back to Razorpay: {r.text[:200]}"
     assert r.json()["status"] == "ok"
+
+
+# ---------------------------------------------------------------------------
+# The paywall must read the ORGANIZATION
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_a_paid_agency_is_not_told_to_pay_again(client, agency):
+    """Found in production: an agency paid ₹29,499, Razorpay captured it, the
+    ORG went active — and the app still showed "Activate your account".
+
+    Billing lives on the organization, and an agency's plan is deliberately
+    never mirrored onto members' user rows (orgs.set_plan), so a paywall that
+    reads `users.subscription_status` locks out the customer who just paid.
+    """
+    from core.database.models import Subscription, User
+
+    org_id = agency["org_id"]
+    await _set_tier(org_id, "agency_studio")            # org: paid and active
+
+    async with async_session_factory() as s:
+        owner = await s.get(User, agency["owner_id"])
+        owner.subscription_status = "pending_payment"   # the row that lied
+        owner.plan_tier = "agency_studio"
+        s.add(Subscription(
+            user_id=owner.id, org_id=org_id, plan_tier="agency_studio",
+            billing_period="monthly", status="active",
+            razorpay_subscription_id=f"sub_paid_{uuid.uuid4().hex[:10]}",
+        ))
+        await s.commit()
+
+    r = await client.get("/api/v1/billing/status", headers=auth(agency["owner_token"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["subscription_status"] == "active", (
+        "billing/status reported the USER row, so a paid agency is held on the "
+        "activation screen"
+    )
+    assert r.json()["plan_tier"] == "agency_studio"
+
+
+@pytest.mark.asyncio
+async def test_status_reconciles_a_payment_we_missed(client, agency, monkeypatch):
+    """The payer closed the tab, and the webhook is not configured (an empty
+    RAZORPAY_WEBHOOK_SECRET rejects every webhook). Without reconciliation the
+    money is taken and the account stays locked."""
+    from core.database.models import Subscription, Organization, User
+
+    org_id = agency["org_id"]
+    sub_id = f"sub_missed_{uuid.uuid4().hex[:10]}"
+    async with async_session_factory() as s:
+        org = await s.get(Organization, org_id)
+        org.plan_tier = "agency_studio"
+        org.subscription_status = "pending_payment"
+        owner = await s.get(User, agency["owner_id"])
+        owner.subscription_status = "pending_payment"
+        s.add(Subscription(
+            user_id=owner.id, org_id=org_id, plan_tier="agency_studio",
+            billing_period="monthly", status="created",
+            razorpay_subscription_id=sub_id,
+        ))
+        await s.commit()
+
+    # Razorpay knows it was paid; we do not.
+    monkeypatch.setattr(
+        "modules.billing.razorpay_client.fetch_subscription",
+        lambda sid: {"id": sid, "status": "active", "current_end": None},
+    )
+    r = await client.get("/api/v1/billing/status", headers=auth(agency["owner_token"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["subscription_status"] == "active", "a completed payment stayed invisible"
+
+    async with async_session_factory() as s:
+        assert (await s.get(Organization, org_id)).subscription_status == "active"
+
+
+@pytest.mark.asyncio
+async def test_status_survives_razorpay_being_unreachable(client, agency, monkeypatch):
+    """Reconciliation is best-effort: a provider outage must not break the
+    screen that tells the customer where they stand."""
+    from core.database.models import Organization, Subscription, User
+
+    org_id = agency["org_id"]
+    async with async_session_factory() as s:
+        org = await s.get(Organization, org_id)
+        org.subscription_status = "pending_payment"
+        owner = await s.get(User, agency["owner_id"])
+        s.add(Subscription(
+            user_id=owner.id, org_id=org_id, plan_tier="agency_studio",
+            billing_period="monthly", status="created",
+            razorpay_subscription_id=f"sub_down_{uuid.uuid4().hex[:10]}",
+        ))
+        await s.commit()
+
+    def boom(_sid):
+        raise RuntimeError("razorpay unreachable")
+
+    monkeypatch.setattr("modules.billing.razorpay_client.fetch_subscription", boom)
+    r = await client.get("/api/v1/billing/status", headers=auth(agency["owner_token"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["subscription_status"] == "pending_payment"
+
+
+@pytest.mark.asyncio
+async def test_activation_does_not_500_when_the_account_owns_several_sites(
+    client, agency, monkeypatch
+):
+    """Regression: activation looked up "the user's website" with
+    scalar_one_or_none(), which RAISES on a second row. An agency owner owns
+    every client site their org added, so paying produced a 500 — for the one
+    customer who had just handed over money."""
+    from core.database.models import Organization, Subscription, User
+
+    org_id = agency["org_id"]
+    sub_id = f"sub_multi_{uuid.uuid4().hex[:10]}"
+    async with async_session_factory() as s:
+        org = await s.get(Organization, org_id)
+        org.plan_tier = "agency_studio"
+        org.subscription_status = "pending_payment"
+        owner = await s.get(User, agency["owner_id"])
+        owner.subscription_status = "pending_payment"
+        owner.plan_tier = None                     # "was free" → the crawl branch
+        s.add(Subscription(
+            user_id=owner.id, org_id=org_id, plan_tier="agency_studio",
+            billing_period="monthly", status="created",
+            razorpay_subscription_id=sub_id,
+        ))
+        await s.commit()
+
+    # The fixture's owner already owns two client websites.
+    monkeypatch.setattr(
+        "modules.billing.razorpay_client.fetch_subscription",
+        lambda sid: {"id": sid, "status": "active", "current_end": None},
+    )
+    r = await client.get("/api/v1/billing/status", headers=auth(agency["owner_token"]))
+    assert r.status_code == 200, f"activation blew up on a multi-site account: {r.text[:200]}"
+    assert r.json()["subscription_status"] == "active"

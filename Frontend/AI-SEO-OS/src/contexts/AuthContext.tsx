@@ -36,6 +36,9 @@ interface LoginResult {
   token: string;
   user: AuthUser;
   website_id: string | null;
+  /** The workspace being signed into — carries the billing state the paywall
+   *  reads, which for an agency never appears on the user row. */
+  org?: Org | null;
 }
 
 interface AuthContextValue {

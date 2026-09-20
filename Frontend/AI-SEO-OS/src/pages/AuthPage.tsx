@@ -8,6 +8,7 @@
  */
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { workspaceActive } from '../lib/featureTiers';
 import { useAuth } from '../contexts/AuthContext';
 import { ThemeToggle } from '../components/shell';
 import { BrandLogo } from '../components/BrandLogo';
@@ -405,8 +406,10 @@ export default function AuthPage() {
     e.preventDefault();
     try {
       const res = await handleLogin(loginEmail, loginPassword);
-      // Unpaid accounts stay on /auth to finish checkout (route guard enforces this too).
-      if (res.user.subscription_status === 'active') navigate('/dashboard');
+      // Unpaid accounts stay on /auth to finish checkout (route guard enforces
+      // this too). Read the ORG: an agency's plan never reaches the user row,
+      // so a paid agency owner was being held on the activation screen.
+      if (workspaceActive(res.user, res.org ?? null)) navigate('/dashboard');
     } catch { /* error shown via authError */ }
   };
 

@@ -23,7 +23,7 @@ import { DevToolsGuard } from './components/DevToolsGuard';
 import { PromoBanner } from './components/PromoBanner';
 import { LogoLoader } from './components/LogoLoader';
 import { BrandThemeProvider } from './components/BrandThemeProvider';
-import { isAgencyTier, orgTier } from './lib/featureTiers';
+import { isAgencyTier, orgTier, workspaceActive } from './lib/featureTiers';
 import './App.css';
 
 function AppRoutes() {
@@ -49,7 +49,9 @@ function AppRoutes() {
 
   const isAuthenticated = !!(token && currentUser);
   // Payment gate: the dashboard is only reachable once a subscription is active.
-  const isActive = currentUser?.subscription_status === 'active';
+  // Reads the ORG, not the user: an agency's plan never lands on the user row,
+  // so gating on it locked a paid agency out of the product it had just bought.
+  const isActive = workspaceActive(currentUser, org);
   // Agency-plan orgs live on the portfolio; everyone else on the single-site
   // dashboard. Decided here, once, so every existing navigate('/dashboard')
   // (login, signup, payment, GSC callback) lands an agency in the right place
