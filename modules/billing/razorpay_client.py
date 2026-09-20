@@ -120,6 +120,77 @@ def create_subscription(
     return sub
 
 
+def addon_plan_id(kind: str) -> str:
+    """Razorpay plan id for a recurring add-on kind (extra_sites / extra_seats)."""
+    from modules.billing.addons import RECURRING
+
+    spec = RECURRING.get(kind)
+    if spec is None:
+        raise BillingConfigError(f"Unknown add-on {kind}")
+    plan_id = getattr(settings, spec["setting"], "")
+    if not plan_id:
+        raise BillingConfigError(f"No Razorpay plan id configured for add-on {kind}")
+    return plan_id
+
+
+def create_addon_subscription(
+    kind: str, quantity: int, customer_id: str | None, notes: dict,
+) -> dict:
+    """Subscribe to a per-unit add-on plan with `quantity` units.
+
+    Quantity rather than one subscription per unit: Razorpay multiplies the
+    plan amount by it, so five extra sites is one ₹11,795 line on the invoice
+    instead of five identical ₹2,359 ones.
+    """
+    payload: dict = {
+        "plan_id": addon_plan_id(kind),
+        "total_count": _TOTAL_COUNT.get("monthly", 120),
+        "quantity": quantity,
+        "customer_notify": 1,
+        "notes": notes,
+    }
+    if customer_id:
+        payload["customer_id"] = customer_id
+    sub = _client().subscription.create(payload)
+    logger.info("razorpay addon subscription created", subscription_id=sub.get("id"),
+                kind=kind, quantity=quantity)
+    return sub
+
+
+def create_order(amount_paise: int, receipt: str, notes: dict) -> dict:
+    """A one-off charge (credit top-ups). Orders, not subscriptions: a pack is
+    bought once and never renews, and a subscription that auto-charged for
+    credits nobody asked for again would be a chargeback waiting to happen."""
+    order = _client().order.create({
+        "amount": amount_paise,
+        "currency": "INR",
+        "receipt": receipt[:40],      # Razorpay caps the receipt at 40 chars
+        "payment_capture": 1,
+        "notes": notes,
+    })
+    logger.info("razorpay order created", order_id=order.get("id"), amount=amount_paise)
+    return order
+
+
+def verify_order_signature(order_id: str, payment_id: str, signature: str) -> bool:
+    """One-off payment verification. NOTE the message order is the reverse of
+    the subscription one: `order_id|payment_id` here, `payment_id|subscription_id`
+    there. Razorpay really does differ between the two, and getting it wrong
+    fails every legitimate payment."""
+    if not (order_id and payment_id and signature):
+        return False
+    expected = hmac.new(
+        settings.razorpay_key_secret.encode(),
+        f"{order_id}|{payment_id}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(expected, signature)
+
+
+def fetch_order(order_id: str) -> dict:
+    return _client().order.fetch(order_id)
+
+
 def fetch_subscription(subscription_id: str) -> dict:
     return _client().subscription.fetch(subscription_id)
 

@@ -205,6 +205,13 @@ class Settings(BaseSettings):
     razorpay_plan_agency_pro_annual: str = ""
     razorpay_plan_agency_network_monthly: str = ""
     razorpay_plan_agency_network_annual: str = ""
+    # Recurring add-ons (AGENCY_MODE_BUILD_PLAN.md §12), also GROSS incl. GST:
+    #   extra client site  ₹1,999/mo → ₹2,359   |  extra seat ₹1,499/mo → ₹1,769
+    # Billed per UNIT via subscription quantity, so one plan covers any number.
+    # One-time top-ups (article credits, pitch audits) are Razorpay Orders and
+    # need no plan id — the amount is set per purchase.
+    razorpay_plan_addon_site_monthly: str = ""
+    razorpay_plan_addon_seat_monthly: str = ""
     # Freemium "Audit" tier — a single ₹1499/mo (gross ₹1769 incl. GST) plan that
     # opens the full diagnostic dashboard (audit, Zone Matrix, citation gaps, AI
     # Visibility, exports) but NOT generation/roadmap/monitoring. Empty until the

@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Building2, LayoutGrid, Palette, Users } from 'lucide-react';
+import { Building2, CreditCard, LayoutGrid, Palette, Users } from 'lucide-react';
 
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -30,6 +30,7 @@ import { TeamTab } from '../components/agency/TeamTab';
 import { OrgSwitcher } from '../components/agency/OrgSwitcher';
 import { ClientsTab } from '../components/agency/ClientsTab';
 import { BrandingTab } from '../components/agency/BrandingTab';
+import { BillingTab } from '../components/agency/BillingTab';
 
 /** Public plan name for the sidebar badge (falls back to the raw id). */
 function planLabel(tier: string | null | undefined): string {
@@ -37,13 +38,14 @@ function planLabel(tier: string | null | undefined): string {
   return planByTier(tier)?.name ?? tier;
 }
 
-type AgencyTab = 'portfolio' | 'clients' | 'team' | 'branding';
+type AgencyTab = 'portfolio' | 'clients' | 'team' | 'branding' | 'billing';
 
 const TAB_TITLES: Record<AgencyTab, string> = {
   portfolio: 'Portfolio',
   clients: 'Clients',
   team: 'Team',
   branding: 'Branding',
+  billing: 'Billing',
 };
 
 export default function AgencyPage() {
@@ -110,6 +112,7 @@ export default function AgencyPage() {
     { key: 'clients', label: 'Clients', icon: <Building2 size={14} /> },
     { key: 'team', label: 'Team', icon: <Users size={14} /> },
     { key: 'branding', label: 'Branding', icon: <Palette size={14} /> },
+    { key: 'billing', label: 'Billing', icon: <CreditCard size={14} /> },
   ];
 
   return (
@@ -159,6 +162,21 @@ export default function AgencyPage() {
             orgName={org?.name ?? ''}
             // /me carries the branding the whole shell renders from.
             onSaved={() => { void refreshUser(); }}
+          />
+        </div>
+      )}
+
+      {activeTab === 'billing' && (
+        <div style={{ padding: 28 }}>
+          <BillingTab
+            email={currentUser?.email}
+            companyName={org?.name ?? currentUser?.company_name}
+            // Buying sites/seats moves the caps the portfolio and Clients
+            // screens display, so refresh them rather than leaving stale numbers.
+            onChanged={() => {
+              void refreshUser();
+              void getPortfolio().then(setPortfolio).catch(() => {});
+            }}
           />
         </div>
       )}

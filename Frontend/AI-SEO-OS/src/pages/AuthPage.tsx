@@ -29,15 +29,13 @@ const PLAN_LABELS: Record<PlanTier, string> = {
   agency_pro: 'Agency',
   agency_network: 'Network',
 };
-// Self-serve signup offers the single-site ladder only.
+// Self-serve signup: the single-site ladder plus the entry agency slab.
 //
-// The agency slabs are deliberately absent until Phase 7 wires their billing:
-// their Razorpay plans do not exist yet, so offering Studio here produced a
-// 503 "Payments are not available right now" at the last step. A missing
-// option is honest; a failing one is not. Agencies are provisioned by hand in
-// the meantime (scripts/seed_demo_agency.py), and the larger slabs are
-// contact-sales by design (AGENCY_MODE_BUILD_PLAN.md §12).
-const PLAN_TIERS: PlanTier[] = ['starter', 'pro'];
+// Studio is self-serve (its Razorpay plans exist as of Phase 7); Agency and
+// Network stay contact-sales by design — at ₹50k+/mo a conversation converts
+// better than a card box (AGENCY_MODE_BUILD_PLAN.md §12), and an admin turns
+// the signed deal into an account with /admin/provision-agency.
+const PLAN_TIERS: PlanTier[] = ['starter', 'pro', 'agency_studio'];
 
 const CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');

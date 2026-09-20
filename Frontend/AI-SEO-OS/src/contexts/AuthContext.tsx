@@ -11,7 +11,8 @@ interface RegisterPayload {
   company_name: string;
   email: string;
   password: string;
-  website_url: string;
+  /** Null for an agency signup — client sites are added after payment. */
+  website_url: string | null;
   plan_tier: PlanTier;
   billing_period: BillingPeriod;
 }

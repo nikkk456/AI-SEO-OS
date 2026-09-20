@@ -21,6 +21,15 @@ process dies between enqueue and update the work happens for free. A single
 serialises the row and the decision, so exactly one caller can take the last
 unit of quota.
 
+Bought credits
+--------------
+A top-up pack (modules/billing/addons.py) is spent ONLY once the month's
+allowance is gone. Reaching for a paid credit while free quota remained would
+be charging for something the agency already had. `reserve()` therefore tries
+the monthly counter first and falls back to the wallet, and says which one it
+took in the `Reservation` it returns — `release()` needs that to refund the
+right pot.
+
 Refunds
 -------
 `release()` exists for the narrow case where the work was reserved and then
@@ -33,6 +42,7 @@ unbounded bill.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 
 from sqlalchemy import text
@@ -55,6 +65,7 @@ from modules.billing.entitlements import (
 #     await quotas.reserve(db, org_id, tier, quotas.QUOTA_ARTICLES)
 __all__ = [
     "ALL_QUOTAS",
+    "Reservation",
     "QUOTA_AIV_RUNS",
     "QUOTA_ARTICLES",
     "QUOTA_MANUAL_RECRAWLS",
@@ -69,6 +80,25 @@ __all__ = [
 ]
 
 logger = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class Reservation:
+    """What a successful `reserve()` took, so `release()` can put it back.
+
+    `from_credit` is the part callers must not guess: refunding a bought credit
+    into the monthly counter (or the reverse) would quietly destroy paid credits
+    or mint free ones.
+    """
+
+    metric: str
+    amount: int
+    from_credit: bool = False
+    #: Monthly usage after the reservation (None when it came from credits).
+    used: int | None = None
+    #: Credits left after spending (None when it came from the monthly quota).
+    credits_left: int | None = None
+    period_start: date | None = None
 
 
 class QuotaExceeded(Exception):
@@ -90,9 +120,11 @@ class QuotaExceeded(Exception):
             "limit": self.limit,
             "used": self.used,
             "current_tier": tier,
+            "credits": 0,
             "message": (
                 f"You've used all {self.limit} of this month's "
-                f"{self.metric.replace('_', ' ')}. Upgrade or add a top-up to continue."
+                f"{self.metric.replace('_', ' ')}, and you have no top-up credits "
+                f"left. Upgrade your plan or buy a top-up to continue."
             ),
         }
 
@@ -147,15 +179,16 @@ async def reserve(
     *,
     amount: int = 1,
     period_start: date | None = None,
-) -> int | None:
+) -> Reservation | None:
     """Atomically claim `amount` units of `metric` for this org.
 
-    Returns the new usage total, or None when the tier has no pooled quota for
-    this metric (nothing to track — the caller's other caps still apply).
+    Returns what was taken, or None when the tier has no pooled quota for this
+    metric (nothing to track — the caller's other caps still apply).
 
-    Raises QuotaExceeded if the allowance is used up. Call this BEFORE
-    enqueuing, and let the exception propagate rather than catching it here:
-    the route turns it into a 403 with the upgrade payload.
+    Monthly allowance first, then bought credits. Raises QuotaExceeded only
+    when BOTH are exhausted. Call this BEFORE enqueuing, and let the exception
+    propagate rather than catching it here: the route turns it into a 403 with
+    the upgrade payload.
     """
     if not has_pooled_quotas(tier):
         return None  # non-agency plans use their per-website caps instead
@@ -170,11 +203,16 @@ async def reserve(
             "org_id": org_id, "period_start": period,
             "metric": metric, "amount": amount,
         })).first()
-        return int(row[0]) if row else amount
+        return Reservation(metric=metric, amount=amount,
+                           used=int(row[0]) if row else amount, period_start=period)
 
     if limit <= 0:
         # Not entitled at all. Check before the SQL: with limit 0 the INSERT arm
         # has no conflict to test its WHERE against and would happily write 1.
+        # A bought top-up still works — that is what buying one is for.
+        spent = await _spend_credit(db, org_id, metric, amount)
+        if spent is not None:
+            return spent
         used = await usage(db, org_id, metric, period_start=period)
         raise QuotaExceeded(metric, limit, used)
 
@@ -184,7 +222,11 @@ async def reserve(
     })).first()
 
     if row is None:
-        # The DO UPDATE's WHERE failed → the allowance is spent.
+        # The DO UPDATE's WHERE failed → this month's allowance is spent. Fall
+        # back to bought credits before refusing.
+        spent = await _spend_credit(db, org_id, metric, amount)
+        if spent is not None:
+            return spent
         used = await usage(db, org_id, metric, period_start=period)
         logger.info(
             "Quota exceeded", org_id=str(org_id), metric=metric,
@@ -192,24 +234,56 @@ async def reserve(
         )
         raise QuotaExceeded(metric, limit, used)
 
-    return int(row[0])
+    return Reservation(metric=metric, amount=amount,
+                       used=int(row[0]), period_start=period)
+
+
+async def _spend_credit(
+    db: AsyncSession, org_id: uuid.UUID, metric: str, amount: int,
+) -> Reservation | None:
+    """Try to take `amount` from the org's bought credits. None if it cannot."""
+    from modules.billing import addons   # deferred: addons imports entitlements
+
+    if metric not in addons.PACKS:
+        return None                      # no top-up is sold for this metric
+    left = await addons.spend(db, org_id, metric, amount=amount)
+    if left is None:
+        return None
+    logger.info("Credit spent", org_id=str(org_id), metric=metric,
+                amount=amount, credits_left=left)
+    return Reservation(metric=metric, amount=amount, from_credit=True, credits_left=left)
 
 
 async def release(
     db: AsyncSession,
     org_id: uuid.UUID,
-    metric: str,
+    metric: str | Reservation,
     *,
     amount: int = 1,
     period_start: date | None = None,
 ) -> None:
     """Give back quota reserved for work that provably never started.
 
+    Pass the `Reservation` returned by `reserve()` — it knows whether the unit
+    came from the monthly counter or from a bought credit, and refunding the
+    wrong pot either destroys paid credits or mints free ones. (A bare metric
+    name is still accepted for the monthly counter.)
+
     ONLY for the enqueue-raised case. Do not call this when a task fails after
     running: the money was already spent, and refunding it turns a retry loop
     into an unbounded bill. Clamped at zero so a double-release cannot mint
     quota out of nothing.
     """
+    if isinstance(metric, Reservation):
+        reservation = metric
+        metric, amount = reservation.metric, reservation.amount
+        period_start = period_start or reservation.period_start
+        if reservation.from_credit:
+            from modules.billing import addons
+
+            await addons.refund(db, org_id, metric, amount=amount)
+            return
+
     await db.execute(
         text("""
             UPDATE org_usage_counters
@@ -261,14 +335,21 @@ async def summary(
     if not has_pooled_quotas(tier):
         return {}
 
+    from modules.billing import addons
+
     period = period_start or calendar_period_start()
     out: dict[str, dict] = {}
     for metric in ALL_QUOTAS:
         limit = monthly_quota_for_tier(tier, metric)
         used = await usage(db, org_id, metric, period_start=period)
+        # Bought credits are extra capacity, not part of the monthly allowance:
+        # reported separately so the meter still reads "12 / 40 this month"
+        # rather than a total nobody can reconcile with their plan.
+        credits = await addons.balance(db, org_id, metric) if metric in addons.PACKS else 0
         out[metric] = {
             "used": used,
             "limit": limit,
             "remaining": None if limit is None else max(limit - used, 0),
+            "credits": credits,
         }
     return out

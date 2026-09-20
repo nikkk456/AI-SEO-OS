@@ -1,6 +1,6 @@
 # AGENCY MODE — Build Plan & System Architecture
 
-> **Version:** 1.2
+> **Version:** 1.3
 > **Written:** 2026-09-16
 > **Status:** IN PROGRESS — see the Progress Log below
 > **Branch target:** `AEO-GEO`
@@ -23,7 +23,7 @@ you exactly where things stand. **Update it at the end of every phase.**
 | **4** | Team, roles, invites | ✅ **DONE** | 2026-09-18 |
 | **5** | Client folders + client portal | ✅ **DONE** | 2026-09-18 |
 | **6** | White-labelling | ✅ **DONE** | 2026-09-19 |
-| **7** | Billing — 3 agency slabs | ⬜ Not started | — |
+| **7** | Billing — 3 agency slabs + add-ons | ✅ **DONE** | 2026-09-20 |
 | **8** | Bulk actions, Pitch Mode, queue fairness | ⬜ Not started | — |
 | **9** | Scale hardening | ⬜ Not started | — |
 
@@ -736,6 +736,130 @@ re-crawl, AI Visibility or restructure. Wire them before an agency pays.
 Known cosmetic trait: the accent also drives "good" status colours (e.g. the
 "Improving" count), since both use `--shell-green`; separating them would mean
 a sixth variable, which rule 4 forbids.
+
+
+### ✅ Phase 7 — Billing (done 2026-09-20)
+
+**What it delivers.** An agency can buy Studio without talking to us, an admin
+can turn a signed Agency/Network deal into a working account, and an agency
+that outgrows its slab can buy more instead of shopping around. The pooled
+quotas defined in Phase 2 are finally **enforced**.
+
+**The eight Razorpay plans now exist** (test mode), created by
+`scripts/create_razorpay_plans.py` — idempotent (plans cannot be deleted in
+Razorpay, only deactivated, so a script that duplicated on every run would
+litter the account), amounts GROSS incl. 18% GST exactly as `plans.ts`
+computes them, and LIVE creation gated behind an explicit flag.
+
+```sh
+docker compose exec api python scripts/create_razorpay_plans.py            # dry run
+docker compose exec api python scripts/create_razorpay_plans.py --create
+```
+
+**Subscriptions moved to the ORGANIZATION.** `/billing/subscribe` attaches the
+purchase to the org the caller is acting in, requires the `billing` capability
+(owner only), and compares "are you already on this plan?" against the ORG's
+tier. Activation resolves the paying org from `subscription.org_id`, and
+retiring a superseded plan is now scoped to that org — an agency owner may
+legitimately pay for their own single-site account AND the agency, and the old
+code would have cancelled whichever one they did not touch.
+
+**Agency signup asks for no website.** `register()` creates `kind='agency'` for
+an agency tier and skips the website + crawl entirely; the signup form replaces
+"Website URL" with a line explaining that client sites come next. Asking an
+agency for "your website" was both the wrong mental model and a silent theft of
+one paid client slot.
+
+**Contact-sales provisioning.** `POST /api/v1/admin/provision-agency` (admin
+session + CSRF, audited) creates or upgrades an agency workspace after a signed
+deal. Idempotent on the email, and it never converts someone's personal account
+into an agency — it gives them a second workspace.
+
+#### Add-ons (§12), built in full
+
+Two mechanics, deliberately different, in `modules/billing/addons.py`:
+
+- **Recurring capacity** — extra sites (₹1,999) and seats (₹1,499) per unit per
+  month, charged via Razorpay subscription **quantity** so five sites are one
+  invoice line. Each PURCHASE is its own row rather than one row whose quantity
+  is edited: editing a live subscription means proration, a mid-cycle invoice
+  and a "what am I being charged today?" support call. Dropping capacity
+  cancels at cycle end and **keeps the capacity until then** — it is paid for,
+  and taking it away early would strand sites over the cap mid-month.
+- **One-time credits** — 25 articles (₹4,999) / 10 pitch audits (₹2,999),
+  bought as Razorpay ORDERS (a subscription that silently re-charged for
+  credits nobody asked for is a chargeback waiting to happen). Credits **never
+  expire**; expiring them would be a quiet way of taking money for nothing.
+
+`site_limit()` / `seat_limit()` are the single definition of every cap —
+base tier + live add-ons — used by the code that REFUSES and by the number
+displayed beside it. Unlimited stays unlimited: adding to `None` is still
+`None`, never a number.
+
+#### Quotas are finally enforced
+
+Phase 2 shipped `quotas.reserve()` with **no callers**. `apps/api/quota_guard.py`
+connects it: article generation (×4 entry points), page restructure, AI
+Visibility and manual re-crawl all reserve BEFORE enqueuing and refund only
+when the enqueue itself raised. `reserve()` now spends the monthly allowance
+first and bought credits second — reaching for a paid credit while free quota
+remained is charging for something the agency already had — and returns a
+`Reservation` saying which pot it used, because refunding a credit into the
+monthly counter destroys a paid credit and the reverse mints a free one.
+
+`test_every_paid_action_reserves_quota` is an AST build guard: a new endpoint
+that spends money and forgets to spend quota fails the suite by name.
+
+#### What the tests protect
+
+**Test suite: 152 passing** (+24). Regression-checked by injecting three
+faults, each caught loudly: counting unpaid add-ons as live capacity (sites
+could be minted by opening a payment form and closing it), removing the
+idempotency guard on credit granting (a replayed webhook mints free credits),
+and dropping the quota reservation from an endpoint (both the endpoint test and
+the AST guard failed). The concurrency test spends 20 callers against a wallet
+of 3 and asserts exactly 3 succeed.
+
+#### Verified against real Razorpay (test mode)
+
+Plans created; a real add-on subscription and a real credit order created with
+the right gross amounts; both verified with **genuine HMAC signatures computed
+from the live key secret**, which is exactly what Razorpay's callback sends:
+
+- add-on verified → site cap 25 → **28**, add-on listed live
+- a forged signature on the same subscription → **400**, no capacity
+- credits verified → 25 granted; the **replayed** callback granted nothing
+- full signup → activation: an `agency_studio` org, `active`, 10 sites /
+  3 seats / 40 articles a month, and **no crawl started** (an agency has no
+  site of its own)
+
+**Browser-verified (18 checks across two passes):** the Billing screen shows the
+plan, pooled meters, "+ 25 top-up credits" beside the articles meter, the live
+add-on with a Stop control, and the ₹5,899 receipt; the Clients screen shows
+`3 / 28`, agreeing with the enforced cap; agency signup offers Studio and never
+asks for a website; checkout opens with the correct ₹2,359 line.
+
+**One UI fix came out of it:** a strategist saw disabled Buy buttons. Phase 4
+had already settled that question on the Team screen — dead controls read as
+broken, so the reason is stated once at the top and the controls are hidden.
+
+**Not automated:** completing a card payment inside Razorpay's own iframe.
+Their widget rejects synthetic keystrokes on the contact field, and automating
+a third-party payment UI is a brittle target. Everything on our side of that
+boundary is covered by the signature-level verification above; the one manual
+check worth doing before launch is a single click-through with a test card.
+
+**Carried into Phase 8.** Pitch Mode has a quota (`pitch_audits`) and a
+credit pack but no feature behind it yet. `bulk` queue, per-org crawl semaphore
+and staggered beat scheduling are still Phase 8.
+
+**Still to do for LIVE billing** (unchanged by this phase):
+1. Run the plan script against the LIVE key with
+   `--i-understand-this-is-live`, and put the returned ids in the production
+   `.env`.
+2. Set `RAZORPAY_WEBHOOK_SECRET` — it is empty, so `/billing/webhook` rejects
+   every call. Renewals, failures and add-on expiry all arrive that way, and
+   until it is set the only activation path is the client callback.
 
 ---
 
@@ -1655,31 +1779,26 @@ anywhere in their session. — **All three verified**, in tests and in a browser
 portal and the exported PDF, with readable contrast in light and dark mode. —
 **Verified** in tests and a browser. See the Progress Log at the top.
 
-### Phase 7 — Billing
+### Phase 7 — Billing ✅ DONE
 
-> **Known gaps to close here — there is currently NO self-serve agency signup.**
-> An agency account can only be created by hand today
-> (`scripts/seed_demo_agency.py`). Specifically:
-> 1. The six agency Razorpay plans do not exist, so agency checkout 503s. The
->    Studio option was therefore removed from the signup selector — a missing
->    option is honest, a failing one is not.
-> 2. `register()` creates `kind='personal'` regardless of the chosen tier, so an
->    agency signup would produce a mislabelled organization. It only works today
->    because routing keys off plan tier rather than `kind`.
-> 3. Agency signup still demands a website URL and starts a crawl, which is the
->    wrong mental model — an agency onboards CLIENT sites, not "their site".
-> 4. Agency and Network are contact-sales by design (§12), but nothing sits
->    behind that form. An admin "provision agency" action is needed.
+All four gaps listed here in v1.2 are closed: the plans exist, `register()`
+labels an agency org correctly, agency signup no longer demands a website, and
+`POST /api/v1/admin/provision-agency` sits behind the contact-sales form.
 
-- Six Razorpay plans created at GST-inclusive gross amounts
-- Settings keys + `_PLAN_SETTING` + `VALID_TIERS`
-- Subscription attached to `org_id`
-- `plans.ts` + `PricingPage` gain the three agency slabs
-- Add-on purchase flow (extra sites / seats / credits)
-- `/agency/billing` — plan, usage meters, invoices
+- ✅ Eight Razorpay plans (6 slabs + 2 add-ons) at GST-inclusive gross amounts,
+  created by `scripts/create_razorpay_plans.py`
+- ✅ Settings keys + `_PLAN_SETTING` + `VALID_TIERS`
+- ✅ Subscription attached to `org_id`, `billing` capability required
+- ✅ Studio self-serve at signup; Agency/Network stay contact-sales
+- ✅ Add-on purchase flow (extra sites / seats / article + pitch credits)
+- ✅ `/agency/billing` — plan, pooled meters, add-ons, credits, receipts
+- ✅ **Pooled quotas actually enforced** (Phase 2 built them; nothing called them)
 
 **Done when:** a Studio checkout completes end-to-end on Razorpay test keys, the
-org activates, and site/seat caps reflect the purchased slab.
+org activates, and site/seat caps reflect the purchased slab. — **Verified**
+against real Razorpay test-mode objects with genuine signatures; see the
+Progress Log. The card step inside Razorpay's own iframe is the one part not
+automated.
 
 ### Phase 8 — Bulk actions, Pitch Mode, queue fairness
 

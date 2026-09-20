@@ -34,7 +34,7 @@ from core.logging import get_logger
 from modules.agency import clients as clients_svc
 from modules.agency import branding, permissions, team
 from modules.agency.portfolio import build_portfolio
-from modules.billing import quotas
+from modules.billing import addons, quotas
 from modules.billing.entitlements import (
     has_feature_for_tier,
     page_limit_for_tier,
@@ -132,8 +132,8 @@ async def get_portfolio(
     )
     payload = portfolio.as_dict()
     payload["limits"] = {
-        "websites": website_limit_for_tier(ctx.tier),
-        "seats": seat_limit_for_tier(ctx.tier),
+        "websites": await addons.site_limit(db, ctx.org_id, ctx.tier),
+        "seats": await addons.seat_limit(db, ctx.org_id, ctx.tier),
     }
     return payload
 
@@ -169,7 +169,7 @@ async def list_clients(
         ),
         "site_usage": {
             "used": await clients_svc.live_site_count(db, ctx.org_id),
-            "limit": website_limit_for_tier(ctx.tier),
+            "limit": await addons.site_limit(db, ctx.org_id, ctx.tier),
         },
     }
 
@@ -257,7 +257,7 @@ async def restore_client(
     Their sites come back with them, so this can push the org over its cap —
     checked here for the same reason adding a site is.
     """
-    cap = website_limit_for_tier(ctx.tier)
+    cap = await addons.site_limit(db, ctx.org_id, ctx.tier)
     try:
         client = await clients_svc.get_client(db, ctx.org_id, client_id)
     except clients_svc.ClientError as exc:
@@ -269,7 +269,7 @@ async def restore_client(
         )
     )).scalar() or 0
     used = await clients_svc.live_site_count(db, ctx.org_id)
-    if used + int(returning) > cap:
+    if cap is not None and used + int(returning) > cap:
         raise HTTPException(
             status_code=403,
             detail={
@@ -396,7 +396,7 @@ async def get_team(
     and hiding it just makes the product feel broken. Mutations below need
     `manage_members`.
     """
-    limit = seat_limit_for_tier(ctx.tier)
+    limit = await addons.seat_limit(db, ctx.org_id, ctx.tier)
     used = await team.seats_used(db, ctx.org_id)
     return {
         "members": await team.list_members(db, ctx.org_id),

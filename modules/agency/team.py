@@ -43,6 +43,7 @@ from core.database.models import (
 from core.logging import get_logger
 from modules.agency import branding
 from modules.agency.permissions import can_assign, is_staff_role
+from modules.billing import addons
 from modules.billing.entitlements import seat_limit_for_tier, org_tier
 
 logger = get_logger(__name__)
@@ -260,7 +261,9 @@ async def _assert_seat_available(
     *,
     exclude_invitation_id: uuid.UUID | None = None,
 ) -> None:
-    limit = seat_limit_for_tier(org_tier(org))
+    # Bought seats count: the cap and the "2 / 10" on the Team screen both
+    # resolve through addons.seat_limit().
+    limit = await addons.seat_limit(db, org.id, org_tier(org))
     if limit is None:
         return
     used = await seats_used(db, org.id, exclude_invitation_id=exclude_invitation_id)

@@ -23,13 +23,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import settings
 from core.database import get_db
 from core.utils.urls import resolve_canonical_root as _resolve_canonical_root
-from core.database.models import ROLE_CLIENT_VIEWER, Subscription, User, Website
+from core.database.models import (
+    KIND_AGENCY,
+    KIND_PERSONAL,
+    ROLE_CLIENT_VIEWER,
+    Subscription,
+    User,
+    Website,
+)
 from core.logging import get_logger
 from modules.accounts import orgs as org_store
 from modules.agency import branding as _branding
 from modules.accounts import otp as otp_store
 from modules.accounts.email_policy import EmailPolicyError, validate_business_email
 from modules.billing import coupons, razorpay_client
+from modules.billing.entitlements import is_agency_tier
 from modules.notifications import EmailError, send_email, templates
 
 logger = get_logger(__name__)
@@ -178,8 +186,12 @@ class RegisterRequest(BaseModel):
     company_name: str
     email: str
     password: str
-    website_url: str
-    plan_tier: str = "pro"          # starter | pro | agency
+    #: Optional ONLY for agency plans — an agency onboards its clients' sites
+    #: from the Clients screen, so asking for "your website" at signup would be
+    #: the wrong mental model (and would burn one of their paid site slots on
+    #: their own marketing site).
+    website_url: str | None = None
+    plan_tier: str = "pro"          # starter | pro | agency slabs
     billing_period: str = "monthly"  # monthly | annual
     coupon_code: str | None = None  # optional discount code → Razorpay offer
 
@@ -283,11 +295,15 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Email already registered")
 
-    # Resolve the canonical host (follows the homepage redirect once) so the
-    # stored domain matches what the crawler will actually crawl.
-    root_url, domain = await _resolve_canonical_root(body.website_url)
-    if not domain:
-        raise HTTPException(status_code=422, detail="Invalid website URL")
+    # An agency signs up WITHOUT a website; everyone else must give one.
+    is_agency_signup = is_agency_tier(tier)
+    root_url = domain = None
+    if not is_agency_signup:
+        # Resolve the canonical host (follows the homepage redirect once) so the
+        # stored domain matches what the crawler will actually crawl.
+        root_url, domain = await _resolve_canonical_root(body.website_url or "")
+        if not domain:
+            raise HTTPException(status_code=422, detail="Invalid website URL")
 
     # Resolve an optional coupon → Razorpay offer. An invalid code is rejected
     # here (422) before any account/subscription is created.
@@ -304,7 +320,8 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
         customer_id = razorpay_client.create_customer(body.company_name, email)
         rzp_sub = razorpay_client.create_subscription(
             tier, period, customer_id,
-            notes={"email": email, "company": body.company_name, "domain": domain},
+            notes={"email": email, "company": body.company_name,
+                   "domain": domain or "(agency)"},
             offer_id=coupon.offer_id if coupon else None,
         )
     except razorpay_client.BillingConfigError as exc:
@@ -335,19 +352,25 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
     db.add(user)
     await db.flush()  # get user.id
 
-    # Every account gets an organization — this one is `personal` (a single
-    # member, a single site). Agency-ness is a plan tier, never a separate code
-    # path. See AGENCY_MODE_BUILD_PLAN.md §3.
-    org = await org_store.create_org_for_user(db, user, name=body.company_name)
+    # Every account gets an organization. `kind` is a LABEL (what this account
+    # is), never a branch in business logic — access and entitlements still key
+    # off plan tier and role. See AGENCY_MODE_BUILD_PLAN.md §3.
+    org = await org_store.create_org_for_user(
+        db, user, name=body.company_name,
+        kind=KIND_AGENCY if is_agency_signup else KIND_PERSONAL,
+    )
 
     # Create this user's own website row. Websites are isolated per-org; we
     # never reuse another row by domain, so a new account can never inherit a
-    # prior occupant's crawl data / recommendations.
-    website = Website(
-        domain=domain, root_url=root_url, user_id=user.id, org_id=org.id
-    )
-    db.add(website)
-    await db.flush()  # get website.id
+    # prior occupant's crawl data / recommendations. An agency has none yet —
+    # its first site is added from the Clients screen after payment.
+    website = None
+    if not is_agency_signup:
+        website = Website(
+            domain=domain, root_url=root_url, user_id=user.id, org_id=org.id
+        )
+        db.add(website)
+        await db.flush()  # get website.id
 
     # Persist the subscription record (source of billing truth)
     subscription = Subscription(
@@ -369,7 +392,8 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
     logger.info(
         "User registered (pending payment)",
         user_id=str(user.id),
-        website_id=str(website.id),
+        website_id=str(website.id) if website else None,
+        org_kind=org.kind,
         domain=domain,
         subscription_id=rzp_sub["id"],
         tier=tier,
@@ -386,7 +410,7 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) ->
             "subscription_status": user.subscription_status,
             "plan_tier": user.plan_tier,
         },
-        "website_id": str(website.id),
+        "website_id": str(website.id) if website else None,
         "subscription_id": rzp_sub["id"],
         "razorpay_key_id": settings.razorpay_key_id,
         "message": "Account created. Complete payment to activate.",

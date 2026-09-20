@@ -241,7 +241,8 @@ async def add_client_website(
     """
     from core.database.models import CrawlJob, CrawlStatus
     from core.utils.urls import resolve_canonical_root
-    from modules.billing.entitlements import website_limit_for_tier, org_tier
+    from modules.billing import addons
+    from modules.billing.entitlements import org_tier
 
     root_url, domain = await resolve_canonical_root(url)
     if not domain:
@@ -266,8 +267,10 @@ async def add_client_website(
         return existing, None, True
 
     tier = org_tier(org)
-    cap = website_limit_for_tier(tier)
-    if not is_pitch:
+    # Add-ons raise the cap: an agency that bought three extra sites has three
+    # more, and the number shown on the Clients screen resolves the same way.
+    cap = await addons.site_limit(db, org.id, tier)
+    if not is_pitch and cap is not None:
         used = await live_site_count(db, org.id)
         if used >= cap:
             raise ClientError(

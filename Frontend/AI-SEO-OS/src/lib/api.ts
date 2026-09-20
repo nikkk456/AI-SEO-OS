@@ -73,7 +73,8 @@ export interface RegisterRequest {
   company_name: string;
   email: string;
   password: string;
-  website_url: string;
+  /** Null for an agency signup — they add client sites after payment. */
+  website_url: string | null;
   plan_tier: PlanTier;
   billing_period: BillingPeriod;
   coupon_code?: string | null;
@@ -2442,4 +2443,161 @@ export async function deleteBrandLogo(): Promise<BrandingSettings> {
   });
   if (!res.ok) throw await agencyError(res, 'Could not remove the logo');
   return res.json();
+}
+
+
+// ─── Agency billing: plan, usage, add-ons and top-ups (Phase 7) ──────────────
+
+export interface QuotaMeter {
+  used: number;
+  /** null = unlimited on this plan. */
+  limit: number | null;
+  remaining: number | null;
+  /** Bought top-up credits, spent only after the monthly allowance runs out. */
+  credits: number;
+}
+
+export interface AgencyAddon {
+  id: string;
+  kind: 'extra_sites' | 'extra_seats';
+  label: string;
+  quantity: number;
+  status: string;
+  live: boolean;
+  cancel_requested: boolean;
+  current_period_end: string | null;
+  monthly_ex_gst: number;
+  created_at: string | null;
+}
+
+export interface AddonCatalogue {
+  recurring: {
+    kind: 'extra_sites' | 'extra_seats';
+    label: string; unit: string;
+    price_ex_gst: number; price_gross: number; max_quantity: number;
+  }[];
+  packs: {
+    metric: string; label: string; units_per_pack: number;
+    price_ex_gst: number; price_gross: number; max_packs: number;
+  }[];
+  gst_rate: number;
+}
+
+export interface AgencyBilling {
+  plan: {
+    tier: string;
+    status: string | null;
+    billing_period: string | null;
+    current_period_end: string | null;
+    subscription_id: string | null;
+  };
+  limits: { websites: number | null; seats: number | null };
+  usage: Record<string, QuotaMeter>;
+  addons: AgencyAddon[];
+  credits: Record<string, number>;
+  purchases: {
+    id: string; metric: string; label: string; units: number;
+    amount_inr: number; payment_id: string | null; purchased_at: string | null;
+  }[];
+  catalogue: AddonCatalogue;
+  /** UI only — the endpoints enforce the same rule server-side. */
+  can_buy: boolean;
+  razorpay_key_id: string;
+}
+
+const AGENCY_BILLING = `${AGENCY_BASE}/billing`;
+
+export async function getAgencyBilling(): Promise<AgencyBilling> {
+  const res = await fetch(AGENCY_BILLING, { headers: authHeaders() });
+  if (!res.ok) throw await agencyError(res, 'Could not load billing');
+  return res.json();
+}
+
+export async function buyAddon(
+  kind: 'extra_sites' | 'extra_seats', quantity: number,
+): Promise<{ addon_id: string; subscription_id: string; razorpay_key_id: string; monthly_gross: number }> {
+  const res = await fetch(`${AGENCY_BILLING}/addons`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify({ kind, quantity }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not start checkout');
+  return res.json();
+}
+
+export async function verifyAddon(payload: {
+  razorpay_payment_id: string; razorpay_subscription_id: string; razorpay_signature: string;
+}): Promise<{ status: string; limits: { websites: number | null; seats: number | null } }> {
+  const res = await fetch(`${AGENCY_BILLING}/addons/verify`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await agencyError(res, 'Payment could not be verified');
+  return res.json();
+}
+
+/** Stops the add-on renewing; the capacity stays until the cycle ends. */
+export async function cancelAddon(addonId: string): Promise<void> {
+  const res = await fetch(`${AGENCY_BILLING}/addons/${addonId}`, {
+    method: 'DELETE', headers: authHeaders(),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not cancel that add-on');
+}
+
+export async function buyCredits(
+  metric: string, packs: number,
+): Promise<{ purchase_id: string; order_id: string; amount: number; units: number; razorpay_key_id: string }> {
+  const res = await fetch(`${AGENCY_BILLING}/credits`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify({ metric, packs }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not start checkout');
+  return res.json();
+}
+
+export async function verifyCredits(payload: {
+  razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string;
+}): Promise<{ status: string; granted: boolean; units: number; balance: number }> {
+  const res = await fetch(`${AGENCY_BILLING}/credits/verify`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await agencyError(res, 'Payment could not be verified');
+  return res.json();
+}
+
+interface OpenOrderCheckoutArgs {
+  keyId: string;
+  orderId: string;
+  amount: number;          // paise, for display only — Razorpay uses the order
+  description: string;
+  name?: string;
+  email?: string;
+  onSuccess: (r: {
+    razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string;
+  }) => void;
+  onDismiss?: () => void;
+}
+
+/**
+ * Checkout for a ONE-OFF payment (credit top-ups).
+ *
+ * Separate from `openRazorpayCheckout`, which passes `subscription_id`: an
+ * order and a subscription are different Razorpay objects and their success
+ * callbacks carry different fields, so one function cannot serve both without
+ * quietly dropping the id the verify endpoint needs.
+ */
+export async function openRazorpayOrderCheckout(args: OpenOrderCheckoutArgs): Promise<void> {
+  await loadRazorpayCheckout();
+  if (!window.Razorpay) throw new Error('Razorpay unavailable');
+  const rzp = new window.Razorpay({
+    key: args.keyId,
+    order_id: args.orderId,
+    amount: args.amount,
+    currency: 'INR',
+    name: 'OPSYRA',
+    description: args.description,
+    prefill: { name: args.name, email: args.email },
+    theme: { color: '#00d97e' },
+    handler: (resp: {
+      razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string;
+    }) => args.onSuccess(resp),
+    modal: { ondismiss: () => args.onDismiss?.() },
+  });
+  rzp.open();
 }

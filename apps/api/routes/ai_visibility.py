@@ -14,6 +14,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from apps.api import quota_guard
+from modules.billing import quotas
 from apps.api.access import WebsiteScope, resolve_website
 from core.config import settings
 from core.database import get_db
@@ -281,8 +283,19 @@ async def trigger_ai_visibility_run(
 
     from apps.worker.tasks.ai_visibility import run_ai_visibility
 
+    # Pooled monthly runs (agency plans) — reserved BEFORE the engines are
+    # called, because that call is the cost. No-ops for non-agency tiers, whose
+    # per-period guard and cooldown above already apply.
+    reservation = await quota_guard.take(db, scope, quotas.QUOTA_AIV_RUNS)
+
     rebuild_panel = bool((body or {}).get("rebuild_panel"))
-    run_ai_visibility.delay(str(website_id), rebuild_panel=rebuild_panel)
+    try:
+        run_ai_visibility.delay(str(website_id), rebuild_panel=rebuild_panel)
+    except Exception:
+        # The run never started, so the quota was not consumed. (Only ever for
+        # an enqueue that raised — never for a run that failed after starting.)
+        await quota_guard.give_back(db, scope, reservation)
+        raise
     logger.info("ai_visibility_run_queued", website_id=str(website_id),
                 tier=tier, rebuild_panel=rebuild_panel)
     return {"status": "queued", "website_id": str(website_id)}

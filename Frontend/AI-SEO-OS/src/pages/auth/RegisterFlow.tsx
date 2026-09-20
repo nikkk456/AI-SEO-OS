@@ -15,6 +15,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { PLAN_TIERS, gstAmount, grossWithGst, type PlanTierInfo } from '../../lib/plans';
+import { isAgencyTier } from '../../lib/featureTiers';
 import {
   requestSignupOtp, validateCoupon, applyCouponToPrice,
   type PlanTier, type BillingPeriod, type RegisterRequest, type CouponResult,
@@ -116,6 +117,10 @@ export function RegisterFlow({
   const [sendError, setSendError] = useState<string | null>(null);
 
   const selected = SELECTABLE_PLANS.find(t => t.id === plan) ?? SELECTABLE_PLANS[0];
+  // An agency onboards its CLIENTS' sites from the Clients screen, so asking
+  // for "your website" here is the wrong mental model — and the site it would
+  // create would eat one of their paid client slots.
+  const agencySignup = isAgencyTier(plan);
 
   const applyCoupon = async () => {
     const code = couponInput.trim();
@@ -161,7 +166,8 @@ export function RegisterFlow({
 
   const finishRegister = () => {
     onSubmit({
-      company_name: company, email, password, website_url: url,
+      company_name: company, email, password,
+      website_url: agencySignup ? null : url,
       plan_tier: plan, billing_period: billing,
       coupon_code: coupon?.valid ? coupon.code : null,
     });
@@ -346,17 +352,29 @@ export function RegisterFlow({
               <label className="ax-label ax-mono">PASSWORD</label>
               <input required type="password" minLength={8} className="ax-input" placeholder="Min 8 characters" value={password} onChange={e => setPassword(e.target.value)} />
             </div>
-            <div className="ax-field" style={{ marginBottom: 24 }}>
-              <label className="ax-label ax-mono">WEBSITE URL</label>
-              <input required type="text" className="ax-input" placeholder="https://yoursite.com" value={url} onChange={e => setUrl(e.target.value)} />
-            </div>
+            {agencySignup ? (
+              <div className="ax-field" style={{ marginBottom: 24 }}>
+                <label className="ax-label ax-mono">CLIENT WEBSITES</label>
+                <p style={{ margin: '6px 0 0', fontSize: 12.5, lineHeight: 1.6, color: 'var(--shell-text-secondary)' }}>
+                  You'll add your clients' sites after payment, from the Clients
+                  screen — each one in its own folder.
+                </p>
+              </div>
+            ) : (
+              <div className="ax-field" style={{ marginBottom: 24 }}>
+                <label className="ax-label ax-mono">WEBSITE URL</label>
+                <input required type="text" className="ax-input" placeholder="https://yoursite.com" value={url} onChange={e => setUrl(e.target.value)} />
+              </div>
+            )}
             <button type="submit" disabled={sending} className="ax-submit">
               {sending
                 ? <><LogoMark size={16} mode="loop" color="currentColor" style={{ display: 'inline-block', verticalAlign: '-3px', marginRight: 9 }} />Sending code…</>
                 : 'Continue  →'}
             </button>
             <p className="ax-mono" style={{ margin: '14px 0 0', textAlign: 'center', fontSize: 9.5, color: 'var(--shell-text-faint)', letterSpacing: 1.6 }}>
-              WORK EMAIL VERIFIED · PAY TO ACTIVATE · SITE CRAWLED AFTER PAYMENT
+              {agencySignup
+                ? 'WORK EMAIL VERIFIED · PAY TO ACTIVATE · ADD CLIENT SITES NEXT'
+                : 'WORK EMAIL VERIFIED · PAY TO ACTIVATE · SITE CRAWLED AFTER PAYMENT'}
             </p>
           </form>
         </div>

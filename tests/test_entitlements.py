@@ -220,11 +220,13 @@ async def test_reserve_counts_up_and_then_refuses(agency, period):
 
     async with async_session_factory() as s:
         for expected in range(1, limit + 1):
-            used = await quotas.reserve(
+            taken = await quotas.reserve(
                 s, org_id, "agency_studio", quotas.QUOTA_PITCH_AUDITS,
                 period_start=period,
             )
-            assert used == expected
+            # Phase 7: reserve() returns what it took, so release() can refund
+            # the right pot (monthly counter vs a bought credit).
+            assert taken.used == expected and taken.from_credit is False
         await s.commit()
 
     async with async_session_factory() as s:
@@ -289,11 +291,11 @@ async def test_unlimited_quota_still_counts(agency, period):
 
     async with async_session_factory() as s:
         for expected in range(1, 4):
-            used = await quotas.reserve(
+            taken = await quotas.reserve(
                 s, org_id, "agency_network", quotas.QUOTA_PITCH_AUDITS,
                 period_start=period,
             )
-            assert used == expected
+            assert taken.used == expected
         await s.commit()
 
     await _clear(org_id, period)

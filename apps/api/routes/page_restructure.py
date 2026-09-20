@@ -17,6 +17,8 @@ from sqlalchemy import func as sa_func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.routes.auth import get_current_user
+from apps.api import quota_guard
+from modules.billing import quotas
 from apps.api.access import AccessContext, require_write_context
 from core.database import get_db
 from core.database.models import User, Website
@@ -55,7 +57,7 @@ async def _verify_page_ownership(
 async def trigger_restructure(
     page_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
-    _write: AccessContext = Depends(require_write_context()),
+    ctx: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -125,12 +127,20 @@ async def trigger_restructure(
         )
         db.add(record)
 
+    # Pooled monthly restructures (agency plans). Reserved before the work is
+    # queued; no-op for tiers whose cap is the per-site one checked above.
+    reservation = await quota_guard.take(db, ctx, quotas.QUOTA_PAGE_RESTRUCTURES)
+
     await db.commit()
     await db.refresh(record)
 
     # Dispatch Celery task
     from apps.worker.tasks.page_restructure import restructure_page
-    restructure_page.delay(str(page_id))
+    try:
+        restructure_page.delay(str(page_id))
+    except Exception:
+        await quota_guard.give_back(db, ctx, reservation)
+        raise
 
     logger.info("page_restructure_triggered", page_id=str(page_id), website_id=str(website.id))
 

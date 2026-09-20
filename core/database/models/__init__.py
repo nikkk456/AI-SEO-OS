@@ -14,6 +14,15 @@ from core.database.models.organization import (
     KIND_PERSONAL,
     KIND_AGENCY,
 )
+from core.database.models.org_addon import (
+    OrgAddon,
+    OrgCreditWallet,
+    OrgCreditPurchase,
+    ADDON_EXTRA_SEATS,
+    ADDON_EXTRA_SITES,
+    ADDON_LIVE_STATES,
+    ALL_ADDON_KINDS,
+)
 from core.database.models.admin_user import AdminUser, AdminLoginLog
 from core.database.models.subscription import Subscription, PaymentEvent
 from core.database.models.promo import Coupon, PromoBanner
@@ -73,6 +82,13 @@ __all__ = [
     "Client",
     "OrgInvitation",
     "OrgUsageCounter",
+    "OrgAddon",
+    "OrgCreditWallet",
+    "OrgCreditPurchase",
+    "ADDON_EXTRA_SITES",
+    "ADDON_EXTRA_SEATS",
+    "ADDON_LIVE_STATES",
+    "ALL_ADDON_KINDS",
     "ROLE_OWNER",
     "ROLE_ADMIN",
     "ROLE_STRATEGIST",

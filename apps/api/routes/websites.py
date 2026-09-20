@@ -22,6 +22,8 @@ from core.config import settings
 from core.database import get_db
 from core.database.models import CrawlJob, CrawlStatus, Page, PageStatus, Website, BusinessUnderstanding, Entity, Topic, User
 from core.logging import get_logger
+from apps.api import quota_guard
+from modules.billing import addons, quotas
 from modules.billing.entitlements import (
     org_tier,
     page_limit_for_tier,
@@ -72,14 +74,14 @@ async def submit_website(
         # an already-owned domain (website is not None) is always allowed; only a
         # genuinely new website counts against the cap.
         tier = org_tier(org)
-        cap = website_limit_for_tier(tier)
+        cap = await addons.site_limit(db, org.id, tier)
         # Counted per ORG (the billing unit) over LIVE sites only: pitch audits
         # are prospects rather than paid slots (§10.5), and an archived client's
         # sites release their slot (§6). The count comes from the same helper the
         # Clients screen displays, because a cap and the number shown next to it
         # must never disagree — "9 / 10" plus a refusal is a support ticket.
         owned = await clients_svc.live_site_count(db, org.id)
-        if owned >= cap:
+        if cap is not None and owned >= cap:
             raise HTTPException(
                 status_code=403,
                 detail={
@@ -237,6 +239,10 @@ async def recrawl_website(
                 },
             )
 
+    # Pooled monthly re-crawls (agency plans). Non-agency tiers have no pooled
+    # quota — reserve() no-ops for them and the per-site cap above still rules.
+    reservation = await quota_guard.take(db, scope, quotas.QUOTA_MANUAL_RECRAWLS)
+
     crawl_job = CrawlJob(
         website_id=website.id, org_id=website.org_id,
         status=CrawlStatus.PENDING, trigger="manual",
@@ -258,7 +264,13 @@ async def recrawl_website(
 
     from apps.worker.tasks.crawl import start_crawl_job
 
-    start_crawl_job.delay(str(crawl_job.id), str(website.id), website.root_url, max_pages)
+    try:
+        start_crawl_job.delay(str(crawl_job.id), str(website.id), website.root_url, max_pages)
+    except Exception:
+        # The crawl never started, so give the pooled unit back. Only for an
+        # enqueue that raised — a crawl that fails after starting has spent it.
+        await quota_guard.give_back(db, scope, reservation)
+        raise
     logger.info("Re-crawl dispatched", website_id=str(website.id),
                 crawl_job_id=str(crawl_job.id), max_pages=max_pages)
 
