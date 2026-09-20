@@ -18,12 +18,14 @@ import { ROLE_BLURBS, ROLE_LABELS } from '../lib/roles';
 import { BrandLogo } from '../components/BrandLogo';
 import { BrandWordmark } from '../components/BrandWordmark';
 import { LogoLoader } from '../components/LogoLoader';
+import { useBrand } from '../components/BrandThemeProvider';
 import { shellTheme as T, ThemeStyles } from '../components/shell';
 
 export default function InvitePage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { applySession } = useAuth();
+  const { setExternalBrand } = useBrand();
   const token = params.get('token') || '';
 
   const [preview, setPreview] = useState<InvitePreview | null>(null);
@@ -35,9 +37,25 @@ export default function InvitePage() {
   useEffect(() => {
     if (!token) { setLoadError('This link is missing its invitation code.'); return; }
     peekInvite(token)
-      .then(setPreview)
+      .then(p => {
+        setPreview(p);
+        // The join page is the agency's first impression on their client, so
+        // it wears their brand (logo, name, accent) before anyone signs in.
+        setExternalBrand(p.branding ?? null);
+      })
       .catch(e => setLoadError(e instanceof Error ? e.message : 'This invitation is not valid.'));
-  }, [token]);
+  }, [token, setExternalBrand]);
+  useEffect(() => () => setExternalBrand(null), [setExternalBrand]);
+
+  // A client is not told about seats or other roles — that is the agency's
+  // business. Staff get the full role description.
+  const isClient = preview?.role === 'client_viewer';
+  const roleBlurb = isClient
+    ? `Read-only access to your website's reports from ${(preview?.branding?.active && preview.branding.name) || preview?.organization}.`
+    : preview ? ROLE_BLURBS[preview.role] : '';
+  const branded = !!preview?.branding?.active || isClient;
+  // Match the logo lockup above: the agency's brand name when it has one.
+  const orgLabel = (preview?.branding?.active && preview.branding.name) || preview?.organization || '';
 
   async function accept() {
     if (!preview) return;
@@ -98,7 +116,7 @@ export default function InvitePage() {
         {preview && (
           <>
             <h1 style={{ margin: '0 0 8px', fontSize: 20, color: T.textStrong, lineHeight: 1.3 }}>
-              Join {preview.organization}
+              Join {orgLabel}
             </h1>
             <p style={{ margin: '0 0 6px', fontSize: 13.5, color: T.textSecondary, lineHeight: 1.6 }}>
               You’ve been invited as <strong style={{ color: T.green }}>
@@ -106,7 +124,7 @@ export default function InvitePage() {
               </strong>.
             </p>
             <p style={{ margin: '0 0 22px', fontSize: 12.5, color: T.textMuted, lineHeight: 1.55 }}>
-              {ROLE_BLURBS[preview.role]}
+              {roleBlurb}
             </p>
 
             <div style={{
@@ -139,8 +157,8 @@ export default function InvitePage() {
               </>
             ) : (
               <p style={{ margin: '0 0 4px', fontSize: 12.5, color: T.textMuted, lineHeight: 1.55 }}>
-                You already have an OPSYRA account with this address — accepting
-                adds {preview.organization} to it.
+                You already have {branded ? 'an' : 'an OPSYRA'} account with this
+                address — accepting adds {orgLabel} to it.
               </p>
             )}
 
@@ -165,7 +183,7 @@ export default function InvitePage() {
                 opacity: busy || tooShort ? 0.55 : 1,
               }}
             >
-              {busy ? 'Joining…' : `Join ${preview.organization}`}
+              {busy ? 'Joining…' : `Join ${orgLabel}`}
             </button>
           </>
         )}

@@ -41,6 +41,7 @@ from core.database.models import (
     OrgInvitation,
     OrgMember,
     Organization,
+    ROLE_CLIENT_VIEWER,
     ROLE_OWNER,
     ROLE_STRATEGIST,
     User,
@@ -56,6 +57,13 @@ OWNER_PASSWORD = "Agency@Demo2026"
 # running the invitation flow first.
 STAFF_EMAIL = "strategist@brightwave-demo.com"
 STAFF_PASSWORD = "Staff@Demo2026"
+# The agency's CLIENT, to see the white-labelled read-only portal (Phase 6)
+# without running the invite flow. Pinned to the first client folder.
+VIEWER_EMAIL = "client@brightwave-demo.com"
+VIEWER_PASSWORD = "Client@Demo2026"
+# Demo white-label, switched on so the portal shows the agency's look at once.
+BRAND_NAME = "Brightwave"
+BRAND_ACCENT = "#7c3aed"
 PLAN = "agency_pro"
 
 # (client name, domain, previous score, latest score, crawl status)
@@ -111,7 +119,7 @@ async def remove() -> int:
         if orphans:
             await s.execute(delete(Website).where(Website.user_id.in_(orphans)))
             await s.execute(delete(User).where(User.id.in_(orphans)))
-        await s.execute(delete(User).where(User.email.in_([OWNER_EMAIL, STAFF_EMAIL])))
+        await s.execute(delete(User).where(User.email.in_([OWNER_EMAIL, STAFF_EMAIL, VIEWER_EMAIL])))
         await s.commit()
     return 1 if org else 0
 
@@ -124,6 +132,7 @@ async def seed() -> None:
         org = Organization(
             name=ORG_NAME, slug=ORG_SLUG, kind=KIND_AGENCY,
             plan_tier=PLAN, subscription_status="active",
+            brand_name=BRAND_NAME, brand_accent_hex=BRAND_ACCENT, brand_enabled=True,
         )
         s.add(org)
         await s.flush()
@@ -152,10 +161,12 @@ async def seed() -> None:
         s.add(OrgMember(org_id=org.id, user_id=staff.id,
                         role=ROLE_STRATEGIST, status="active"))
 
+        first_client_id = None
         for name, domain, before, after, crawl_status in CLIENTS:
             client = Client(org_id=org.id, name=name, contact_email=f"marketing@{domain}")
             s.add(client)
             await s.flush()
+            first_client_id = first_client_id or client.id
 
             site = Website(
                 domain=domain, root_url=f"https://{domain}",
@@ -183,6 +194,18 @@ async def seed() -> None:
                 completed_at=now - timedelta(days=2),
                 error_message="Demo: site unreachable" if crawl_status == CrawlStatus.FAILED else None,
             ))
+
+        viewer = User(
+            email=VIEWER_EMAIL,
+            password_hash=bcrypt.hashpw(VIEWER_PASSWORD.encode(), bcrypt.gensalt()).decode(),
+            company_name=CLIENTS[0][0],
+            # A client viewer has no plan of their own — the org's governs.
+            subscription_status="active",
+        )
+        s.add(viewer)
+        await s.flush()
+        s.add(OrgMember(org_id=org.id, user_id=viewer.id, role=ROLE_CLIENT_VIEWER,
+                        client_id=first_client_id, status="active"))
 
         s.add(Website(
             domain=PITCH_DOMAIN, root_url=f"https://{PITCH_DOMAIN}",
@@ -217,6 +240,10 @@ def main() -> None:
     print("  STRATEGIST  (does the work; cannot manage people)")
     print(f"    email    : {STAFF_EMAIL}")
     print(f"    password : {STAFF_PASSWORD}")
+    print()
+    print(f"  CLIENT VIEWER  (read-only portal for {CLIENTS[0][0]}, white-labelled)")
+    print(f"    email    : {VIEWER_EMAIL}")
+    print(f"    password : {VIEWER_PASSWORD}")
     print()
     print("  Sign in at   : http://localhost:5173/auth  -> lands on /agency")
     print()

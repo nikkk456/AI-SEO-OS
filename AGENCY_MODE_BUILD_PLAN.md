@@ -1,6 +1,6 @@
 # AGENCY MODE — Build Plan & System Architecture
 
-> **Version:** 1.1
+> **Version:** 1.2
 > **Written:** 2026-09-16
 > **Status:** IN PROGRESS — see the Progress Log below
 > **Branch target:** `AEO-GEO`
@@ -22,7 +22,7 @@ you exactly where things stand. **Update it at the end of every phase.**
 | **3** | Agency shell + portfolio UI | ✅ **DONE** | 2026-09-16 |
 | **4** | Team, roles, invites | ✅ **DONE** | 2026-09-18 |
 | **5** | Client folders + client portal | ✅ **DONE** | 2026-09-18 |
-| **6** | White-labelling | ⬜ Not started | — |
+| **6** | White-labelling | ✅ **DONE** | 2026-09-19 |
 | **7** | Billing — 3 agency slabs | ⬜ Not started | — |
 | **8** | Bulk actions, Pitch Mode, queue fairness | ⬜ Not started | — |
 | **9** | Scale hardening | ⬜ Not started | — |
@@ -598,6 +598,145 @@ opaque, with a light-theme pair alongside.
 from its personal dashboard to the agency portfolio, and sees the client sites;
 option colours computed as dark-on-white-text in both states.
 
+
+#### Phase 5 follow-up — "I added a client and nothing happened" (commit `28f73d4`)
+
+Recorded late: this shipped on 2026-09-19 without a Progress Log entry.
+
+1. **A stale worker downgraded every agency client to free tier.** The Celery
+   process predated Phase 2, so `tier_rank('agency_pro')` returned 0 and
+   `chain_stage` skipped every paid stage (gaps, links, strategy, planning).
+   Restarting fixed it; `chain_stage` now logs an ERROR on an unknown tier
+   instead of silently treating it as free. Tests could not catch this — they
+   run in the API container, which reloads.
+2. **No sign anything was happening.** `build_portfolio` now reports per-site
+   pipeline state (queued / crawling / analysing n/6 / ready / failed) from one
+   extra bulk query (still O(1) in sites); the portfolio polls every 12s while
+   anything is in flight. In-progress sites no longer appear in the attention
+   feed as "no analysis yet".
+3. **Domain uniqueness moved from `(domain, user_id)` to `(domain, org_id)`**
+   (migration `3c7d21a8fe94`) — the old key was too strict for multi-org
+   members and would have vanished with Migration C.
+
+---
+
+### ✅ Phase 6 — White-labelling (done 2026-09-19)
+
+**What it delivers.** An agency uploads its logo, picks one colour and a
+display name, and flips one switch. From then on its clients see the agency's
+product: the portal, the invite page and email, the browser tab title and every
+PDF report carry the agency's brand, and **no OPSYRA marks at all**.
+
+**Backend — `modules/agency/branding.py`** (single source of truth):
+
+- **Strict `#RRGGBB` validation** before storage — the value lands in a CSS
+  block and a PDF `<style>`, so anything looser is CSS injection.
+- **Colours are derived, not chosen.** Per theme the accent is nudged toward
+  white (dark) or black (light) by the smallest step that reaches 4.5:1 against
+  that theme's surface, and `--on-green` is whichever ink reads best on it. A
+  colour that already passes is returned untouched — `#7c3aed` stays exact in
+  light mode and becomes `#9058f0` in dark, because purple on near-black fails.
+  The frontend mirror (`lib/branding.ts`) exists only for live preview;
+  browser-verified to produce identical values.
+- **Logo re-encoded, never stored as uploaded.** Pillow decodes and writes a
+  fresh PNG (strips EXIF/XMP and anything riding along), downscales to ≤1000px,
+  and refuses >16M source pixels *before* decoding (decompression bomb).
+- `Brand.active` = switched on **and** the org's effective plan (subscription
+  status included) still has `white_label`. A downgraded or lapsed agency falls
+  back to our look automatically but keeps its settings.
+
+**Two deviations from §9, recorded here per rule 1:**
+
+1. **SVG logos are refused**, not accepted. An SVG served from our origin is a
+   document that can run script; sanitising SVG is a long tail of parser
+   differentials we do not need for a logo. PNG / WebP / JPEG only.
+2. **Logos live in Postgres** (`organizations.brand_logo_png`, migration
+   `b7e4c2a91d05`), not `infrastructure/storage` — that package is empty, and a
+   ≤1 MB blob in the DB survives container rebuilds with no volume to manage.
+   The column is **`deferred`**: the access layer loads the org on every
+   request, and must never drag the image along (pinned by a test). Served
+   publicly (the invite page and mail clients have no session) at
+   `/api/v1/branding/{org_id}/logo?v=<hash>` with `nosniff`, `CSP default-src
+   'none'` and immutable caching.
+
+**Endpoints.** `GET/PATCH /api/v1/agency/branding`, `PUT/DELETE
+/api/v1/agency/branding/logo` (JSON base64 — avoids adding a multipart
+dependency; size capped on the string before decoding). Reads need the
+`white_label` plan feature; writes need the `manage_branding` capability
+(owner/admin). `/me`, `/login` and the public invite preview return the
+resolved branding including `active`.
+
+**Frontend.**
+
+- `BrandThemeProvider` injects one `<style>` overriding exactly the five accent
+  variables (rule 4), with selectors one step more specific than the stock
+  theme's. **Scoped to app routes** — `/pricing`, `/`, legal pages stay ours
+  even for a signed-in agency (browser-verified).
+- The OPSYRA mark is replaced **at the component level** (`BrandLogo`,
+  `BrandWordmark`, `LogoLoader`), not per screen — so every existing and future
+  screen that uses them is covered. A client viewer never sees OPSYRA marks
+  even when the agency has *not* configured branding: they get the agency's
+  organization name, no logo, stock accent.
+- **Branding tab** in the agency shell: live preview (the whole app re-themes as
+  the picker moves, cleared on leaving), "adjusted for readability" notice,
+  logo upload/replace/remove, read-only for strategists.
+- Invite page wears the agency's brand before sign-in, and no longer shows a
+  client the agency-internal role blurb ("Free — never uses a seat").
+
+**Emails.** The invite email takes an `EmailBrand`: agency logo (absolute URL),
+name and contrast-checked accent button; the footer reads "Sent on behalf of
+…". Client-viewer completion emails do not exist yet — completion mail goes to
+the site's `user_id` (agency staff), so the invite is the only mail a client
+receives today.
+
+#### Four bugs found while building it
+
+1. **The PDF export had been nearly empty since Phase 0.** `build_report_context`
+   still called the dashboard handlers with the pre-Phase-0 signature
+   `(website_id, user, db)`; every call raised a `TypeError`, `_safe()`
+   swallowed it, and the PDF shipped with 1 of 10 sections. It also gated on
+   the *user's* plan, not the org's. Now it takes the `WebsiteScope` and gates
+   on `scope.tier` with the same feature keys the routes declare. On a real
+   Starter site: 10/10 sections, 10 pages.
+   `test_pdf_context_sections_are_populated` pins it.
+2. **Agency names were inserted into invite-email HTML unescaped** — HTML
+   injection into mail we send. Now escaped; the PDF footer (a CSS string, where
+   HTML escaping is the wrong tool) gets CSS hex escapes via a `css_str` filter.
+3. **Uploading a logo discarded an unsaved colour.** The upload response reset
+   the whole form from the server copy. Found only in the browser.
+4. **A client viewer whose crawl failed saw the agency's error screen** —
+   "Analysis hit a snag", a *Resume analysis* button they may not use (403) and
+   "contact support" pointing at us. Phase 5 covered the pending state but not
+   the failed one. They now get "Your report is being prepared". Found only in
+   the browser.
+
+**Test suite: 128 passing** (+33 in `tests/test_branding.py`). Regression-checked
+by injecting three faults — the stale PDF call, an unanchored hex regex, and a
+non-deferred logo column — each failed the suite naming the symptom.
+
+**Verified in a browser (Edge via Playwright, 34 checks):** owner signs in
+through the real form → Branding tab → live preview re-themes the app → invalid
+hex shows an error and falls back → logo upload → save → sidebar shows the
+agency logo and name, tab title is the agency, no OPSYRA → survives reload →
+correct variant in light mode → `/pricing` unbranded → client invite page
+branded → client portal branded, no OPSYRA text or image → client downloads a
+PDF named `brightwave-report-…` containing no "OPSYRA" → client gets 403 editing
+branding → switching branding off returns the stock accent while the portal
+still shows no OPSYRA.
+
+**Demo logins** now include the portal (branding pre-enabled, `#7c3aed`):
+
+```
+client@brightwave-demo.com      / Client@Demo2026     (client_viewer, Kapoor Jewellers)
+```
+
+**Carried into Phase 7.** `quotas.reserve()` still has no callers — pooled
+monthly quotas are defined and tested but not enforced on generation,
+re-crawl, AI Visibility or restructure. Wire them before an agency pays.
+Known cosmetic trait: the accent also drives "good" status colours (e.g. the
+"Improving" count), since both use `--shell-green`; separating them would mean
+a sixth variable, which rule 4 forbids.
+
 ---
 
 ## 0. How to read this document
@@ -1120,9 +1259,11 @@ surface family.
 
 ### Storage
 
-Logo upload → existing [`infrastructure/storage`](infrastructure/storage).
-Validate: PNG/SVG/WebP only, ≤ 512 KB, ≤ 1000px, strip EXIF, serve from our
-origin (never hotlink the agency's server). Accent stored as a validated
+Logo upload → stored re-encoded in Postgres (`organizations.brand_logo_png`,
+deferred). Validate: PNG/WebP/JPEG only — **SVG refused** (script on our
+origin), ≤ 512 KB, downscaled to ≤ 1000px, re-encoded (strips EXIF), served
+from our origin (never hotlink the agency's server). *Changed in Phase 6 — see
+the Progress Log for why.* Accent stored as a validated
 `#RRGGBB` string — reject anything that isn't, because it lands in a CSS block.
 
 ---
@@ -1503,15 +1644,16 @@ tests and in a browser.
 endpoint returns 403 for them, and no OPSYRA branding or pricing appears
 anywhere in their session. — **All three verified**, in tests and in a browser.
 
-### Phase 6 — White-labelling
+### Phase 6 — White-labelling ✅ DONE
 
-- Branding fields + logo upload + hex validation + contrast-derived `--on-green`
-- `BrandThemeProvider` injecting the five accent variables
-- Branded PDF in `modules/reporting/templates`
-- Branded emails to client viewers
+- ✅ Branding fields + logo upload + hex validation + contrast-derived `--on-green`
+- ✅ `BrandThemeProvider` injecting the five accent variables
+- ✅ Branded PDF in `modules/reporting/templates`
+- ✅ Branded emails to client viewers (the invite — the only mail they receive today)
 
 **Done when:** setting an accent hex re-themes the agency dashboard, the client
-portal and the exported PDF, with readable contrast in light and dark mode.
+portal and the exported PDF, with readable contrast in light and dark mode. —
+**Verified** in tests and a browser. See the Progress Log at the top.
 
 ### Phase 7 — Billing
 

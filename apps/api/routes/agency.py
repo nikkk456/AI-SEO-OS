@@ -14,9 +14,10 @@ decides what you can see, not the request.
 
 from __future__ import annotations
 
-import uuid
-
 import asyncio
+import base64
+import binascii
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
@@ -31,7 +32,7 @@ from core.database import get_db
 from core.database.models import ROLE_CLIENT_VIEWER, Website
 from core.logging import get_logger
 from modules.agency import clients as clients_svc
-from modules.agency import permissions, team
+from modules.agency import branding, permissions, team
 from modules.agency.portfolio import build_portfolio
 from modules.billing import quotas
 from modules.billing.entitlements import (
@@ -434,6 +435,7 @@ async def invite_member(
         ctx.org.name, invitation.role, accept_url,
         inviter_email=ctx.user.email if ctx.user else None,
         is_client_viewer=invitation.role == ROLE_CLIENT_VIEWER,
+        brand=templates.EmailBrand.from_brand(branding.resolve(ctx.org)),
     )
     await db.commit()
 
@@ -506,3 +508,153 @@ async def remove_team_member(
         raise HTTPException(status_code=422, detail=exc.as_detail())
     await db.commit()
     return Response(status_code=204)
+
+
+# ---------------------------------------------------------------------------
+# White-labelling (Phase 6) — AGENCY_MODE_BUILD_PLAN.md §9
+# ---------------------------------------------------------------------------
+
+class BrandingUpdateRequest(BaseModel):
+    """Every field optional; only the ones SENT are changed. Sending `null`
+    clears a value, which is different from not sending it."""
+
+    enabled: bool | None = None
+    name: str | None = None
+    accent_hex: str | None = None
+
+
+class LogoUploadRequest(BaseModel):
+    #: The image as base64, optionally as a `data:` URL. JSON rather than a
+    #: multipart upload so the API needs no extra form-parsing dependency; the
+    #: size cap is applied to the string before anything is decoded.
+    data_base64: str
+
+
+def _branding_response(ctx: AccessContext) -> dict:
+    brand = branding.resolve(ctx.org)
+    payload = brand.payload()
+    payload["palette"] = (
+        branding.derive_palette(brand.accent_hex) if brand.accent_hex else None
+    )
+    payload["can_edit"] = ctx.is_admin or permissions.can(
+        ctx.role, permissions.CAP_MANAGE_BRANDING
+    )
+    return payload
+
+
+@router.get("/branding")
+async def get_branding(
+    ctx: AccessContext = Depends(require_agency("white_label")),
+) -> dict:
+    """The org's white-label settings. Readable by any member — the portal
+    itself renders from `/auth/me`, this is the settings screen's source."""
+    return _branding_response(ctx)
+
+
+@router.patch("/branding")
+async def update_branding(
+    body: BrandingUpdateRequest,
+    ctx: AccessContext = Depends(
+        require_capability(permissions.CAP_MANAGE_BRANDING, "white_label")
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    org = ctx.org
+    sent = body.model_fields_set
+    try:
+        if "name" in sent:
+            org.brand_name = branding.normalize_brand_name(body.name)
+        if "accent_hex" in sent:
+            # Validated before it is stored: it is injected into a CSS block.
+            org.brand_accent_hex = branding.normalize_accent(body.accent_hex)
+    except branding.BrandingError as exc:
+        raise HTTPException(status_code=422, detail=exc.as_detail())
+    if "enabled" in sent and body.enabled is not None:
+        org.brand_enabled = body.enabled
+    await db.commit()
+    await db.refresh(org)
+    return _branding_response(ctx)
+
+
+# base64 inflates by 4/3; allow a little headroom for a data: URL prefix.
+_MAX_LOGO_B64_CHARS = (branding.MAX_LOGO_UPLOAD_BYTES * 4) // 3 + 256
+
+
+@router.put("/branding/logo")
+async def upload_logo(
+    body: LogoUploadRequest,
+    ctx: AccessContext = Depends(
+        require_capability(permissions.CAP_MANAGE_BRANDING, "white_label")
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    data = body.data_base64.strip()
+    if len(data) > _MAX_LOGO_B64_CHARS:
+        raise HTTPException(status_code=422, detail={
+            "error": "logo_too_large", "message": "Logo must be 512 KB or smaller.",
+        })
+    if data.startswith("data:"):
+        data = data.partition(",")[2]
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail={
+            "error": "logo_unreadable", "message": "That file isn't a readable image.",
+        })
+
+    try:
+        # Pillow decode + re-encode is CPU work; keep it off the event loop.
+        png = await asyncio.to_thread(branding.process_logo, raw)
+    except branding.BrandingError as exc:
+        raise HTTPException(status_code=422, detail=exc.as_detail())
+
+    org = ctx.org
+    org.brand_logo_png = png
+    org.brand_logo_url = branding.logo_path(org.id, png)
+    await db.commit()
+    await db.refresh(org)
+    return _branding_response(ctx)
+
+
+@router.delete("/branding/logo")
+async def delete_logo(
+    ctx: AccessContext = Depends(
+        require_capability(permissions.CAP_MANAGE_BRANDING, "white_label")
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    org = ctx.org
+    org.brand_logo_png = None
+    org.brand_logo_url = None
+    await db.commit()
+    await db.refresh(org)
+    return _branding_response(ctx)
+
+
+# Public, unauthenticated: the logo appears on the invite page (before login)
+# and in emails (fetched by the recipient's mail client). It is an image the
+# agency chose to show its own clients, so there is nothing to protect — but it
+# is only ever served as the PNG WE encoded, with headers that stop a browser
+# treating it as anything else.
+public_router = APIRouter(prefix="/api/v1/branding", tags=["branding"])
+
+
+@public_router.get("/{org_id}/logo")
+async def get_logo(org_id: uuid.UUID, db: AsyncSession = Depends(get_db)) -> Response:
+    from core.database.models import Organization
+
+    png = (await db.execute(
+        select(Organization.brand_logo_png).where(Organization.id == org_id)
+    )).scalar_one_or_none()
+    if not png:
+        raise HTTPException(status_code=404, detail="No logo")
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={
+            # The URL carries a content hash (?v=…), so it can cache forever.
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        },
+    )

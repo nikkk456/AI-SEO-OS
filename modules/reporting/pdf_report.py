@@ -6,8 +6,8 @@ Design:
   * We reuse the existing API route handlers as the data source so the PDF always
     mirrors exactly what each dashboard tab renders. They are plain async
     functions (the FastAPI `Depends(...)` defaults only fire when FastAPI itself
-    calls them), so we can invoke them directly with `(website_id, current_user,
-    db)`. Each is wrapped in a guard that returns None on any failure — a missing
+    calls them), so we can invoke them directly with `(website_id, scope, db)`,
+    passing the `WebsiteScope` the export route already resolved. Each is wrapped in a guard that returns None on any failure — a missing
     dataset or an entitlement gap simply omits that section, mirroring the
     frontend's `Promise.allSettled` + `canAccess` behaviour.
   * The collected context is rendered through a Jinja2 HTML template and turned
@@ -22,7 +22,7 @@ on a host without those libs.
 
 from __future__ import annotations
 
-import uuid
+import base64
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -30,7 +30,7 @@ from typing import Any, Awaitable, Callable
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logging import get_logger
-from modules.billing.entitlements import effective_tier, has_feature
+from modules.billing.entitlements import has_feature_for_tier
 
 logger = get_logger(__name__)
 
@@ -84,17 +84,25 @@ async def _safe(coro: Awaitable[Any], section: str) -> Any | None:
         return None
 
 
-def _gated(user: Any, feature: str) -> bool:
-    """Admin tokens resolve `user` to None and bypass gating; else check tier."""
-    return user is None or has_feature(user, feature)
+def _gated(scope: Any, feature: str) -> bool:
+    """Same gate the dashboard applies: the ORGANIZATION's plan, admin passes.
+
+    Calling a route handler directly skips its `Depends(resolve_website(
+    feature=...))`, so each section's feature must be checked here — and with
+    the same key the route itself declares, or the PDF and the dashboard
+    disagree about what a plan includes.
+    """
+    return scope.is_admin or has_feature_for_tier(scope.tier, feature)
 
 
-async def build_report_context(
-    website_id: uuid.UUID,
-    current_user: Any,
-    db: AsyncSession,
-) -> dict[str, Any]:
+async def build_report_context(scope: Any, db: AsyncSession) -> dict[str, Any]:
     """Gather every accessible dashboard dataset into one render context.
+
+    `scope` is the `WebsiteScope` the export route resolved — the handlers take
+    exactly that object in place of their `resolve_website` dependency. (Until
+    Phase 6 this passed `(website_id, user, db)`, the pre-Phase-0 signature;
+    every call raised, `_safe` swallowed it, and the PDF shipped nearly empty.
+    `tests/test_branding.py` now pins that the sections are populated.)
 
     Imports of the route handlers are deferred to avoid an import cycle
     (routes → reporting → routes).
@@ -112,60 +120,50 @@ async def build_report_context(
         get_validated_gaps,
     )
     from apps.api.routes.websites import get_intelligence, get_website_summary
+    from core.database.models import Organization
+    from modules.agency import branding
+
+    website_id = scope.website_id
 
     # Always-available core (no entitlement gate beyond ownership, checked upstream).
-    summary = await _safe(get_website_summary(website_id, db), "summary")
-    ai_readiness = await _safe(
-        get_ai_readiness(website_id, current_user, db), "ai_readiness"
-    )
-
+    summary = await _safe(get_website_summary(website_id, scope, db), "summary")
+    ai_readiness = await _safe(get_ai_readiness(website_id, scope, db), "ai_readiness")
     intelligence = None
-    if _gated(current_user, "intelligence"):
-        intelligence = await _safe(get_intelligence(website_id, db), "intelligence")
-
-    authority = None
-    if _gated(current_user, "authority"):
-        authority = await _safe(
-            get_authority_scores(website_id, current_user, db), "authority"
-        )
-
-    validated_gaps = funnel_risk = strategic_gaps = None
-    if _gated(current_user, "gaps_view"):
-        validated_gaps = await _safe(
-            get_validated_gaps(website_id, current_user, db), "validated_gaps"
-        )
-        funnel_risk = await _safe(
-            get_funnel_risk(website_id, current_user, db), "funnel_risk"
-        )
-        strategic_gaps = await _safe(
-            get_strategic_content_gaps(website_id, current_user, db), "strategic_gaps"
-        )
-
+    if _gated(scope, "intelligence"):   # the dashboard's tab gate; route has none
+        intelligence = await _safe(get_intelligence(website_id, scope, db), "intelligence")
     # Brand-entity plan feeds the "Critical Actions" list (same as the dashboard).
     entity_optimization = await _safe(
-        get_entity_optimization(website_id, db), "entity_optimization"
+        get_entity_optimization(website_id, scope, db), "entity_optimization"
     )
 
-    ai_visibility = None
-    if _gated(current_user, "ai_visibility"):
-        ai_visibility = await _safe(
-            get_ai_visibility(website_id, current_user, db), "ai_visibility"
+    authority = None
+    if _gated(scope, "authority"):
+        authority = await _safe(get_authority_scores(website_id, scope, db), "authority")
+
+    validated_gaps = strategic_gaps = None
+    if _gated(scope, "gaps_view"):
+        validated_gaps = await _safe(
+            get_validated_gaps(website_id, scope, db), "validated_gaps"
+        )
+        strategic_gaps = await _safe(
+            get_strategic_content_gaps(website_id, scope, db), "strategic_gaps"
         )
 
-    strategy = roadmap = None
-    if _gated(current_user, "strategy"):
+    ai_visibility = None
+    if _gated(scope, "ai_visibility_view"):
+        ai_visibility = await _safe(get_ai_visibility(website_id, scope, db), "ai_visibility")
+
+    strategy = roadmap = funnel_risk = None
+    if _gated(scope, "strategy"):
+        funnel_risk = await _safe(get_funnel_risk(website_id, scope, db), "funnel_risk")
         strategy = await _safe(
-            get_seo_strategy(website_id, current_user, None, None, None, db), "strategy"
+            get_seo_strategy(website_id, scope, None, None, None, db), "strategy"
         )
-        roadmap = await _safe(
-            get_content_roadmap(website_id, current_user, db), "roadmap"
-        )
+        roadmap = await _safe(get_content_roadmap(website_id, scope, db), "roadmap")
 
     calendar = None
-    if _gated(current_user, "calendar"):
-        calendar = await _safe(
-            get_content_calendar(website_id, current_user, db), "calendar"
-        )
+    if _gated(scope, "calendar"):
+        calendar = await _safe(get_content_calendar(website_id, scope, db), "calendar")
 
     domain = (summary or {}).get("website", {}).get("domain") or "your website"
     generated = datetime.now(timezone.utc)
@@ -176,10 +174,22 @@ async def build_report_context(
     )
     quick_wins = _compute_quick_wins(strategic_gaps)
 
+    # Branding follows the WEBSITE's organization, not the caller's session —
+    # so an admin exporting an agency client's report still gets the agency's
+    # PDF, exactly what that client would download.
+    org = (
+        await db.get(Organization, scope.website.org_id)
+        if scope.website.org_id else None
+    )
+    brand = await _pdf_brand(db, org, branding)
+
     return {
         "domain": domain,
         "logo_path": _OPSYRA_LOGO_PATH,
-        "tier": "admin" if current_user is None else effective_tier(current_user),
+        "brand": brand,
+        # A white-labelled report is handed to the agency's client, who has no
+        # business seeing which of our plans the agency is on.
+        "tier": None if brand else ("admin" if scope.is_admin else scope.tier),
         "generated_at": generated,
         "generated_label": generated.strftime("%d %B %Y, %H:%M UTC"),
         "summary": summary,
@@ -194,6 +204,33 @@ async def build_report_context(
         "calendar": calendar,
         "priorities": priorities,
         "quick_wins": quick_wins,
+    }
+
+
+async def _pdf_brand(db: AsyncSession, org: Any, branding: Any) -> dict[str, Any] | None:
+    """The agency's white-label for the PDF, or None to render as OPSYRA.
+
+    The logo is embedded as a data: URI so WeasyPrint never makes a network
+    request while rendering.
+    """
+    brand = branding.resolve(org)
+    if not brand.active:
+        return None
+    logo_uri = None
+    if brand.logo_url:
+        from sqlalchemy import select
+        from core.database.models import Organization
+
+        png = (await db.execute(
+            select(Organization.brand_logo_png).where(Organization.id == org.id)
+        )).scalar_one_or_none()
+        if png:
+            logo_uri = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+    return {
+        "name": brand.name,
+        "logo_uri": logo_uri,
+        # No accent set → the stock palette, still without OPSYRA marks.
+        "palette": branding.pdf_palette(brand.accent_hex) if brand.accent_hex else None,
     }
 
 
@@ -273,8 +310,15 @@ def _compute_quick_wins(strategic_gaps: Any) -> list[dict[str, Any]]:
 
 def render_report_pdf(context: dict[str, Any]) -> bytes:
     """Render the gathered context to PDF bytes via Jinja2 + WeasyPrint."""
-    from jinja2 import Environment, FileSystemLoader, select_autoescape
     from weasyprint import HTML
+
+    html = render_report_html(context)
+    return HTML(string=html, base_url=str(_TEMPLATE_DIR)).write_pdf()
+
+
+def render_report_html(context: dict[str, Any]) -> str:
+    """The report as HTML — the PDF's source, and what tests assert against."""
+    from jinja2 import Environment, FileSystemLoader, select_autoescape
 
     env = Environment(
         loader=FileSystemLoader(str(_TEMPLATE_DIR)),
@@ -285,14 +329,34 @@ def render_report_pdf(context: dict[str, Any]) -> bytes:
     env.filters["titleize"] = _titleize
     env.filters["r0"] = _round0
     env.filters["r1"] = _round1
+    env.filters["css_str"] = _css_str
 
-    html = env.get_template("report.html").render(**context)
-    return HTML(string=html, base_url=str(_TEMPLATE_DIR)).write_pdf()
+    return env.get_template("report.html").render(**context)
 
 
 # ---------------------------------------------------------------------------
 # Jinja filters
 # ---------------------------------------------------------------------------
+
+def _css_str(value: Any) -> Any:
+    """Make text safe inside a CSS string literal (the @page footer).
+
+    HTML autoescaping is the wrong tool there: `&#34;` inside a <style> block is
+    not decoded, so a quote in an agency's name would print as entity soup, and
+    a backslash would still escape the closing quote. CSS hex escapes are
+    correct in both respects, and escaping `<` keeps `</style>` from ever
+    appearing in the output.
+    """
+    from markupsafe import Markup
+
+    out = []
+    for ch in str(value or ""):
+        if ch in '"\\<>&\'' or ord(ch) < 0x20:
+            out.append(f"\\{ord(ch):x} ")
+        else:
+            out.append(ch)
+    return Markup("".join(out))
+
 
 def _fmt_int(value: Any) -> str:
     try:

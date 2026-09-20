@@ -120,7 +120,12 @@ export interface OrgWebsite {
 
 /** Agency white-labelling. Applied by overriding the --shell-green family. */
 export interface OrgBranding {
+  /** Branding APPLIES: switched on AND still included in the org's plan.
+   *  Resolved server-side — this is the only flag the UI should key on. */
+  active: boolean;
+  /** The agency's own switch, kept even while a downgrade makes it inactive. */
   enabled: boolean;
+  /** Display name (falls back to the org name server-side). */
   name: string | null;
   logo_url: string | null;
   accent_hex: string | null;
@@ -2258,6 +2263,8 @@ export interface InvitePreview {
   expires_at: string;
   /** True when they must choose a password; false if the account exists. */
   needs_account: boolean;
+  /** The agency's white-label — the join page is branded as theirs. */
+  branding?: OrgBranding;
 }
 
 export async function peekInvite(token: string): Promise<InvitePreview> {
@@ -2379,5 +2386,60 @@ export async function addClientSite(
     body: JSON.stringify({ url, client_id: clientId ?? null }),
   });
   if (!res.ok) throw await agencyError(res, 'Could not add that site');
+  return res.json();
+}
+
+
+// ─── White-labelling (Phase 6) ────────────────────────────────────────────────
+
+/** The five accent variables, per theme, as computed by the backend. */
+export type AccentVars = Record<
+  '--shell-green' | '--shell-green-soft' | '--shell-green-softer' | '--shell-green-faded' | '--on-green',
+  string
+>;
+
+export interface BrandingSettings extends OrgBranding {
+  palette: { dark: AccentVars; light: AccentVars } | null;
+  /** Whether this member's role may edit (owner/admin). UI only. */
+  can_edit: boolean;
+}
+
+export async function getBranding(): Promise<BrandingSettings> {
+  const res = await fetch(`${AGENCY_BASE}/branding`, { headers: authHeaders() });
+  if (!res.ok) throw await agencyError(res, 'Could not load branding');
+  return res.json();
+}
+
+/** Only the fields passed are changed; pass `null` to clear one. */
+export async function updateBranding(patch: {
+  enabled?: boolean; name?: string | null; accent_hex?: string | null;
+}): Promise<BrandingSettings> {
+  const res = await fetch(`${AGENCY_BASE}/branding`, {
+    method: 'PATCH', headers: authHeaders(), body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not save branding');
+  return res.json();
+}
+
+/** Upload a logo (PNG / WebP / JPEG, ≤ 512 KB). The server re-encodes it. */
+export async function uploadBrandLogo(file: File): Promise<BrandingSettings> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Could not read that file'));
+    reader.readAsDataURL(file);
+  });
+  const res = await fetch(`${AGENCY_BASE}/branding/logo`, {
+    method: 'PUT', headers: authHeaders(), body: JSON.stringify({ data_base64: dataUrl }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not upload the logo');
+  return res.json();
+}
+
+export async function deleteBrandLogo(): Promise<BrandingSettings> {
+  const res = await fetch(`${AGENCY_BASE}/branding/logo`, {
+    method: 'DELETE', headers: authHeaders(),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not remove the logo');
   return res.json();
 }

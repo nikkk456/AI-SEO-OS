@@ -12,6 +12,7 @@ import { shellTheme as T } from './theme';
 import { SidebarDivider, SidebarLabel, SidebarTabItem } from './SidebarPrimitives';
 import { BrandLogo } from '../BrandLogo';
 import { BrandWordmark } from '../BrandWordmark';
+import { useBrand } from '../BrandThemeProvider';
 
 export interface SidebarTab<K extends string> {
   key: K;
@@ -46,6 +47,10 @@ export function Sidebar<K extends string>({
   onTabChange,
   footer,
 }: SidebarProps<K>) {
+  // In a white-labelled session the wordmark already IS the agency's name;
+  // repeating it as the subtitle underneath reads as a glitch.
+  const { brand: whiteLabel } = useBrand();
+  const subtitle = brandSubtitle && brandSubtitle !== whiteLabel?.name ? brandSubtitle : undefined;
   return (
     <aside style={{
       width: T.sidebarWidth,
@@ -75,12 +80,12 @@ export function Sidebar<K extends string>({
             </div>
           )}
         </div>
-        {brandSubtitle && (
+        {subtitle && (
           <div style={{
             fontSize: 10, color: T.textFaint,
             letterSpacing: '0.06em', textTransform: 'uppercase',
           }}>
-            {brandSubtitle}
+            {subtitle}
           </div>
         )}
         {brandExtra}

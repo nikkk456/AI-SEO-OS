@@ -22,6 +22,7 @@ import { ScreenshotGuard } from './components/ScreenshotGuard';
 import { DevToolsGuard } from './components/DevToolsGuard';
 import { PromoBanner } from './components/PromoBanner';
 import { LogoLoader } from './components/LogoLoader';
+import { BrandThemeProvider } from './components/BrandThemeProvider';
 import { isAgencyTier, orgTier } from './lib/featureTiers';
 import './App.css';
 
@@ -129,7 +130,11 @@ export default function App() {
       <AdminAuthProvider>
         <AuthProvider>
           <BrowserRouter>
-            <AppRoutes />
+            {/* Inside the router (scopes branding to app routes) and inside
+                AuthProvider (reads the org's branding from /me). */}
+            <BrandThemeProvider>
+              <AppRoutes />
+            </BrandThemeProvider>
           </BrowserRouter>
         </AuthProvider>
       </AdminAuthProvider>

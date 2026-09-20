@@ -41,6 +41,7 @@ from core.database.models import (
     User,
 )
 from core.logging import get_logger
+from modules.agency import branding
 from modules.agency.permissions import can_assign, is_staff_role
 from modules.billing.entitlements import seat_limit_for_tier, org_tier
 
@@ -297,6 +298,9 @@ async def peek_invitation(db: AsyncSession, raw_token: str) -> dict:
         "email": inv.email,
         "role": inv.role,
         "organization": org.name if org else "",
+        # The join page is the agency's first impression on their client, so
+        # it is white-labelled too. Only the public brand fields — never data.
+        "branding": branding.resolve(org).payload(),
         "expires_at": inv.expires_at.isoformat(),
         # Tells the UI whether to ask for a new password or just to sign in.
         "needs_account": existing_user is None,

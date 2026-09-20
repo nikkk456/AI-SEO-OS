@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Building2, LayoutGrid, Users } from 'lucide-react';
+import { Building2, LayoutGrid, Palette, Users } from 'lucide-react';
 
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -29,6 +29,7 @@ import { AttentionFeed } from '../components/agency/AttentionFeed';
 import { TeamTab } from '../components/agency/TeamTab';
 import { OrgSwitcher } from '../components/agency/OrgSwitcher';
 import { ClientsTab } from '../components/agency/ClientsTab';
+import { BrandingTab } from '../components/agency/BrandingTab';
 
 /** Public plan name for the sidebar badge (falls back to the raw id). */
 function planLabel(tier: string | null | undefined): string {
@@ -36,12 +37,13 @@ function planLabel(tier: string | null | undefined): string {
   return planByTier(tier)?.name ?? tier;
 }
 
-type AgencyTab = 'portfolio' | 'clients' | 'team';
+type AgencyTab = 'portfolio' | 'clients' | 'team' | 'branding';
 
 const TAB_TITLES: Record<AgencyTab, string> = {
   portfolio: 'Portfolio',
   clients: 'Clients',
   team: 'Team',
+  branding: 'Branding',
 };
 
 export default function AgencyPage() {
@@ -107,6 +109,7 @@ export default function AgencyPage() {
       badge: totals?.needs_attention || undefined },
     { key: 'clients', label: 'Clients', icon: <Building2 size={14} /> },
     { key: 'team', label: 'Team', icon: <Users size={14} /> },
+    { key: 'branding', label: 'Branding', icon: <Palette size={14} /> },
   ];
 
   return (
@@ -147,6 +150,16 @@ export default function AgencyPage() {
       {activeTab === 'team' && (
         <div style={{ padding: 28 }}>
           <TeamTab clients={clients} currentUserId={currentUser?.id} />
+        </div>
+      )}
+
+      {activeTab === 'branding' && (
+        <div style={{ padding: 28 }}>
+          <BrandingTab
+            orgName={org?.name ?? ''}
+            // /me carries the branding the whole shell renders from.
+            onSaved={() => { void refreshUser(); }}
+          />
         </div>
       )}
 

@@ -56,9 +56,9 @@ import { BrandLogo } from '../components/BrandLogo';
 import { BrandWordmark } from '../components/BrandWordmark';
 import { NotifyMeButton } from '../components/NotifyMeButton';
 import { LogoLoader } from '../components/LogoLoader';
+import { useBrand } from '../components/BrandThemeProvider';
 import { SiteSwitcher } from '../components/agency/SiteSwitcher';
 import { OrgSwitcher } from '../components/agency/OrgSwitcher';
-import { LogoMark } from '../components/LogoMark';
 import { UpgradePlanModal } from '../components/dashboard/UpgradePlanModal';
 import { PremiumBlur } from '../components/dashboard/PremiumBlur';
 import { AuditTeaser } from '../components/dashboard/tabs/aireadiness/AuditTeaser';
@@ -947,12 +947,25 @@ export default function DashboardPage() {
    * organization, so plan alone would hand them the agency's own chrome.
    */
   const portalMode = org?.role === 'client_viewer';
+  // What the client portal calls the agency: their white-label name when set,
+  // else the organization's own name. Never ours.
+  const { brand: whiteLabel } = useBrand();
+  const portalAgency = whiteLabel?.name || org?.name || undefined;
+  // The name of the workspace being viewed. NOT `currentUser.company_name`:
+  // that is the person's OWN account, so a customer invited into an agency
+  // would see their unrelated company in the header of the agency's client
+  // site. A client sees the agency's brand; everyone else the org's name
+  // (which, for a personal account, is their company name anyway).
+  const workspaceLabel = portalMode
+    ? portalAgency
+    : (org?.name ?? currentUser?.company_name ?? undefined);
 
   const [url, setUrl] = useState('');
   const [state, setState] = useState<AppState>('idle');
   const [progress, setProgress] = useState(0);
   const [statusText, setStatusText] = useState('');
   const [websiteId, setWebsiteId] = useState<string | null>(null);
+  const knownDomain = websites.find(w => w.id === (websiteId ?? routeWebsiteId))?.domain;
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
 
@@ -1485,7 +1498,7 @@ export default function DashboardPage() {
     if (portalMode) {
       return (
         <PortalEmpty
-          agency={org?.name}
+          agency={portalAgency}
           onSignOut={handleLogoutClick}
         />
       );
@@ -1516,6 +1529,19 @@ export default function DashboardPage() {
   // With a website attached, offer "Resume analysis" (picks up from the failed
   // stage — no re-crawl). Without one, fall back to the URL form.
   if (state === 'error' && !summary) {
+    // A client viewer never sees the failure screen: its "Resume analysis" is a
+    // write they are not allowed (403), and "contact support" points them at
+    // US rather than their agency. From their side the agency is handling it —
+    // which is true, since the failed site shows on the agency's attention feed.
+    if (portalMode) {
+      return (
+        <PortalPending
+          domain={knownDomain || url || 'your website'}
+          agency={portalAgency}
+          onSignOut={handleLogoutClick}
+        />
+      );
+    }
     if (websiteId) {
       return (
         <div style={{
@@ -1581,14 +1607,16 @@ export default function DashboardPage() {
   if (isProcessing) {
     // `||` not `??`: `url` is an empty STRING before submit, which ?? keeps,
     // producing "is analysing ." with a blank site name.
-    const domainLabel = summary?.website?.domain || url || 'your website';
+    // The site's domain is known from /me before its summary exists, so a
+    // freshly added (or reloaded mid-analysis) site is named, not "your website".
+    const domainLabel = summary?.website?.domain || knownDomain || url || 'your website';
 
     // A client viewer must not see the agency-facing pipeline screen: it shows
     // internal telemetry, offers a "notify me" they did not ask for, and — as
     // a read-only role they cannot resume it — is a permanent dead end. They
     // get a plain "not ready yet" instead.
     if (portalMode) {
-      return <PortalPending domain={domainLabel} agency={org?.name} onSignOut={handleLogoutClick} />;
+      return <PortalPending domain={domainLabel} agency={portalAgency} onSignOut={handleLogoutClick} />;
     }
 
     return (
@@ -1636,9 +1664,7 @@ export default function DashboardPage() {
           org is oldest and have no way to reach the other. */}
       <OrgSwitcher />
       <SidebarAccountMenu
-        companyName={portalMode
-          ? (org?.name ?? 'Your reports')
-          : (currentUser?.company_name ?? 'Account')}
+        companyName={workspaceLabel ?? 'Account'}
         planLabel={planLabel}
         planActive={planActive}
         onUpgrade={() => setShowUpgrade(true)}
@@ -1655,12 +1681,12 @@ export default function DashboardPage() {
   const breadcrumb = routeWebsiteId
     ? [
         { label: org?.name ?? 'Portfolio', onClick: () => navigate('/agency') },
-        { label: summary?.website.domain ?? '…' },
+        { label: summary?.website.domain ?? knownDomain ?? '…' },
         { label: TAB_TITLES[activeTab] },
       ]
     : [
-        { label: currentUser?.company_name ?? 'Dashboard' },
-        { label: summary?.website.domain ?? '…' },
+        { label: workspaceLabel ?? 'Dashboard' },
+        { label: summary?.website.domain ?? knownDomain ?? '…' },
         { label: TAB_TITLES[activeTab] },
       ];
 
@@ -1753,7 +1779,7 @@ export default function DashboardPage() {
     <>
     <DashboardShell
       brand="OPSYRA"
-      brandSubtitle={portalMode ? (org?.name ?? undefined) : (currentUser?.company_name ?? undefined)}
+      brandSubtitle={workspaceLabel}
       pipelineStatus={pipelineStatus}
       tabs={TABS}
       activeTab={activeTab}
@@ -1774,7 +1800,7 @@ export default function DashboardPage() {
         }}>
           {recrawling ? (
             <>
-              <LogoMark size={22} mode="loop" />
+              <LogoLoader size={22} />
 
               <span>
                 <strong style={{ color: T.textStrong }}>Re-crawling your site</strong> to refresh

@@ -35,6 +35,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -102,6 +103,14 @@ class Organization(Base):
     brand_accent_hex: Mapped[str | None] = mapped_column(String(9), nullable=True)
     brand_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="false"
+    )
+    #: The logo itself, as a PNG we re-encoded (modules/agency/branding.py).
+    #: Kept in Postgres rather than on disk so it survives container rebuilds
+    #: with no volume to manage — it is capped at 1 MB. DEFERRED, because the
+    #: access layer loads the organization on every request and must never drag
+    #: the image bytes along with it; only the logo endpoint reads this column.
+    brand_logo_png: Mapped[bytes | None] = mapped_column(
+        LargeBinary, nullable=True, deferred=True
     )
 
     created_at: Mapped[datetime] = mapped_column(

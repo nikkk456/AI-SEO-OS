@@ -26,6 +26,7 @@ from core.utils.urls import resolve_canonical_root as _resolve_canonical_root
 from core.database.models import ROLE_CLIENT_VIEWER, Subscription, User, Website
 from core.logging import get_logger
 from modules.accounts import orgs as org_store
+from modules.agency import branding as _branding
 from modules.accounts import otp as otp_store
 from modules.accounts.email_policy import EmailPolicyError, validate_business_email
 from modules.billing import coupons, razorpay_client
@@ -556,12 +557,10 @@ async def _session_payload(
             "plan_tier": org.plan_tier,
             "subscription_status": org.subscription_status,
             "role": member.role if member else role,
-            "branding": {
-                "enabled": org.brand_enabled,
-                "name": org.brand_name,
-                "logo_url": org.brand_logo_url,
-                "accent_hex": org.brand_accent_hex,
-            },
+            # `active` is what the UI keys on: switched on AND still included
+            # in the org's plan. Resolved here, not in the browser, so a
+            # downgraded agency stops being white-labelled server-side.
+            "branding": _branding.resolve(org).payload(),
         },
         "websites": websites,
         # Every organization this person can act in, so the UI can offer a

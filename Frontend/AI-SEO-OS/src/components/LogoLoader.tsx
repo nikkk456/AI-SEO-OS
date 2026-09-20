@@ -9,6 +9,7 @@
  * panel placeholders, or inline next to a status message (`inline`).
  */
 import { LogoMark } from './LogoMark';
+import { useBrand } from './BrandThemeProvider';
 
 interface LogoLoaderProps {
   /** Glyph size in px. */
@@ -23,6 +24,7 @@ interface LogoLoaderProps {
 }
 
 export function LogoLoader({ size = 56, label, inline = false, color, style }: LogoLoaderProps) {
+  const { brand } = useBrand();
   return (
     <div
       style={{
@@ -34,7 +36,18 @@ export function LogoLoader({ size = 56, label, inline = false, color, style }: L
         ...style,
       }}
     >
-      <LogoMark size={size} mode="loop" color={color} />
+      {brand ? (
+        // White-labelled: a plain ring in the agency's accent, not our glyph.
+        <span style={{
+          width: size * 0.7, height: size * 0.7, borderRadius: '50%',
+          border: `${Math.max(2, Math.round(size / 16))}px solid var(--shell-green-softer)`,
+          borderTopColor: color ?? 'var(--shell-green)',
+          animation: 'opsyra-spin 0.9s linear infinite',
+          display: 'inline-block', flexShrink: 0,
+        }} />
+      ) : (
+        <LogoMark size={size} mode="loop" color={color} />
+      )}
       {label != null && (
         <div style={{ fontSize: 14, color: 'var(--shell-text-secondary, rgba(255,255,255,0.55))' }}>
           {label}
