@@ -148,7 +148,19 @@ class Settings(BaseSettings):
     # "404 model_not_found" for months while the dashboard just showed the
     # engine as failed, so a quarter of the AI-visibility measurement was
     # silently missing. `_engine_health` now makes that impossible to miss.
-    model_visibility_search: str = "gpt-5.5"
+    #
+    # Why the CHEAPEST model and not a flagship: what we measure is which
+    # sources the web_search layer surfaced and whether the customer's site is
+    # among them. That retrieval is the same whichever model is paired with it;
+    # the model only writes the answer around it. Measured on the same question:
+    #   gpt-5.5        6 citations   ~₹95 per 17-question run
+    #   gpt-5.6-terra  2 citations   ~₹47
+    #   gpt-5.6-luna   6 citations   ~₹18   ← this
+    # Fewer citations means fewer chances to detect the customer, i.e. a
+    # harsher score for no reason, so terra is the wrong trade at twice the
+    # price. Below this the $0.01/call web_search fee dominates anyway (~83%
+    # of the cost here), so going cheaper still saves nothing.
+    model_visibility_search: str = "gpt-5.6-luna"
     # Cost caps: queries per run × engines available = LLM/search calls per run.
     ai_visibility_max_queries: int = 18
     ai_visibility_answer_max_chars: int = 1500
