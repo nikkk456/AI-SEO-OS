@@ -54,9 +54,16 @@ def run_ai_visibility(self, website_id: str, rebuild_panel: bool = False) -> dic
             # Cooldown (defense in depth — the API enforces it too): engine
             # calls are paid; never run twice inside the window however the
             # task got queued.
+            # Only runs that actually CALLED an engine start the cooldown. A
+            # run skipped entirely for budget spent nothing and must not lock
+            # the site out for 12 hours — that turns "we were busy" into "your
+            # AI Visibility is broken until tomorrow".
             last_started = db.execute(
                 select(AIVisibilityRun.started_at)
-                .where(AIVisibilityRun.website_id == uuid.UUID(website_id))
+                .where(
+                    AIVisibilityRun.website_id == uuid.UUID(website_id),
+                    AIVisibilityRun.status != "skipped_budget",
+                )
                 .order_by(AIVisibilityRun.started_at.desc())
                 .limit(1)
             ).scalar_one_or_none()

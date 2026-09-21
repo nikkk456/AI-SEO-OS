@@ -140,8 +140,15 @@ class Settings(BaseSettings):
     # grounded request); every call passes the BudgetGuard below.
     gemini_api_key: str = ""
     gemini_visibility_model: str = "gemini-2.5-flash"
-    # OpenAI web-search-enabled model — the "ChatGPT with browsing" probe.
-    model_visibility_search: str = "gpt-4o-mini-search-preview"
+    # OpenAI web-search-grounded model — the "ChatGPT with browsing" probe.
+    #
+    # Called through the RESPONSES API with the `web_search` tool, which is the
+    # supported path. The old `gpt-4o-mini-search-preview` was deprecated on
+    # 2026-04-22 and shut down 2026-07-23; it answered every query with
+    # "404 model_not_found" for months while the dashboard just showed the
+    # engine as failed, so a quarter of the AI-visibility measurement was
+    # silently missing. `_engine_health` now makes that impossible to miss.
+    model_visibility_search: str = "gpt-5.5"
     # Cost caps: queries per run × engines available = LLM/search calls per run.
     ai_visibility_max_queries: int = 18
     ai_visibility_answer_max_chars: int = 1500
@@ -149,9 +156,19 @@ class Settings(BaseSettings):
     #  - daily_call_budget: global ceiling on engine calls per UTC day across
     #    ALL websites and engines. When exhausted, remaining calls are skipped
     #    and recorded as budget_exhausted — never silently billed.
+    #  - org_daily_call_budget: the same ceiling PER ORGANIZATION, so one
+    #    agency sweeping its 25 client sites cannot drain the global pool and
+    #    leave every other customer's checks unrun.
     #  - min_hours_between_runs: per-website cooldown; the API refuses to
     #    queue a new run before it elapses (weekly beat is unaffected).
-    ai_visibility_daily_call_budget: int = 150
+    #
+    # The arithmetic that matters: ONE run = max_queries × live engines. At 18
+    # queries and 4 engines that is 72 calls, so the old global ceiling of 150
+    # was two site-runs a day for the ENTIRE product — the third site of the
+    # day silently recorded every engine as unavailable. Sized instead for a
+    # weekly sweep burst: ~28 site-runs in a day globally, ~5 per organization.
+    ai_visibility_daily_call_budget: int = 2000
+    ai_visibility_org_daily_call_budget: int = 400
     ai_visibility_min_hours_between_runs: int = 12
 
     # Google Search Console OAuth 2.0
