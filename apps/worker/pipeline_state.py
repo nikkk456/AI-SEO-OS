@@ -228,6 +228,26 @@ def select_user_for_website(website_id: str):
     )
 
 
+def website_tier(session, website_id: str) -> str:
+    """Effective plan tier governing this website, read from its ORGANIZATION.
+
+    The one definition for the worker. Joining through `websites.user_id` to a
+    User row instead is wrong on any agency account: that column records who
+    ADDED the site, not who pays, and an agency's plan is deliberately never
+    mirrored onto member user rows — so the row reads "free" and the site gets
+    the free treatment the agency already paid not to have.
+
+    Fails closed to "free" when nothing can be resolved: over-granting paid work
+    costs money, under-granting is visible and fixable.
+    """
+    from modules.billing.entitlements import resolve_tier
+
+    row = session.execute(select_user_for_website(website_id)).first()
+    if not row:
+        return "free"
+    return resolve_tier(row[0], row[1])
+
+
 def chain_stage(engine, website_id: str, next_stage: str) -> None:
     """Trigger `next_stage` only if the account's tier reaches it; otherwise mark
     it and every later stage `skipped` so the pipeline ends cleanly (the loader
@@ -404,18 +424,21 @@ def enqueue_audit_visibility_if_due(website_id: str) -> bool:
     from datetime import datetime, timezone
     from sqlalchemy import select as _select
 
-    from modules.billing.entitlements import effective_tier
     from core.database.models import User, Website, Subscription
 
     try:
         engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
         try:
             with Session(engine) as s:
+                # Tier from the ORGANIZATION (see website_tier); the user row
+                # is only used to find the subscription that carries the guard.
+                if website_tier(s, website_id) != "audit":
+                    return False
                 user = s.execute(
                     _select(User).join(Website, Website.user_id == User.id)
                     .where(Website.id == _uuid.UUID(website_id)).limit(1)
                 ).scalar_one_or_none()
-                if user is None or effective_tier(user) != "audit":
+                if user is None:
                     return False
                 sub = s.execute(
                     _select(Subscription)
@@ -452,18 +475,13 @@ def enqueue_free_visibility_once(website_id: str) -> bool:
     """
     from sqlalchemy import select as _select
 
-    from modules.billing.entitlements import effective_tier
     from core.database.models import AIVisibilityRun, User, Website
 
     try:
         engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
         try:
             with Session(engine) as s:
-                user = s.execute(
-                    _select(User).join(Website, Website.user_id == User.id)
-                    .where(Website.id == _uuid.UUID(website_id)).limit(1)
-                ).scalar_one_or_none()
-                if user is None or effective_tier(user) != "free":
+                if website_tier(s, website_id) != "free":
                     return False  # only free accounts get the one-time run here
                 existing = s.execute(
                     _select(AIVisibilityRun.id)

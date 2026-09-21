@@ -19,7 +19,7 @@ import { queryTypeLabel } from './readinessScore';
 import { rankPagesByPriority, isUtilityPage } from './pageRelevance';
 import { PageRestructureModal } from './PageRestructureModal';
 import { useAuth } from '../../../../contexts/AuthContext';
-import { canAccess } from '../../../../lib/featureTiers';
+import { canAccess, sessionTier } from '../../../../lib/featureTiers';
 
 /** Max pages shown by default with Restructure buttons. */
 const TOP_LIMIT = 10;
@@ -116,8 +116,10 @@ export function PageCitabilitySection({ pages, bandCounts, excludedSummary, expa
   const ref = useFadeIn(160);
   // Generation (restructure) is a subscription feature — the Audit-Unlock tier is
   // diagnosis-only, so hide the Restructure button for non-generation tiers.
-  const { currentUser } = useAuth();
-  const canGenerate = canAccess(currentUser, 'generation');
+  const { currentUser, org } = useAuth();
+  // Gate on the ORGANIZATION's plan: an agency's tier never lands on the user
+  // row, so reading that row hid Restructure on sites the agency paid for.
+  const canGenerate = canAccess(sessionTier(currentUser, org), 'generation');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState<Record<string, boolean>>({});
   const [restructuringPage, setRestructuringPage] = useState<{ id: string; title: string } | null>(null);

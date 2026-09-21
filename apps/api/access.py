@@ -335,6 +335,31 @@ async def visible_websites(ctx: AccessContext, db: AsyncSession) -> list[Website
     return list((await db.execute(stmt)).scalars().all())
 
 
+async def authorise_website(
+    website_id: uuid.UUID, ctx: AccessContext, db: AsyncSession,
+) -> Website:
+    """Authorise a website the caller named INDIRECTLY — via a child row.
+
+    `resolve_website()` covers the `{website_id}` routes. Some endpoints take a
+    page, a content-plan item or a calendar item instead, and the site follows
+    from that row. Those used to guess with
+    `select(Website).where(Website.user_id == user.id).scalar_one_or_none()`,
+    which is wrong twice on an agency account: `user_id` records whoever ADDED
+    a site rather than the payer, and `scalar_one_or_none()` RAISES the moment
+    an account owns two sites — every agency after their second client.
+
+    Same rules as the gate: 404 (never 403) when the caller may not see it, so
+    a foreign id can never be confirmed to exist.
+    """
+    stmt = _visible_website_predicate(
+        select(Website).where(Website.id == website_id).options(noload("*")), ctx
+    )
+    website = (await db.execute(stmt)).scalar_one_or_none()
+    if website is None:
+        raise WebsiteNotVisible()
+    return website
+
+
 # ---------------------------------------------------------------------------
 # The gate
 # ---------------------------------------------------------------------------

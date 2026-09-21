@@ -43,7 +43,11 @@ from core.database.models import KIND_PERSONAL
 from modules.accounts import orgs as org_store
 from modules.billing import addons as addons_svc
 from modules.billing import coupons, razorpay_client
-from modules.billing.entitlements import page_limit, resolve_tier
+from modules.billing.entitlements import (
+    org_tier,
+    page_limit_for_tier,
+    resolve_tier,
+)
 
 logger = get_logger(__name__)
 
@@ -176,8 +180,10 @@ async def _apply_subscription_state(
             # it is added. Crawling "their" website here would either do
             # nothing or, worse, spend a client's crawl on whichever site
             # happened to be first.
+            # Page cap from the ORG's plan (this branch is personal-org only,
+            # where they agree — but the org stays the source of truth).
             crawl_job_id = await _start_crawl_if_needed(
-                db, user.id, max_pages=page_limit(user)
+                db, user.id, max_pages=page_limit_for_tier(org_tier(org))
             )
             await _resume_pipeline_if_analyzed(db, user.id)
         if is_renewal:

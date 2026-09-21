@@ -28,20 +28,27 @@ from core.database.models.content_plan import ContentPlan
 from core.database.models.content_calendar_item import ContentCalendarItem
 from core.logging import get_logger
 from modules.accounts import orgs as org_store
-from modules.billing.entitlements import has_feature
+from modules.billing.entitlements import has_feature_for_tier
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/v1/content-generation", tags=["content-generation"])
 
 
-def _require_generation(user: User) -> None:
+def _require_generation(ctx: AccessContext) -> None:
     """Article generation is a starter+ feature — the Audit Unlock tier is
-    diagnosis-only, no generation. Raises 403 for free/audit tiers."""
-    if not has_feature(user, "generation"):
+    diagnosis-only, no generation. Raises 403 for free/audit tiers.
+
+    Gates on the ORGANIZATION's tier (`ctx.tier`), never on the user row. An
+    agency's plan is deliberately never mirrored onto its members' user rows,
+    so `has_feature(user, ...)` reads "free" for every agency and refused
+    generation on client sites the agency had already paid for.
+    """
+    if not has_feature_for_tier(ctx.tier, "generation"):
         raise HTTPException(
             status_code=403,
             detail={"error": "upgrade_required", "feature": "generation",
+                    "current_tier": ctx.tier,
                     "message": "Article generation requires a subscription plan."},
         )
 
@@ -73,7 +80,7 @@ async def create_draft(
     Returns immediately with draft_id and status='generating'.
     Poll GET /drafts/{plan_id} to check progress.
     """
-    _require_generation(current_user)
+    _require_generation(ctx)
     website = await _get_website(current_user, db)
 
     # Verify the plan item belongs to this website
@@ -188,7 +195,7 @@ async def create_draft_from_topic(
     Returns immediately with draft_id + status='generating'.
     Poll GET /drafts/by-topic/{topic_id} for the result.
     """
-    _require_generation(current_user)
+    _require_generation(ctx)
     website = await _get_website(current_user, db)
 
     topic_r = await db.execute(
@@ -347,7 +354,7 @@ async def create_draft_from_calendar(
     generation gap topics use. Returns immediately with plan_id + status='generating'.
     Poll GET /drafts/{plan_id} for the result (the plan is the polling key).
     """
-    _require_generation(current_user)
+    _require_generation(ctx)
     website = await _get_website(current_user, db)
 
     item_r = await db.execute(
@@ -536,7 +543,7 @@ async def trigger_refresh(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Phase 6 — re-run the pipeline in refresh mode for this article."""
-    _require_generation(current_user)
+    _require_generation(ctx)
     website = await _get_website(current_user, db)
     r = await db.execute(
         select(ArticleDraft).where(

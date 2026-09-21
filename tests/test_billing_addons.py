@@ -962,3 +962,73 @@ async def test_activation_does_not_500_when_the_account_owns_several_sites(
     r = await client.get("/api/v1/billing/status", headers=auth(agency["owner_token"]))
     assert r.status_code == 200, f"activation blew up on a multi-site account: {r.text[:200]}"
     assert r.json()["subscription_status"] == "active"
+
+
+# ---------------------------------------------------------------------------
+# The WORKER must judge a site by its organization too
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_the_worker_gives_an_agency_site_the_paid_analysis(agency):
+    """Reported from production: an agency's client site came back with empty
+    Topical Authority and Gap Analysis. The worker logged
+    `Analysis tier resolved is_free=True mode=lite` — it had joined
+    websites.user_id to a User row, which reads "free" for every agency, so the
+    site got the FREE lite analysis (no entities, no topics, no embeddings) for
+    work the agency had already paid for.
+    """
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session as SyncSession
+
+    from apps.worker.pipeline_state import website_tier
+    from core.config import settings
+    from core.database.models import User
+
+    org_id = agency["org_id"]
+    await _set_tier(org_id, "agency_studio")
+
+    # The user row says "unpaid" — exactly the production state.
+    async with async_session_factory() as s:
+        owner = await s.get(User, agency["owner_id"])
+        owner.subscription_status = "pending_payment"
+        owner.plan_tier = None
+        await s.commit()
+
+    website_id = str(agency["website_ids"][0])
+    engine = create_engine(settings.database_url_sync)
+    try:
+        with SyncSession(engine) as sync:
+            tier = website_tier(sync, website_id)
+    finally:
+        engine.dispose()
+
+    assert tier == "agency_studio", (
+        f"the worker resolved {tier!r} for an agency's client site — that is the "
+        f"bug that produced a lite analysis with no entities or topics"
+    )
+    assert tier != "free"
+
+
+def test_no_worker_code_resolves_entitlements_through_websites_user_id():
+    """Build guard. `websites.user_id` records who ADDED a site, not who pays,
+    and it is dropped in Migration C. Any entitlement decision made through it
+    is wrong on every agency account."""
+    import re
+    from pathlib import Path
+
+    offenders: list[str] = []
+    joined = re.compile(r"Website\.user_id\s*==\s*User\.id")
+    for path in Path("apps/worker").rglob("*.py"):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            if not joined.search(line):
+                continue
+            # A join for NOTIFICATIONS is fine — that asks "who do we email",
+            # not "what has been paid for". Only a tier decision is a bug.
+            window = "\n".join(lines[max(0, i - 12):i + 12])
+            if "effective_tier" in window or "resolve_tier" in window:
+                offenders.append(f"{path}:{i + 1}")
+    assert not offenders, (
+        "these resolve a plan through websites.user_id instead of the "
+        "organization:\n  " + "\n  ".join(offenders)
+    )

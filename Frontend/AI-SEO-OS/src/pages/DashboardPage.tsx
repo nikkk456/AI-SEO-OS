@@ -64,6 +64,7 @@ import { PremiumBlur } from '../components/dashboard/PremiumBlur';
 import { AuditTeaser } from '../components/dashboard/tabs/aireadiness/AuditTeaser';
 import {
   canAccess, canAccessTab, isAgencyTier, isFree, orgTier, recommendationLimit,
+  sessionTier,
 } from '../lib/featureTiers';
 
 import { OverviewTab }     from '../components/dashboard/tabs/OverviewTab';
@@ -951,6 +952,10 @@ export default function DashboardPage() {
   // else the organization's own name. Never ours.
   const { brand: whiteLabel } = useBrand();
   const portalAgency = whiteLabel?.name || org?.name || undefined;
+  // What this session is entitled to. From the ORGANIZATION — an agency's plan
+  // never reaches the user row, and reading that row locked an agency's own
+  // client sites behind "upgrade" prompts for work they had already paid for.
+  const tier = sessionTier(currentUser, org);
   // The name of the workspace being viewed. NOT `currentUser.company_name`:
   // that is the person's OWN account, so a customer invited into an agency
   // would see their unrelated company in the header of the agency's client
@@ -1106,7 +1111,7 @@ export default function DashboardPage() {
   // -----------------------------------------------------------------------
 
   const loadPhase3Data = async (wId: string) => {
-    const ok = (f: string) => canAccess(currentUser, f);
+    const ok = (f: string) => canAccess(tier, f);
     try {
       // Link suggestions are not surfaced in the client dashboard (Links is an
       // admin-only tab), so we don't fetch them here.
@@ -1229,7 +1234,7 @@ export default function DashboardPage() {
     // tab), so we don't fetch them here.
     const [s, intel] = await Promise.allSettled([
       getWebsiteSummary(wId),
-      canAccess(currentUser, 'intelligence') ? getIntelligence(wId) : Promise.resolve(null),
+      canAccess(tier, 'intelligence') ? getIntelligence(wId) : Promise.resolve(null),
     ]);
     if (s.status === 'fulfilled') setSummary(s.value);
     if (intel.status === 'fulfilled' && intel.value) setIntelligence(intel.value);
@@ -1243,7 +1248,7 @@ export default function DashboardPage() {
       .catch(() => {})
       .finally(() => setAiVisibilityLoading(false));
     getEntityOptimization(wId).then(d => { if (d) setEntityOptimization(d); }).catch(() => {});
-    if (canAccess(currentUser, 'manual_recrawl'))
+    if (canAccess(tier, 'manual_recrawl'))
       getRecrawlStatus(wId).then(setRecrawlStatus).catch(() => {});
     getGscStatus().then(gs => {
       setGscConnected(gs.connected);
@@ -1322,7 +1327,7 @@ export default function DashboardPage() {
     if (!websiteId || exporting) return;
     // Gated to the Audit-Unlock tier+ — free accounts get the upgrade modal
     // instead of a 403 they can't act on.
-    if (!canAccess(currentUser, 'exports')) {
+    if (!canAccess(tier, 'exports')) {
       setShowUpgrade(true);
       return;
     }
@@ -1450,27 +1455,27 @@ export default function DashboardPage() {
   // -----------------------------------------------------------------------
   const TABS: ReadonlyArray<SidebarTab<ActiveTab>> = [
     { key: 'overview',      label: 'Dashboard' },
-    { key: 'intelligence',  label: 'Business Intel',    locked: !canAccessTab(currentUser, 'intelligence') },
-    { key: 'authority',     label: 'Topical Authority', locked: !canAccessTab(currentUser, 'authority'),    badge: canAccessTab(currentUser, 'authority')    ? authority?.topics_scored : undefined },
-    { key: 'gaps',          label: 'Gap Analysis',      locked: !canAccessTab(currentUser, 'gaps'),         badge: canAccessTab(currentUser, 'gaps')         ? (validatedGaps?.top_gaps?.length ?? competitorGaps?.gaps?.length) : undefined },
-    { key: 'strategy',      label: 'SEO Strategy',      locked: !canAccessTab(currentUser, 'strategy'),     badge: canAccessTab(currentUser, 'strategy')     ? strategy?.total_recommendations : undefined },
-    { key: 'calendar',      label: 'Content Schedule',  locked: !canAccessTab(currentUser, 'calendar'),     badge: canAccessTab(currentUser, 'calendar')     ? ((contentCalendar?.total_items ?? 0) + (contentPlan?.total_items ?? 0) || undefined) : undefined },
+    { key: 'intelligence',  label: 'Business Intel',    locked: !canAccessTab(tier, 'intelligence') },
+    { key: 'authority',     label: 'Topical Authority', locked: !canAccessTab(tier, 'authority'),    badge: canAccessTab(tier, 'authority')    ? authority?.topics_scored : undefined },
+    { key: 'gaps',          label: 'Gap Analysis',      locked: !canAccessTab(tier, 'gaps'),         badge: canAccessTab(tier, 'gaps')         ? (validatedGaps?.top_gaps?.length ?? competitorGaps?.gaps?.length) : undefined },
+    { key: 'strategy',      label: 'SEO Strategy',      locked: !canAccessTab(tier, 'strategy'),     badge: canAccessTab(tier, 'strategy')     ? strategy?.total_recommendations : undefined },
+    { key: 'calendar',      label: 'Content Schedule',  locked: !canAccessTab(tier, 'calendar'),     badge: canAccessTab(tier, 'calendar')     ? ((contentCalendar?.total_items ?? 0) + (contentPlan?.total_items ?? 0) || undefined) : undefined },
     { key: 'ai_readiness',  label: 'AEO Audit',         badge: aiReadiness?.citability_summary?.pages_scored },
-    { key: 'ai_visibility', label: 'AI Visibility',     locked: !canAccessTab(currentUser, 'ai_visibility'), badge: canAccessTab(currentUser, 'ai_visibility') ? (aiVisibility?.computed ? aiVisibility.latest_run?.queries_cited : undefined) : undefined },
+    { key: 'ai_visibility', label: 'AI Visibility',     locked: !canAccessTab(tier, 'ai_visibility'), badge: canAccessTab(tier, 'ai_visibility') ? (aiVisibility?.computed ? aiVisibility.latest_run?.queries_cited : undefined) : undefined },
   ];
 
   // Tier gating (UX only — the backend enforces access). Wrap a tab's content
   // in PremiumBlur when the user's plan can't reach `feature`; the blurred real
   // content + CTA drives the upgrade.
   const gate = (feature: string, title: string, subtitle: string, node: ReactNode): ReactNode =>
-    canAccess(currentUser, feature)
+    canAccess(tier, feature)
       ? node
       : (
         <PremiumBlur
           onUpgrade={() => setShowUpgrade(true)}
           title={title}
           subtitle={subtitle}
-          ctaLabel={isFree(currentUser) ? 'Unlock for ₹1499 + GST' : 'Upgrade plan'}
+          ctaLabel={isFree(tier) ? 'Unlock for ₹1499 + GST' : 'Upgrade plan'}
         >
           {node}
         </PremiumBlur>
@@ -1734,7 +1739,7 @@ export default function DashboardPage() {
           Manual re-crawl/re-analyse is a Pro+ benefit; Starter and below only
           get the automatic background cadence, so the button is hidden for them.
           The backend gates the endpoint too — hiding it is purely UX. */}
-      {!portalMode && canAccess(currentUser, 'manual_recrawl') && (() => {
+      {!portalMode && canAccess(tier, 'manual_recrawl') && (() => {
         // remaining === null means unlimited (Agency); a number is the cap left.
         const remaining = recrawlStatus?.remaining ?? null;
         const exhausted = remaining === 0;
@@ -1846,7 +1851,7 @@ export default function DashboardPage() {
           onConnectGsc={handleConnectGsc}
           onSelectGscProperty={handleSelectGscProperty}
           onJumpToTab={setActiveTab}
-          showGsc={canAccess(currentUser, 'strategy')}
+          showGsc={canAccess(tier, 'strategy')}
         />
       )}
       {summary && activeTab === 'intelligence' && gate(
@@ -1864,7 +1869,7 @@ export default function DashboardPage() {
             if (eo) setEntityOptimization(eo);
           }}
           onResumePipeline={retryPipeline}
-          brandPlanLocked={canAccess(currentUser, 'intelligence') && !canAccess(currentUser, 'strategy')}
+          brandPlanLocked={canAccess(tier, 'intelligence') && !canAccess(tier, 'strategy')}
           onUpgrade={() => setShowUpgrade(true)}
         />
       )}
@@ -1877,11 +1882,11 @@ export default function DashboardPage() {
           funnelRisk={funnelRisk}
           phase3HasData={phase3HasData}
           onRefresh={() => websiteId && loadPhase3Data(websiteId)}
-          maxClusters={recommendationLimit(currentUser) ?? 5}
+          maxClusters={recommendationLimit(tier) ?? 5}
           // Only capped tiers (recommendationLimit !== null) get the upsell. Free/
           // Audit/Starter cap at 3 and Pro at 5; Agency is uncapped (null) so the
           // 5 it renders is a display default, not a plan limit — no upsell there.
-          onUpgrade={recommendationLimit(currentUser) != null ? () => setShowUpgrade(true) : undefined}
+          onUpgrade={recommendationLimit(tier) != null ? () => setShowUpgrade(true) : undefined}
         />
       )}
       {summary && activeTab === 'gaps' && gate(
@@ -1907,7 +1912,7 @@ export default function DashboardPage() {
         />
       )}
       {summary && activeTab === 'strategy' && (
-        canAccess(currentUser, 'strategy') ? (
+        canAccess(tier, 'strategy') ? (
           <StrategyTab
             strategy={strategy}
             phase3HasData={phase3HasData}
@@ -1934,7 +1939,7 @@ export default function DashboardPage() {
         )
       )}
       {summary && activeTab === 'calendar' && (
-        canAccess(currentUser, 'calendar') ? (
+        canAccess(tier, 'calendar') ? (
           <UnifiedScheduleTab
             calendar={contentCalendar}
             roadmap={contentPlan}
@@ -1963,7 +1968,7 @@ export default function DashboardPage() {
         )
       )}
       {summary && activeTab === 'ai_readiness' && (
-        isFree(currentUser) ? (
+        isFree(tier) ? (
           <AuditTeaser aiReadiness={aiReadiness} onUpgrade={() => setShowUpgrade(true)} />
         ) : (
           <AiReadinessTab
@@ -1979,8 +1984,8 @@ export default function DashboardPage() {
         <AiVisibilityTab
           visibility={aiVisibility}
           loading={aiVisibilityLoading}
-          canRun={canAccess(currentUser, 'ai_visibility')}
-          lockRecommendations={!canAccess(currentUser, 'ai_visibility')}
+          canRun={canAccess(tier, 'ai_visibility')}
+          lockRecommendations={!canAccess(tier, 'ai_visibility')}
           onUpgrade={() => setShowUpgrade(true)}
           onRun={async () => { if (websiteId) await runAiVisibility(websiteId); }}
           onRefresh={async () => { if (websiteId) { const d = await getAiVisibility(websiteId); if (d) setAiVisibility(d); } }}

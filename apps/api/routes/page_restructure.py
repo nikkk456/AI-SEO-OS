@@ -19,13 +19,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apps.api.routes.auth import get_current_user
 from apps.api import quota_guard
 from modules.billing import quotas
-from apps.api.access import AccessContext, require_write_context
+from apps.api.access import (
+    AccessContext,
+    authorise_website,
+    require_context,
+    require_write_context,
+)
 from core.database import get_db
 from core.database.models import User, Website
 from core.database.models.page import Page
 from core.database.models.page_restructure import PageRestructure
 from core.logging import get_logger
-from modules.billing.entitlements import has_feature, page_restructure_limit
+from modules.billing.entitlements import (
+    has_feature_for_tier,
+    page_restructure_limit_for_tier,
+)
 
 logger = get_logger(__name__)
 
@@ -34,22 +42,21 @@ router = APIRouter(prefix="/api/v1/page-restructure", tags=["page-restructure"])
 
 async def _verify_page_ownership(
     page_id: uuid.UUID,
-    user: User,
+    ctx: AccessContext,
     db: AsyncSession,
 ) -> tuple[Page, Website]:
-    """Confirm the page belongs to this user's website."""
-    website_r = await db.execute(select(Website).where(Website.user_id == user.id))
-    website = website_r.scalar_one_or_none()
-    if not website:
-        raise HTTPException(status_code=404, detail="No website found for this account")
+    """Confirm the caller may touch this page, via the site it belongs to.
 
-    page_r = await db.execute(
-        select(Page).where(Page.id == page_id, Page.website_id == website.id)
-    )
-    page = page_r.scalar_one_or_none()
+    Derives the site FROM THE PAGE and authorises that, instead of assuming the
+    caller has exactly one website. The old version asked for
+    `Website.user_id == user.id` and called `scalar_one_or_none()`, which on an
+    agency account picked the wrong site — or raised once the agency had two.
+    """
+    page = (await db.execute(select(Page).where(Page.id == page_id))).scalar_one_or_none()
     if not page:
         raise HTTPException(status_code=404, detail="Page not found")
 
+    website = await authorise_website(page.website_id, ctx, db)
     return page, website
 
 
@@ -64,13 +71,14 @@ async def trigger_restructure(
     Trigger AI restructure for a page.
     Creates or resets the page_restructures record, dispatches the Celery task.
     """
-    if not has_feature(current_user, "generation"):
+    # ORG tier, not the user row — see content_generation._require_generation.
+    if not has_feature_for_tier(ctx.tier, "generation"):
         raise HTTPException(
             status_code=403,
             detail={"error": "upgrade_required", "feature": "generation",
                     "message": "Page restructure requires a subscription plan."},
         )
-    page, website = await _verify_page_ownership(page_id, current_user, db)
+    page, website = await _verify_page_ownership(page_id, ctx, db)
 
     # Upsert a restructure record in 'generating' state
     existing_r = await db.execute(
@@ -82,7 +90,7 @@ async def trigger_restructure(
     # other page stays read-only. Re-restructuring an already-restructured page
     # (existing record) never counts against the cap. Enforced here so the limit
     # holds even if the UI is bypassed.
-    limit = page_restructure_limit(current_user)
+    limit = page_restructure_limit_for_tier(ctx.tier)
     if existing is None and limit is not None:
         used = (
             await db.execute(
@@ -154,14 +162,14 @@ async def trigger_restructure(
 @router.get("/{page_id}")
 async def get_restructure(
     page_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
+    ctx: AccessContext = Depends(require_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
     Poll restructure status and retrieve result.
     Also returns the page's original extracted_text for the side-by-side view.
     """
-    page, _ = await _verify_page_ownership(page_id, current_user, db)
+    page, _ = await _verify_page_ownership(page_id, ctx, db)
 
     result_r = await db.execute(
         select(PageRestructure).where(PageRestructure.page_id == page_id)

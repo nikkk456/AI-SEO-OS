@@ -95,23 +95,28 @@ def run_all_ai_visibility() -> dict:
     from sqlalchemy.orm import Session
 
     from core.database.models import BusinessUnderstanding, User, Website
-    from modules.billing.entitlements import effective_tier
+    from modules.billing.entitlements import effective_tier, org_tier
 
     engine = create_engine(settings.database_url_sync)
     with Session(engine) as db:
         # Business understanding exists ⇒ the pipeline ran ⇒ a query panel can
         # be built. Websites still mid-crawl are skipped until next week. Join the
         # owner so we can resolve tier and skip free accounts (one-time only).
+        # Tier comes from the ORGANIZATION that pays for the site, not from
+        # whoever added it — on an agency account those are different people,
+        # and the user row reads "free".
+        from core.database.models import Organization
+
         rows = db.execute(
-            select(BusinessUnderstanding.website_id, User)
+            select(BusinessUnderstanding.website_id, Organization)
             .join(Website, Website.id == BusinessUnderstanding.website_id)
-            .join(User, User.id == Website.user_id)
+            .join(Organization, Organization.id == Website.org_id)
         ).all()
 
     triggered = 0
     skipped_free = 0
-    for wid, user in rows:
-        if effective_tier(user) == "free":
+    for wid, org in rows:
+        if org_tier(org) == "free":
             skipped_free += 1
             continue
         run_ai_visibility.delay(str(wid))

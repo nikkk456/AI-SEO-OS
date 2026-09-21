@@ -142,9 +142,10 @@ export const MONTHLY_QUOTAS: Partial<Record<Tier, Record<QuotaMetric, number | n
 };
 MONTHLY_QUOTAS.agency = MONTHLY_QUOTAS.agency_studio;
 
-/** Max recommendation items this user's tier may see (null = unlimited). */
-export function recommendationLimit(user: AuthUser | null | undefined): number | null {
-  return RECOMMENDATION_LIMITS[effectiveTier(user)] ?? null;
+/** Max recommendation items this tier may see (null = unlimited).
+ *  Takes a tier, not a user — see {@link sessionTier}. */
+export function recommendationLimit(tier: Tier): number | null {
+  return RECOMMENDATION_LIMITS[tier] ?? null;
 }
 
 /**
@@ -198,14 +199,35 @@ export function tierRank(tier: Tier): number {
   return TIER_RANK[tier] ?? 0;
 }
 
-/** True if the user's effective tier meets the feature's minimum tier. */
-export function canAccess(user: AuthUser | null | undefined, feature: string): boolean {
-  const required = FEATURE_MIN_TIER[feature] ?? 'free';
-  return tierRank(effectiveTier(user)) >= tierRank(required);
+/**
+ * The tier that governs THIS SESSION — the only thing the UI should gate on.
+ *
+ * The organization is the source of truth, because that is what is billed. An
+ * agency's plan is deliberately never copied onto its members' user rows
+ * (modules/accounts/orgs.set_plan), so anything reading the user row sees
+ * "free" for an agency and locks their client sites behind upsells — for work
+ * the agency has already paid for. The user row is the fallback only for
+ * accounts with no org, and disappears with users.plan_tier in Migration C.
+ *
+ * The gates below take a TIER, not a user, so every call site has to say where
+ * its answer came from. `tests/test_frontend_gating.py` fails the build if one
+ * goes back to reading the user row.
+ */
+export function sessionTier(
+  user: AuthUser | null | undefined, org: Org | null | undefined,
+): Tier {
+  if (org) return orgTier(org);
+  return effectiveTier(user);
 }
 
-export function isFree(user: AuthUser | null | undefined): boolean {
-  return effectiveTier(user) === 'free';
+/** True if `tier` meets the feature's minimum. Pass {@link sessionTier}. */
+export function canAccess(tier: Tier, feature: string): boolean {
+  const required = FEATURE_MIN_TIER[feature] ?? 'free';
+  return tierRank(tier) >= tierRank(required);
+}
+
+export function isFree(tier: Tier): boolean {
+  return tier === 'free';
 }
 
 /** Dashboard tab key → the feature that unlocks it. Tabs not listed are free. */
@@ -220,8 +242,8 @@ export const TAB_FEATURE: Record<string, string> = {
   calendar: 'calendar',
 };
 
-export function canAccessTab(user: AuthUser | null | undefined, tabKey: string): boolean {
+export function canAccessTab(tier: Tier, tabKey: string): boolean {
   const feature = TAB_FEATURE[tabKey] ?? 'free';
   if (feature === 'free') return true;
-  return canAccess(user, feature);
+  return canAccess(tier, feature);
 }
