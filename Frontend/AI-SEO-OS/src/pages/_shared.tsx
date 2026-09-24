@@ -184,6 +184,7 @@ export function PageFooter() {
                 { label: 'Blog',                path: '/blog' },
                 { label: 'Best AEO Tools',      path: '/blog/best-aeo-tools' },
                 { label: 'Profound Alternatives', path: '/blog/profound-alternatives' },
+                { label: 'AEO Tools in India',   path: '/blog/aeo-tools-india' },
                 { label: 'What is AEO?',        path: '/blog/what-is-answer-engine-optimization' },
               ].map(l => (
                 <Link key={l.label} to={l.path} style={linkStyle}>{l.label}</Link>

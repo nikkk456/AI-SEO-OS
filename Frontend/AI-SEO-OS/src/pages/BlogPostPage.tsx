@@ -18,6 +18,7 @@ import { SHARED_CSS, PageNav, PageFooter } from './_shared';
 import { Seo } from '../components/Seo';
 import { getPost, relatedPosts, formatDate } from '../lib/blog';
 import { seoFor } from '../lib/seoRoutes';
+import { authorByName } from '../lib/authors';
 
 const ARTICLE_CSS = `
   .ar-prose { max-width: 760px; }
@@ -101,6 +102,7 @@ export default function BlogPostPage() {
   }
 
   const related = relatedPosts(post);
+  const author = authorByName(post.author);
   const meta = seoFor(`/blog/${post.slug}`);
 
   return (
@@ -139,10 +141,13 @@ export default function BlogPostPage() {
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 fontSize: 14, fontWeight: 700, color: T.green,
               }}>
-                {post.author.split(' ').map(n => n[0]).join('').slice(0, 2)}
+                {author?.initials ?? post.author.split(' ').map(n => n[0]).join('').slice(0, 2)}
               </div>
               <div style={{ fontSize: 13.5, color: T.textSecondary, lineHeight: 1.5 }}>
-                <Link to="/authors/nikhil-mishra" className="pg-link" style={{ fontWeight: 600 }}>{post.author}</Link>
+                {author
+                  ? <Link to={`/authors/${author.slug}`} className="pg-link" style={{ fontWeight: 600 }}>{post.author}</Link>
+                  : <span style={{ fontWeight: 600, color: T.textPrimary }}>{post.author}</span>}
+                {author && <span style={{ color: T.textFaint }}> · {author.role}</span>}
                 <div style={{ fontSize: 12.5, color: T.textFaint }}>
                   <time dateTime={post.datePublished}>{formatDate(post.datePublished)}</time>
                   {post.dateModified !== post.datePublished && (

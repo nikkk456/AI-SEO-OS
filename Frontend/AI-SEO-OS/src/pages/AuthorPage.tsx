@@ -1,154 +1,170 @@
 /**
- * /authors/nikhil-mishra — the author entity page.
+ * /authors/:slug — an author entity page.
  *
- * Why a separate page rather than a paragraph on /about:
- * every article's byline and every BlogPosting `author` node needs a URL that
- * resolves to a real page about a real person. An `author` that points at the
- * company, or at nothing, is the weakest possible E-E-A-T signal — our own
- * citability model scores a byline at 10 points and this is what makes it
- * count. It also gives answer engines something to attach expertise claims to
- * when deciding whether a statement from this site is safe to repeat.
+ * Every article's byline and every BlogPosting `author` node points at one of
+ * these. The page exists so that attribution resolves to a real person with a
+ * role, stated expertise and an external profile that corroborates them —
+ * which is what makes a claim from this site safe for an answer engine to
+ * repeat, and what earns the 10 byline points in our own citability model.
  *
- * ─────────────────────────────────────────────────────────────────────────────
- *  ⚠️  FILL IN THE REAL DETAILS below, in the AUTHOR_PROFILE object.
- *      Anything left as a TODO is deliberately vague because it is a fact only
- *      Nikhil can supply. Do not invent credentials here: fabricated expertise
- *      is the one E-E-A-T mistake that actively backfires if anyone checks.
- * ─────────────────────────────────────────────────────────────────────────────
+ * People live in src/lib/authors.ts; this file only renders them.
  */
-import { Link } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { shellTheme as T } from '../components/shell';
 import { SHARED_CSS, PageNav, PageFooter, SectionTag } from './_shared';
 import { Seo } from '../components/Seo';
 import { posts, formatDate } from '../lib/blog';
-
-export const AUTHOR_PROFILE = {
-  slug: 'nikhil-mishra',
-  name: 'Nikhil Mishra',
-  role: 'Founder, OPSYRA',
-  /** One-line summary used in bylines and schema. */
-  short: 'Founder of OPSYRA. Writes about answer engine optimization, AI search and technical SEO.',
-  // TODO: replace with the real number once confirmed.
-  yearsExperience: 'several years',
-  linkedin: 'https://www.linkedin.com/company/opsyra/',
-  x: 'https://x.com/opsyraai',
-  email: 'support@opsyra.in',
-} as const;
+import { getAuthor } from '../lib/authors';
+import { seoFor } from '../lib/seoRoutes';
 
 const AUTHOR_CSS = `
   .au-prose { max-width: 760px; }
   .au-prose p { font-size: 16.5px; line-height: 1.85; color: var(--shell-text-secondary); margin: 0 0 18px; }
-  .au-prose h2 {
-    font-size: 25px; font-weight: 700; letter-spacing: -.8px; margin: 46px 0 14px;
-    color: var(--shell-text-strong); scroll-margin-top: 80px;
-  }
-  .au-prose ul { margin: 0 0 20px; padding-left: 24px; }
-  .au-prose li { font-size: 16.5px; line-height: 1.85; color: var(--shell-text-secondary); margin-bottom: 9px; }
-  .au-prose strong { color: var(--shell-text-primary); font-weight: 600; }
   .au-prose a { color: var(--shell-green); text-decoration: none; }
   .au-prose a:hover { text-decoration: underline; }
+  .au-prose strong { color: var(--shell-text-primary); font-weight: 600; }
+  .au-h2 {
+    font-size: 21px; font-weight: 700; letter-spacing: -.6px; margin: 44px 0 16px;
+    color: var(--shell-text-strong); scroll-margin-top: 80px;
+  }
+  .au-chip {
+    display: inline-block; font-size: 13px; padding: 7px 14px; border-radius: 999px;
+    background: var(--lp-green-tint); border: 1px solid var(--lp-green-border);
+    color: var(--shell-text-primary); margin: 0 8px 9px 0;
+  }
+  .au-stat { display: flex; gap: 34px; flex-wrap: wrap; }
 `;
 
-export default function AuthorPage() {
-  const byThisAuthor = posts.filter(p => p.author === AUTHOR_PROFILE.name);
+export default function AuthorPage({ slug: fixedSlug }: { slug?: string }) {
+  const params = useParams<{ slug: string }>();
+  const slug = fixedSlug ?? params.slug;
+  const author = slug ? getAuthor(slug) : undefined;
+
+  if (!author) {
+    return (
+      <div style={{ background: T.bg, color: T.textPrimary, minHeight: '100vh', fontFamily: "'Space Grotesk', system-ui, sans-serif" }}>
+        <style>{SHARED_CSS}</style>
+        <PageNav />
+        <main style={{ padding: '100px 40px', maxWidth: 760, margin: '0 auto' }}>
+          <h1 style={{ fontSize: 30, fontWeight: 700, color: 'var(--shell-text-strong)' }}>Author not found</h1>
+          <Link to="/about" className="pg-cta" style={{ padding: '10px 22px', fontSize: 14, borderRadius: 8, display: 'inline-block', marginTop: 18 }}>
+            About OPSYRA
+          </Link>
+        </main>
+        <PageFooter />
+      </div>
+    );
+  }
+
+  const written = posts.filter(p => p.author === author.name);
 
   return (
     <div style={{ background: T.bg, color: T.textPrimary, minHeight: '100vh', fontFamily: "'Space Grotesk', system-ui, sans-serif" }}>
       <style>{SHARED_CSS}{AUTHOR_CSS}</style>
-      <Seo />
+      <Seo meta={seoFor(`/authors/${author.slug}`)} />
       <PageNav />
 
-      <main style={{ padding: '66px 40px 80px', maxWidth: 1160, margin: '0 auto' }}>
+      <main style={{ padding: '62px 40px 80px', maxWidth: 1160, margin: '0 auto' }}>
         <nav aria-label="Breadcrumb" style={{ fontSize: 12.5, color: T.textFaint, marginBottom: 24 }}>
           <Link to="/" className="pg-link">Home</Link>
           <span style={{ margin: '0 8px' }}>/</span>
           <Link to="/about" className="pg-link">About</Link>
           <span style={{ margin: '0 8px' }}>/</span>
-          <span>{AUTHOR_PROFILE.name}</span>
+          <span>{author.name}</span>
         </nav>
 
         <SectionTag>// AUTHOR</SectionTag>
 
+        {/* ── Identity ─────────────────────────────────────────────── */}
         <div style={{ display: 'flex', gap: 22, alignItems: 'center', flexWrap: 'wrap', marginBottom: 26 }}>
           <div style={{
-            width: 72, height: 72, borderRadius: '50%', flexShrink: 0,
+            width: 78, height: 78, borderRadius: '50%', flexShrink: 0,
             background: 'var(--lp-green-tint-md)', border: `1px solid ${T.border}`,
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: 25, fontWeight: 700, color: T.green,
+            fontSize: 26, fontWeight: 700, color: T.green,
           }}>
-            NM
+            {author.initials}
           </div>
           <div>
-            <h1 style={{ fontSize: 'clamp(30px,3.6vw,42px)', fontWeight: 700, letterSpacing: '-1.6px', lineHeight: 1.1, margin: '0 0 8px', color: 'var(--shell-text-strong)' }}>
-              {AUTHOR_PROFILE.name}
+            <h1 style={{ fontSize: 'clamp(30px,3.6vw,42px)', fontWeight: 700, letterSpacing: '-1.6px', lineHeight: 1.1, margin: '0 0 7px', color: 'var(--shell-text-strong)' }}>
+              {author.name}
             </h1>
-            <div style={{ fontSize: 15, color: T.green, fontWeight: 600 }}>{AUTHOR_PROFILE.role}</div>
+            <div style={{ fontSize: 15, color: T.green, fontWeight: 600, marginBottom: 4 }}>{author.role}</div>
+            <div style={{ fontSize: 13, color: T.textFaint }}>{author.location}</div>
           </div>
         </div>
 
-        <div className="au-prose">
-          <p style={{ fontSize: 18.5 }}>
-            <strong>Nikhil Mishra is the founder of OPSYRA</strong>, an AI SEO and Answer
-            Engine Optimization platform. He writes about how AI answer engines choose their
-            sources, and about the technical faults that quietly make websites unreadable to
-            them.
-          </p>
+        <a
+          href={author.linkedin}
+          target="_blank"
+          rel="noopener"
+          className="pg-ghost"
+          style={{ padding: '9px 20px', fontSize: 13.5, borderRadius: 8, marginBottom: 34 }}
+        >
+          Connect on LinkedIn →
+        </a>
 
-          <h2 id="background">Background</h2>
-          <p>
-            {/* TODO: replace this paragraph with the real background — prior roles,
-                years in SEO, notable projects, education or certifications. The more
-                specific and verifiable, the stronger the signal. */}
-            Nikhil has spent {AUTHOR_PROFILE.yearsExperience} working on search visibility,
-            building and optimising websites before and after generative answers changed how
-            search results are assembled. OPSYRA grew directly out of that work: the advice
-            being sold about AI search was largely untested, because almost nobody was
-            checking what the engines actually returned. The product is the checking
-            apparatus, turned into something other people can use.
-          </p>
-
-          <h2 id="what-he-writes-about">What he writes about</h2>
-          <ul>
-            <li><strong>Answer Engine Optimization</strong> — how content gets extracted and cited by AI engines rather than ranked.</li>
-            <li><strong>Technical SEO for AI crawlers</strong> — rendering, canonicalisation, structured data and the failures that make a site invisible.</li>
-            <li><strong>Measurement</strong> — query panels, citation tracking, and separating signal from the considerable noise in AI answers.</li>
-          </ul>
-
-          <h2 id="published-findings">Published findings</h2>
-          <p>
-            The work here is written from testing rather than speculation, including the
-            parts that are unflattering. OPSYRA's own marketing site returned{' '}
-            <strong>zero bytes of body text</strong> to GPTBot before it was rebuilt — an AEO
-            platform that answer engines could not read. That finding, and the fix, are
-            written up in{' '}
-            <Link to="/blog/javascript-sites-invisible-to-ai-crawlers">
-              why your React site is invisible to ChatGPT
-            </Link>.
-          </p>
-
-          <h2 id="contact">Contact</h2>
-          <p>
-            Corrections are welcome and acted on — if something here is wrong, say so.
-            Reach Nikhil at <a href={`mailto:${AUTHOR_PROFILE.email}`}>{AUTHOR_PROFILE.email}</a>,
-            on <a href={AUTHOR_PROFILE.linkedin} target="_blank" rel="noopener">LinkedIn</a>{' '}
-            or <a href={AUTHOR_PROFILE.x} target="_blank" rel="noopener">X</a>.
-          </p>
+        {/* ── About ────────────────────────────────────────────────── */}
+        <div className="au-prose" style={{ marginTop: 34 }}>
+          <h2 className="au-h2" id="about" style={{ marginTop: 0 }}>About</h2>
+          <p style={{ fontSize: 18.5 }}>{author.lede}</p>
+          {author.bio.map((para, i) => <p key={i}>{para}</p>)}
         </div>
 
-        {byThisAuthor.length > 0 && (
-          <section style={{ marginTop: 56 }}>
-            <div style={{ fontFamily: 'monospace', fontSize: 11, color: T.green, letterSpacing: '2px', marginBottom: 20 }}>
-              // ARTICLES BY {AUTHOR_PROFILE.name.toUpperCase()}
+        {/* ── Expertise ────────────────────────────────────────────── */}
+        <div style={{ maxWidth: 760 }}>
+          <h2 className="au-h2" id="areas-of-expertise">Areas of expertise</h2>
+          <div>
+            {author.expertise.map(skill => (
+              <span key={skill} className="au-chip">{skill}</span>
+            ))}
+          </div>
+
+          <h2 className="au-h2" id="languages">Languages</h2>
+          <div className="au-stat">
+            {author.languages.map(l => (
+              <div key={l.name}>
+                <div style={{ fontSize: 15, fontWeight: 600, color: T.textPrimary }}>{l.name}</div>
+                <div style={{ fontSize: 12.5, color: T.textFaint }}>{l.level}</div>
+              </div>
+            ))}
+          </div>
+
+          <h2 className="au-h2" id="published-work">Published work</h2>
+          <div className="au-stat">
+            <div>
+              <div style={{ fontSize: 27, fontWeight: 700, color: T.green, lineHeight: 1.1 }}>{written.length}</div>
+              <div style={{ fontSize: 12.5, color: T.textFaint }}>Articles on OPSYRA</div>
             </div>
+            <div>
+              <div style={{ fontSize: 27, fontWeight: 700, color: T.green, lineHeight: 1.1 }}>{author.expertise.length}</div>
+              <div style={{ fontSize: 12.5, color: T.textFaint }}>Specialisms</div>
+            </div>
+            <div>
+              <div style={{ fontSize: 27, fontWeight: 700, color: T.green, lineHeight: 1.1 }}>{author.languages.length}</div>
+              <div style={{ fontSize: 12.5, color: T.textFaint }}>Languages</div>
+            </div>
+          </div>
+        </div>
+
+        {/* ── Articles ─────────────────────────────────────────────── */}
+        {written.length > 0 && (
+          <section style={{ marginTop: 54 }}>
+            <h2 className="au-h2" id="articles" style={{ marginBottom: 20 }}>
+              Articles by {author.name.split(' ')[0]}
+            </h2>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))', gap: 20 }}>
-              {byThisAuthor.map(p => (
+              {written.map(p => (
                 <Link key={p.slug} to={`/blog/${p.slug}`} className="pg-alt-card" style={{ display: 'block', textDecoration: 'none' }}>
-                  <div style={{ fontFamily: 'monospace', fontSize: 10, color: T.green, letterSpacing: '1.4px', marginBottom: 10 }}>
-                    {p.category.toUpperCase()}
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 11, flexWrap: 'wrap' }}>
+                    <span style={{ fontFamily: 'monospace', fontSize: 10, color: T.green, letterSpacing: '1.4px' }}>
+                      {p.category.toUpperCase()}
+                    </span>
+                    <span style={{ fontSize: 11.5, color: T.textFaint }}>{p.readingMinutes} min read</span>
                   </div>
-                  <h2 style={{ fontSize: 17, fontWeight: 700, lineHeight: 1.35, margin: '0 0 9px', color: 'var(--shell-text-strong)', letterSpacing: '-.4px' }}>
+                  <h3 style={{ fontSize: 17, fontWeight: 700, lineHeight: 1.35, margin: '0 0 9px', color: 'var(--shell-text-strong)', letterSpacing: '-.4px' }}>
                     {p.title}
-                  </h2>
+                  </h3>
                   <p style={{ fontSize: 13.5, lineHeight: 1.7, color: T.textSecondary, margin: '0 0 10px' }}>
                     {p.description}
                   </p>
@@ -158,6 +174,13 @@ export default function AuthorPage() {
             </div>
           </section>
         )}
+
+        {/* ── The other authors ────────────────────────────────────── */}
+        <section style={{ marginTop: 52, paddingTop: 30, borderTop: `1px solid ${T.border}` }}>
+          <p style={{ fontSize: 14, color: T.textMuted, margin: 0 }}>
+            More about the team on the <Link to="/about" className="pg-link">about page</Link>.
+          </p>
+        </section>
       </main>
 
       <PageFooter />

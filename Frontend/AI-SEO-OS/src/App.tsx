@@ -20,6 +20,7 @@ import BlogPostPage from './pages/BlogPostPage';
 import SolutionPage from './pages/SolutionPage';
 import AuthorPage from './pages/AuthorPage';
 import { solutions } from './lib/solutions';
+import { authors } from './lib/authors';
 import ContactPage from './pages/ContactPage';
 import TermsPage from './pages/legal/TermsPage';
 import PrivacyPolicyPage from './pages/legal/PrivacyPolicyPage';
@@ -80,13 +81,15 @@ function AppRoutes() {
       <Route path="/aeo-geo"  element={<AeoGeoPage />} />
       <Route path="/pricing"  element={<PricingPage />} />
       <Route path="/about"    element={<AboutPage />} />
-      <Route path="/authors/nikhil-mishra" element={<AuthorPage />} />
       <Route path="/blog"     element={<BlogIndexPage />} />
       <Route path="/blog/:slug" element={<BlogPostPage />} />
       {/* Category landing pages live at the root (/ai-visibility-tracker, …),
           generated from content/solutions so adding a page needs no route. */}
       {solutions.map(s => (
         <Route key={s.slug} path={`/${s.slug}`} element={<SolutionPage slug={s.slug} />} />
+      ))}
+      {authors.map(a => (
+        <Route key={a.slug} path={`/authors/${a.slug}`} element={<AuthorPage slug={a.slug} />} />
       ))}
       <Route path="/contact"  element={<ContactPage />} />
       <Route path="/terms"          element={<TermsPage />} />

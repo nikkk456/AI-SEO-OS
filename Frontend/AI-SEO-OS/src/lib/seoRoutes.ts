@@ -11,6 +11,10 @@ import {
 } from './seo';
 import { posts } from './blog';
 import { solutions } from './solutions';
+import { authors, authorByName } from './authors';
+
+/** Stable @id for a person, referenced from every article they wrote. */
+const personId = (slug: string) => `${SITE_URL}/#person-${slug}`;
 
 const HOME_FAQS = [
   {
@@ -121,45 +125,6 @@ const staticRoutes: SeoMeta[] = [
     ],
   },
   {
-    path: '/authors/nikhil-mishra',
-    title: 'Nikhil Mishra — Founder of OPSYRA',
-    description:
-      'Nikhil Mishra is the founder of OPSYRA and writes about answer engine optimization, AI search and technical SEO.',
-    keywords: 'Nikhil Mishra, OPSYRA founder, AEO expert, answer engine optimization author',
-    changefreq: 'monthly',
-    priority: '0.6',
-    schema: [
-      breadcrumbSchema([
-        { name: 'Home', path: '/' },
-        { name: 'About', path: '/about' },
-        { name: 'Nikhil Mishra', path: '/authors/nikhil-mishra' },
-      ]),
-      {
-        '@type': 'ProfilePage',
-        '@id': `${SITE_URL}/authors/nikhil-mishra#profile`,
-        url: absolute('/authors/nikhil-mishra'),
-        mainEntity: { '@id': `${SITE_URL}/#person-nikhil` },
-        isPartOf: { '@id': WEBSITE_ID },
-      },
-      {
-        '@type': 'Person',
-        '@id': `${SITE_URL}/#person-nikhil`,
-        name: AUTHOR.name,
-        jobTitle: AUTHOR.jobTitle,
-        url: absolute('/authors/nikhil-mishra'),
-        worksFor: { '@id': ORGANIZATION_ID },
-        knowsAbout: [
-          'Answer Engine Optimization',
-          'Generative Engine Optimization',
-          'Technical SEO',
-          'Structured data',
-          'AI search visibility',
-        ],
-        sameAs: [...AUTHOR.sameAs],
-      },
-    ],
-  },
-  {
     path: '/blog',
     title: 'AEO & AI Search Blog | OPSYRA',
     description:
@@ -232,12 +197,14 @@ const blogRoutes: SeoMeta[] = posts.map(post => {
     mainEntityOfPage: { '@type': 'WebPage', '@id': url },
     datePublished: post.datePublished,
     dateModified: post.dateModified,
-    author: {
-      '@type': 'Person',
-      '@id': `${SITE_URL}/#person-nikhil`,
-      name: post.author,
-      url: AUTHOR.url,
-    },
+    author: authorByName(post.author)
+      ? {
+          '@type': 'Person',
+          '@id': personId(authorByName(post.author)!.slug),
+          name: post.author,
+          url: absolute(`/authors/${authorByName(post.author)!.slug}`),
+        }
+      : { '@type': 'Person', name: post.author },
     publisher: { '@id': `${SITE_URL}/#organization` },
     image: `${SITE_URL}/Logo.png`,
     inLanguage: 'en',
@@ -308,7 +275,49 @@ const solutionRoutes: SeoMeta[] = solutions.map(page => {
   };
 });
 
-export const seoRoutes: SeoMeta[] = [...staticRoutes, ...solutionRoutes, ...blogRoutes];
+/**
+ * One page per author. ProfilePage + Person, with the Person given a stable
+ * @id that every article's `author` node references — so "who wrote this" is an
+ * explicit edge in the graph rather than a name string an engine has to match.
+ */
+const authorRoutes: SeoMeta[] = authors.map(author => ({
+  path: `/authors/${author.slug}`,
+  title: `${author.name} — ${author.role}, OPSYRA`,
+  description: author.short,
+  keywords: [author.name, 'OPSYRA', ...author.expertise].join(', '),
+  changefreq: 'monthly' as const,
+  priority: '0.6',
+  schema: [
+    breadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'About', path: '/about' },
+      { name: author.name, path: `/authors/${author.slug}` },
+    ]),
+    {
+      '@type': 'ProfilePage',
+      '@id': `${absolute(`/authors/${author.slug}`)}#profile`,
+      url: absolute(`/authors/${author.slug}`),
+      mainEntity: { '@id': personId(author.slug) },
+      isPartOf: { '@id': WEBSITE_ID },
+    },
+    {
+      '@type': 'Person',
+      '@id': personId(author.slug),
+      name: author.name,
+      jobTitle: author.role,
+      url: absolute(`/authors/${author.slug}`),
+      worksFor: { '@id': ORGANIZATION_ID },
+      description: author.short,
+      knowsAbout: author.expertise,
+      knowsLanguage: author.languages.map(l => l.name),
+      sameAs: [author.linkedin, ...(author.sameAs ?? [])],
+    },
+  ],
+}));
+
+export const seoRoutes: SeoMeta[] = [
+  ...staticRoutes, ...solutionRoutes, ...authorRoutes, ...blogRoutes,
+];
 
 const byPath = new Map(seoRoutes.map(r => [r.path, r]));
 
