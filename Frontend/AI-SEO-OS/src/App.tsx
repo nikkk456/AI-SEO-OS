@@ -14,6 +14,9 @@ import AdminOverviewPage from './pages/admin/AdminOverviewPage';
 import AdminWebsitePage from './pages/admin/AdminWebsitePage';
 import GscCallbackPage from './pages/GscCallbackPage';
 import PricingPage from './pages/PricingPage';
+import AboutPage from './pages/AboutPage';
+import BlogIndexPage from './pages/BlogIndexPage';
+import BlogPostPage from './pages/BlogPostPage';
 import ContactPage from './pages/ContactPage';
 import TermsPage from './pages/legal/TermsPage';
 import PrivacyPolicyPage from './pages/legal/PrivacyPolicyPage';
@@ -73,6 +76,9 @@ function AppRoutes() {
       <Route path="/"        element={<LandingPage />} />
       <Route path="/aeo-geo"  element={<AeoGeoPage />} />
       <Route path="/pricing"  element={<PricingPage />} />
+      <Route path="/about"    element={<AboutPage />} />
+      <Route path="/blog"     element={<BlogIndexPage />} />
+      <Route path="/blog/:slug" element={<BlogPostPage />} />
       <Route path="/contact"  element={<ContactPage />} />
       <Route path="/terms"          element={<TermsPage />} />
       <Route path="/privacy"        element={<PrivacyPolicyPage />} />

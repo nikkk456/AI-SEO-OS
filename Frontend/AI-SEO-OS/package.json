@@ -5,11 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "sitemap": "node scripts/generate-sitemap.mjs",
-    "prebuild": "node scripts/generate-sitemap.mjs",
-    "build": "tsc -b && vite build",
+    "sitemap": "node scripts/prerender.mjs",
+    "build": "tsc -b && node scripts/prerender.mjs",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:spa": "tsc -b && vite build"
   },
   "dependencies": {
     "lucide-react": "^1.16.0",

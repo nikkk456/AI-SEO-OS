@@ -1,7 +1,7 @@
 /**
  * Shared nav, footer, CSS tokens and helpers used by every public page.
  */
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { ThemeToggle, shellTheme as T } from '../components/shell';
 import { BrandLogo } from '../components/BrandLogo';
 import { BrandWordmark } from '../components/BrandWordmark';
@@ -32,9 +32,13 @@ export const SHARED_CSS = `
   }
 
   /* ── Shared UI classes ───────────────────────────────────────── */
+  /* These three classes are used on both <button> and <a> (nav/footer links are
+     real anchors so crawlers can follow them), so they must reset anchor
+     defaults — underline, inline layout and the visited colour. */
   .pg-nav-btn {
     background: none; border: none; color: var(--shell-text-muted); font-size: 14px;
     cursor: pointer; padding: 6px 14px; font-family: inherit; transition: color .15s;
+    text-decoration: none; display: inline-block; line-height: 1.5; white-space: nowrap;
   }
   .pg-nav-btn:hover { color: var(--shell-text-primary); }
   .pg-nav-active { color: var(--shell-green) !important; }
@@ -45,6 +49,7 @@ export const SHARED_CSS = `
   .pg-cta {
     background: var(--shell-green); color: #000; font-weight: 700; border: none;
     cursor: pointer; font-family: inherit; transition: opacity .15s, transform .15s;
+    text-decoration: none; display: inline-block; line-height: 1.5; white-space: nowrap;
   }
   .pg-cta:hover { opacity:.85; transform:translateY(-1px); }
   :root[data-theme="light"] .pg-cta { color: #ffffff; }
@@ -53,7 +58,12 @@ export const SHARED_CSS = `
     background: transparent; color: var(--shell-text-muted); font-weight: 500;
     border: 1px solid var(--shell-border); cursor: pointer; font-family: inherit;
     transition: color .15s, border-color .15s;
+    text-decoration: none; display: inline-block; line-height: 1.5; white-space: nowrap;
   }
+
+  /* In-copy links inside articles and the footer. */
+  .pg-link { color: var(--shell-green); text-decoration: none; }
+  .pg-link:hover { text-decoration: underline; }
   .pg-ghost:hover { color: var(--shell-text-primary); border-color: var(--shell-border-strong); }
   :root[data-theme="light"] .pg-ghost { border-color: #94a3b8; color: #475569; }
   :root[data-theme="light"] .pg-ghost:hover { border-color: #475569; color: #0f172a; }
@@ -86,7 +96,7 @@ export const SHARED_CSS = `
   .pg-faq:last-child { border-bottom: none; }
 `;
 
-export type ActiveNav = 'aeo' | 'pricing' | 'contact' | null;
+export type ActiveNav = 'aeo' | 'pricing' | 'contact' | 'blog' | 'about' | null;
 
 /** Support email — shown on the contact page and linked from the footer. */
 export const SUPPORT_EMAIL = 'support@opsyra.in';
@@ -100,43 +110,57 @@ export function SectionTag({ children }: { children: string }) {
   );
 }
 
-/** Shared sticky navigation */
+/**
+ * Shared sticky navigation.
+ *
+ * Every destination is a real <a href> (react-router's <Link>), not a button
+ * with an onClick. It used to be buttons, which meant a crawler fetching the
+ * page found zero outbound links: /pricing, /aeo-geo and /blog were reachable
+ * only through the sitemap, and no internal link equity flowed anywhere.
+ * <Link> still does client-side navigation, so nothing changes for users.
+ */
 export function PageNav({ active }: { active?: ActiveNav }) {
-  const navigate = useNavigate();
   return (
     <nav style={{ position: 'sticky', top: 0, zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 40px', height: 60, background: 'var(--lp-nav-bg)', backdropFilter: 'blur(12px)', borderBottom: `1px solid ${T.border}` }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={() => navigate('/')}>
+      <Link to="/" aria-label="OPSYRA home" style={{ display: 'flex', alignItems: 'center', gap: 10, textDecoration: 'none' }}>
         <BrandLogo size={28} />
         <BrandWordmark size={16} />
-      </div>
+      </Link>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-        <button onClick={() => navigate('/aeo-geo')}   className={`pg-nav-btn${active === 'aeo' ? ' pg-nav-active' : ''}`}>AEO / GEO</button>
-        <button onClick={() => navigate('/#roadmap')}  className="pg-nav-btn">Roadmap</button>
-        <button onClick={() => navigate('/pricing')}   className={`pg-nav-btn${active === 'pricing' ? ' pg-nav-active' : ''}`}>Pricing</button>
-        <button onClick={() => navigate('/contact')}   className={`pg-nav-btn${active === 'contact' ? ' pg-nav-active' : ''}`}>Contact</button>
+        <Link to="/aeo-geo" className={`pg-nav-btn${active === 'aeo' ? ' pg-nav-active' : ''}`}>AEO / GEO</Link>
+        <Link to="/blog"    className={`pg-nav-btn${active === 'blog' ? ' pg-nav-active' : ''}`}>Blog</Link>
+        <Link to="/pricing" className={`pg-nav-btn${active === 'pricing' ? ' pg-nav-active' : ''}`}>Pricing</Link>
+        <Link to="/about"   className={`pg-nav-btn${active === 'about' ? ' pg-nav-active' : ''}`}>About</Link>
+        <Link to="/contact" className={`pg-nav-btn${active === 'contact' ? ' pg-nav-active' : ''}`}>Contact</Link>
         <div style={{ width: 1, height: 20, background: T.border, margin: '0 10px' }} />
         <ThemeToggle />
-        <button onClick={() => navigate('/auth')} className="pg-ghost" style={{ padding: '7px 16px', fontSize: 13, borderRadius: 8, marginLeft: 6 }}>Sign In</button>
-        <button onClick={() => navigate('/auth')} className="pg-cta"   style={{ padding: '8px 20px', fontSize: 13, borderRadius: 8, marginLeft: 6 }}>Get Started</button>
+        <Link to="/auth" className="pg-ghost" style={{ padding: '7px 16px', fontSize: 13, borderRadius: 8, marginLeft: 6 }}>Sign In</Link>
+        <Link to="/auth" className="pg-cta"   style={{ padding: '8px 20px', fontSize: 13, borderRadius: 8, marginLeft: 6 }}>Get Started</Link>
       </div>
     </nav>
   );
 }
 
-/** Shared footer — no STACK column */
+/**
+ * Shared footer — no STACK column.
+ *
+ * Like the nav, every entry is a real anchor. The footer is the main internal
+ * link surface on deep pages, so these links are what spread crawl discovery
+ * and link equity to /blog, /about and the legal pages.
+ */
 export function PageFooter() {
-  const navigate = useNavigate();
+  const linkStyle = { fontSize: 13, color: T.textMuted, marginBottom: 11, display: 'block', textDecoration: 'none' } as const;
   return (
     <footer style={{ borderTop: `1px solid ${T.border}`, padding: '44px 40px 32px', background: T.bg }}>
       <div style={{ maxWidth: 1160, margin: '0 auto' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 40, marginBottom: 40 }}>
 
           <div style={{ maxWidth: 260 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer' }} onClick={() => navigate('/')}>
+            <Link to="/" aria-label="OPSYRA home" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, textDecoration: 'none' }}>
               <BrandLogo size={24} />
               <BrandWordmark size={14} />
-            </div>
+            </Link>
             <p style={{ fontSize: 12, color: T.textMuted, margin: 0, lineHeight: 1.75 }}>
               AI-driven SEO intelligence for the answer engine era. Built for founders, agencies, and content teams.
             </p>
@@ -146,35 +170,37 @@ export function PageFooter() {
             <div>
               <div style={{ fontSize: 10, fontWeight: 700, color: T.textMuted, letterSpacing: '.1em', marginBottom: 16 }}>PRODUCT</div>
               {[
-                { label: 'AEO / GEO',       path: '/aeo-geo' },
-                { label: 'Pricing',         path: '/pricing' },
-                { label: 'Zone Matrix',     path: '/aeo-geo' },
+                { label: 'AEO / GEO',   path: '/aeo-geo' },
+                { label: 'Pricing',     path: '/pricing' },
+                { label: 'Zone Matrix', path: '/aeo-geo#zone-matrix' },
               ].map(l => (
-                <div key={l.label} onClick={() => navigate(l.path)} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, cursor: 'pointer' }}>{l.label}</div>
+                <Link key={l.label} to={l.path} style={linkStyle}>{l.label}</Link>
               ))}
             </div>
             <div>
-              <div style={{ fontSize: 10, fontWeight: 700, color: T.textMuted, letterSpacing: '.1em', marginBottom: 16 }}>ACCOUNT</div>
+              <div style={{ fontSize: 10, fontWeight: 700, color: T.textMuted, letterSpacing: '.1em', marginBottom: 16 }}>RESOURCES</div>
               {[
-                { label: 'Sign In',         path: '/auth' },
-                { label: 'Get Started', path: '/auth' },
+                { label: 'Blog',                 path: '/blog' },
+                { label: 'What is AEO?',         path: '/blog/what-is-answer-engine-optimization' },
+                { label: 'AEO vs SEO',           path: '/blog/aeo-vs-seo' },
               ].map(l => (
-                <div key={l.label} onClick={() => navigate(l.path)} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, cursor: 'pointer' }}>{l.label}</div>
+                <Link key={l.label} to={l.path} style={linkStyle}>{l.label}</Link>
               ))}
             </div>
             <div>
               <div style={{ fontSize: 10, fontWeight: 700, color: T.textMuted, letterSpacing: '.1em', marginBottom: 16 }}>COMPANY</div>
-              <div onClick={() => navigate('/contact')} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, cursor: 'pointer' }}>Contact</div>
-              <a href={`mailto:${SUPPORT_EMAIL}`} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, display: 'block', textDecoration: 'none' }}>{SUPPORT_EMAIL}</a>
+              <Link to="/about" style={linkStyle}>About</Link>
+              <Link to="/contact" style={linkStyle}>Contact</Link>
+              <a href={`mailto:${SUPPORT_EMAIL}`} style={linkStyle}>{SUPPORT_EMAIL}</a>
             </div>
             <div>
               <div style={{ fontSize: 10, fontWeight: 700, color: T.textMuted, letterSpacing: '.1em', marginBottom: 16 }}>LEGAL</div>
               {[
-                { label: 'Terms & Conditions',  path: '/terms' },
-                { label: 'Privacy Policy',      path: '/privacy' },
+                { label: 'Terms & Conditions',    path: '/terms' },
+                { label: 'Privacy Policy',        path: '/privacy' },
                 { label: 'Cancellation & Refund', path: '/refund-policy' },
               ].map(l => (
-                <div key={l.label} onClick={() => navigate(l.path)} style={{ fontSize: 13, color: T.textMuted, marginBottom: 11, cursor: 'pointer' }}>{l.label}</div>
+                <Link key={l.label} to={l.path} style={linkStyle}>{l.label}</Link>
               ))}
             </div>
           </div>

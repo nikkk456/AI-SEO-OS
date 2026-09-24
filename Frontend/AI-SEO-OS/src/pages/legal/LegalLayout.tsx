@@ -17,6 +17,7 @@ import { useEffect, type ReactNode } from 'react';
 import { shellTheme as T } from '../../components/shell';
 import { SHARED_CSS, PageNav, PageFooter, SectionTag, SUPPORT_EMAIL } from '../_shared';
 import { Reveal, REVEAL_CSS } from '../../lib/anim';
+import { Seo } from '../../components/Seo';
 
 /* ── Company / legal config — single source of truth ──────────────────────── */
 export const LEGAL = {
@@ -79,6 +80,7 @@ export function LegalLayout({
   return (
     <div style={{ background: T.bg, color: T.textPrimary, minHeight: '100vh', fontFamily: "'Space Grotesk', system-ui, sans-serif" }}>
       <style>{SHARED_CSS + LEGAL_CSS}</style>
+      <Seo />
       <PageNav />
 
       <section style={{ padding: '72px 28px 80px' }}>

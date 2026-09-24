@@ -15,6 +15,7 @@ import { SHARED_CSS, SectionTag, PageNav, PageFooter, SUPPORT_EMAIL } from './_s
 import { Reveal, REVEAL_CSS } from '../lib/anim';
 import { submitContactForm } from '../lib/api';
 import { Mail, Clock, MessageSquare, ArrowRight, Check, ArrowLeft, Loader2, AlertCircle } from 'lucide-react';
+import { Seo } from '../components/Seo';
 
 /* Field limits — kept in lock-step with the backend Pydantic model. */
 const LIMITS = { name: 80, email: 160, company: 120, message: 2000 } as const;
@@ -221,6 +222,7 @@ export default function ContactPage() {
   return (
     <div className="ct-root">
       <style>{SHARED_CSS + CSS}</style>
+      <Seo />
       <PageNav active="contact" />
 
       <section style={{ position: 'relative', padding: '96px 28px 88px', overflow: 'hidden' }}>

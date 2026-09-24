@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { shellTheme as T } from '../components/shell';
 import { SHARED_CSS, SectionTag, PageNav, PageFooter, G } from './_shared';
+import { Seo } from '../components/Seo';
 
 const W = { maxWidth: 1160, margin: '0 auto', padding: '88px 40px' };
 
@@ -71,6 +72,7 @@ export default function AeoGeoPage() {
       <style>{SHARED_CSS}</style>
 
       <div style={{ minHeight: '100vh', background: T.bg, color: T.textPrimary, fontFamily: '-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif', overflowX: 'hidden' }}>
+        <Seo />
         <PageNav active="aeo" />
 
         {/* ══ HERO ══════════════════════════════════════════════════════════ */}
