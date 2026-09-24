@@ -22,12 +22,11 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.routes.auth import get_current_user
+from apps.api.access import WebsiteScope, resolve_website
 from core.database import get_db
-from core.database.models import User, Website
 from core.database.models.content_calendar_item import ContentCalendarItem
 from core.logging import get_logger
-from modules.billing.entitlements import recommendation_limit
+from modules.billing.entitlements import recommendation_limit_for_tier
 
 logger = get_logger(__name__)
 
@@ -37,14 +36,6 @@ router = APIRouter(tags=["content-calendar"])
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-async def _get_website(user: User, db: AsyncSession) -> Website:
-    result = await db.execute(select(Website).where(Website.user_id == user.id))
-    website = result.scalar_one_or_none()
-    if not website:
-        raise HTTPException(status_code=404, detail="No website found for this account")
-    return website
-
 
 def _item_to_dict(item: ContentCalendarItem) -> dict:
     return {
@@ -88,13 +79,10 @@ def _item_to_dict(item: ContentCalendarItem) -> dict:
 @router.get("/api/v1/websites/{website_id}/content-calendar")
 async def get_content_calendar(
     website_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
+    scope: WebsiteScope = Depends(resolve_website(feature="calendar")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return the 4-week monthly content calendar, grouped by week."""
-    website = await _get_website(current_user, db)
-    if website.id != website_id:
-        raise HTTPException(status_code=403, detail="Access denied")
 
     result = await db.execute(
         select(ContentCalendarItem)
@@ -109,7 +97,7 @@ async def get_content_calendar(
     # items and top `limit` gap items (lowest source_priority = highest
     # priority). Enforced here so a lower tier can never see more scheduled
     # content than its plan allows. total_available drives the upsell CTA.
-    limit = recommendation_limit(current_user)
+    limit = recommendation_limit_for_tier(scope.tier)
     total_available = len(items)
     if limit is not None:
         by_source: dict[str, list] = {}
@@ -148,7 +136,7 @@ async def get_content_calendar(
 @router.post("/api/v1/websites/{website_id}/content-calendar/rebuild")
 async def rebuild_calendar(
     website_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
+    scope: WebsiteScope = Depends(resolve_website(feature="calendar", write=True)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -161,9 +149,6 @@ async def rebuild_calendar(
     from sqlalchemy.orm import Session as SyncSession
     from modules.content_calendar.calendar_engine import ContentCalendarEngine
 
-    website = await _get_website(current_user, db)
-    if website.id != website_id:
-        raise HTTPException(status_code=403, detail="Access denied")
 
     # Load strategy data from saved SeoRecommendation rows
     recs_result = await db.execute(
@@ -237,13 +222,10 @@ async def update_item_status(
     website_id: uuid.UUID,
     item_id: uuid.UUID,
     body: StatusUpdate,
-    current_user: User = Depends(get_current_user),
+    scope: WebsiteScope = Depends(resolve_website(feature="calendar", write=True)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Update the status of a calendar item."""
-    website = await _get_website(current_user, db)
-    if website.id != website_id:
-        raise HTTPException(status_code=403, detail="Access denied")
 
     result = await db.execute(
         select(ContentCalendarItem).where(

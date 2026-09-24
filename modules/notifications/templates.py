@@ -12,6 +12,9 @@ the text wordmark so the email always has a brand lockup.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from html import escape as _esc
+
 from core.config import settings
 
 _BRAND = "#00d97e"
@@ -20,8 +23,47 @@ _INK = "#0b1220"
 _MUTED = "#5b6472"
 
 
-def _logo_lockup() -> str:
+@dataclass(frozen=True)
+class EmailBrand:
+    """An agency's white-label, for emails sent on its behalf (Phase 6).
+
+    Build it with `EmailBrand.from_brand(...)` so the accent is the validated,
+    contrast-checked one — never a raw user string.
+    """
+
+    name: str
+    logo_url: str | None      # ABSOLUTE url; mail clients have no base origin
+    accent: str               # #rrggbb, readable on white
+    on_accent: str            # text colour to put on an accent fill
+
+    @classmethod
+    def from_brand(cls, brand) -> "EmailBrand | None":
+        """From a resolved `modules.agency.branding.Brand`; None if inactive."""
+        from modules.agency import branding
+
+        if not brand.active:
+            return None
+        accent, on = _BRAND, _BRAND_DEEP
+        if brand.accent_hex:
+            light = branding.derive_palette(brand.accent_hex)["light"]
+            accent, on = light["--shell-green"], light["--on-green"]
+        logo = f"{settings.public_origin}{brand.logo_url}" if brand.logo_url else None
+        return cls(name=brand.name or "", logo_url=logo, accent=accent, on_accent=on)
+
+
+def _logo_lockup(brand: EmailBrand | None = None) -> str:
     """Logo image + wordmark (image degrades to alt text if blocked)."""
+    if brand is not None:
+        img = (
+            f'<img src="{_esc(brand.logo_url)}" height="34" alt="{_esc(brand.name)}" '
+            f'style="display:inline-block;vertical-align:middle;border:0;margin-right:9px;max-width:160px;" />'
+            if brand.logo_url else ""
+        )
+        return (
+            f'{img}'
+            f'<span style="font-size:17px;font-weight:800;color:{_INK};vertical-align:middle;">'
+            f'{_esc(brand.name)}</span>'
+        )
     img = ""
     if settings.email_logo_url:
         img = (
@@ -35,15 +77,24 @@ def _logo_lockup() -> str:
     )
 
 
-def _shell(inner: str) -> str:
-    """Wrap body markup in the shared branded card."""
+def _shell(inner: str, brand: EmailBrand | None = None) -> str:
+    """Wrap body markup in the shared branded card.
+
+    With an agency `brand` the card carries THEIR logo and name and no OPSYRA
+    marks at all — a white-labelled client must never see ours.
+    """
+    footer = (
+        f"Sent on behalf of {_esc(brand.name)}."
+        if brand is not None
+        else "Sent by OPSYRA · Optimization Platform for Search Yield, Ranking &amp; Answers."
+    )
     return f"""\
 <div style="margin:0;padding:32px 16px;background:#f4f6f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
   <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:496px;margin:0 auto;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e6e9ee;box-shadow:0 10px 40px rgba(11,18,32,.06);">
-    <tr><td style="padding:24px 32px 20px;border-bottom:1px solid #eef1f4;">{_logo_lockup()}</td></tr>
+    <tr><td style="padding:24px 32px 20px;border-bottom:1px solid #eef1f4;">{_logo_lockup(brand)}</td></tr>
     <tr><td style="padding:0;">{inner}</td></tr>
     <tr><td style="padding:18px 32px;background:#fafbfc;border-top:1px solid #eef1f4;font-size:11px;color:#9aa3af;line-height:1.6;">
-      Sent by OPSYRA · Optimization Platform for Search Yield, Ranking &amp; Answers.<br/>
+      {footer}<br/>
       If you didn't request this, you can safely ignore this email.
     </td></tr>
   </table>
@@ -387,3 +438,83 @@ def completion_push(run_type: str, domain: str, dashboard_url: str) -> dict:
         # Same tag across a run so a re-delivered push replaces rather than stacks.
         "tag": "opsyra-analysis-complete",
     }
+
+
+def team_invite_email(
+    org_name: str,
+    role: str,
+    accept_url: str,
+    inviter_email: str | None = None,
+    is_client_viewer: bool = False,
+    brand: EmailBrand | None = None,
+) -> tuple[str, str, str]:
+    """Invitation to join an agency's OPSYRA team (or its client portal).
+
+    A client viewer gets deliberately different wording: they are the agency's
+    CUSTOMER, not a colleague, and the email should read as "your agency has
+    set up your reporting access" rather than "join a team".
+
+    With an active agency `brand` the email is fully white-labelled: their
+    logo, name and accent, and no mention of OPSYRA anywhere.
+    """
+    # The org name is agency-chosen text going into HTML — escape it.
+    display = brand.name if brand else org_name
+    org = _esc(display)
+    product = "" if brand else " on OPSYRA"
+    if is_client_viewer:
+        subject = f"{display} has shared your SEO dashboard with you"
+        headline = f"{org} has set up your dashboard"
+        blurb = (
+            f"{org} has given you read-only access to reports on how AI search "
+            "engines see your website."
+            if brand else
+            f"{org} uses OPSYRA to track how AI search engines see your "
+            "website. They've given you read-only access to your own reports."
+        )
+        cta = "View my dashboard"
+    else:
+        subject = f"You've been invited to join {display}{product}"
+        headline = f"Join {org}{product}"
+        role_label = {"owner": "an owner", "admin": "an admin",
+                      "strategist": "a strategist"}.get(role, f"a {_esc(role)}")
+        blurb = (
+            f"You've been invited to join <strong>{org}</strong> as "
+            f"{role_label}. You'll be able to work across every client site in "
+            "their account."
+        )
+        cta = "Accept invitation"
+
+    from_line = (
+        f'<p style="margin:0 0 18px;font-size:12.5px;color:{_MUTED};">'
+        f"Invited by {_esc(inviter_email)}.</p>"
+        if inviter_email else ""
+    )
+    button_bg = brand.accent if brand else _BRAND
+    button_fg = brand.on_accent if brand else _BRAND_DEEP
+
+    inner = f"""\
+<div style="padding:30px 32px 34px;">
+  <p style="margin:0 0 8px;font-size:17px;color:{_INK};font-weight:700;">{headline}</p>
+  <p style="margin:0 0 20px;font-size:14px;color:{_MUTED};line-height:1.65;">{blurb}</p>
+  {from_line}
+  <a href="{_esc(accept_url)}"
+     style="display:inline-block;padding:13px 26px;background:{button_bg};color:{button_fg};
+            font-size:14px;font-weight:700;text-decoration:none;border-radius:10px;">
+    {cta}
+  </a>
+  <p style="margin:22px 0 0;font-size:12px;color:{_MUTED};line-height:1.6;">
+    This link expires in 7 days. If you weren't expecting it, you can ignore this email —
+    nothing happens until you open the link.
+  </p>
+</div>"""
+
+    # The plain-text part is built from the raw name, not the HTML-escaped one.
+    text_head = headline.replace(org, display)
+    text_blurb = blurb.replace(org, display).replace("<strong>", "").replace("</strong>", "")
+    text = (
+        f"{text_head}\n\n"
+        f"{text_blurb}\n\n"
+        f"{cta}: {accept_url}\n\n"
+        f"This link expires in 7 days.\n\n— {display if brand else 'OPSYRA'}"
+    )
+    return subject, _shell(inner, brand), text

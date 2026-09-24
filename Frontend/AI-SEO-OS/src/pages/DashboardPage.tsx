@@ -13,7 +13,7 @@
  *   3. Once analysis_ready, render the dark shell with the tab content.
  */
 import { useState, useEffect, useRef, type FormEvent, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { sleep } from '../lib/utils';
@@ -43,6 +43,7 @@ import {
 
 import {
   DashboardShell,
+  ThemeStyles,
   SidebarStatusRow,
   SidebarAccountMenu,
   TopbarStatStrip,
@@ -55,11 +56,16 @@ import { BrandLogo } from '../components/BrandLogo';
 import { BrandWordmark } from '../components/BrandWordmark';
 import { NotifyMeButton } from '../components/NotifyMeButton';
 import { LogoLoader } from '../components/LogoLoader';
-import { LogoMark } from '../components/LogoMark';
+import { useBrand } from '../components/BrandThemeProvider';
+import { SiteSwitcher } from '../components/agency/SiteSwitcher';
+import { OrgSwitcher } from '../components/agency/OrgSwitcher';
 import { UpgradePlanModal } from '../components/dashboard/UpgradePlanModal';
 import { PremiumBlur } from '../components/dashboard/PremiumBlur';
 import { AuditTeaser } from '../components/dashboard/tabs/aireadiness/AuditTeaser';
-import { canAccess, canAccessTab, isFree, recommendationLimit } from '../lib/featureTiers';
+import {
+  canAccess, canAccessTab, isAgencyTier, isFree, orgTier, recommendationLimit,
+  sessionTier,
+} from '../lib/featureTiers';
 
 import { OverviewTab }     from '../components/dashboard/tabs/OverviewTab';
 import { IntelligenceTab } from '../components/dashboard/tabs/IntelligenceTab';
@@ -127,6 +133,12 @@ interface PipelineStepperProps {
   progress: number;
   pagesCrawled?: number;
   onSignOut: () => void;
+  /**
+   * Agency context only: return to the portfolio. Without it a client site
+   * whose analysis is still running is a dead end — the only exit on this
+   * screen was "Sign out".
+   */
+  onBack?: () => void;
 }
 
 // ── Loading-screen helpers ────────────────────────────────────────────────
@@ -309,7 +321,7 @@ function _fmtK(n: number): string {
 
 function PipelineStepper({
   domain, state, statusText, progress,
-  pagesCrawled, onSignOut,
+  pagesCrawled, onSignOut, onBack,
 }: PipelineStepperProps) {
   const steps = buildPipelineSteps(statusText);
   const stateIdx = PIPELINE_ORDER.indexOf(state);
@@ -432,6 +444,19 @@ function PipelineStepper({
           </div>
 
           <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            {onBack && (
+              <button
+                onClick={onBack}
+                style={{
+                  padding: '5px 14px', fontSize: 12, fontWeight: 600,
+                  backgroundColor: T.greenSoft, color: T.green,
+                  border: `1px solid ${T.greenSofter}`, borderRadius: 7,
+                  cursor: 'pointer',
+                }}
+              >
+                ← Portfolio
+              </button>
+            )}
             <ThemeToggle />
             <button
               onClick={onSignOut}
@@ -907,14 +932,45 @@ function Landing({ url, setUrl, onSubmit, error, onReset, onSignOut, companyName
 // ---------------------------------------------------------------------------
 
 export default function DashboardPage() {
+  // Present only on the agency route; undefined on /dashboard.
+  const { websiteId: routeWebsiteId } = useParams<{ websiteId?: string }>();
   const navigate = useNavigate();
-  const { currentUser, handleLogout, refreshUser } = useAuth();
+  const { org, websites, currentUser, handleLogout, refreshUser } = useAuth();
+
+  /**
+   * Client-portal mode: this session belongs to the agency's CUSTOMER, not to
+   * the agency. Everything that spends money, changes data, or exposes how the
+   * agency's account is billed is hidden. The server refuses those calls too
+   * (access.py `write=True` + require_write_context), so this is presentation,
+   * not the security boundary.
+   *
+   * Keyed on ROLE rather than plan: a client viewer sits inside an agency-tier
+   * organization, so plan alone would hand them the agency's own chrome.
+   */
+  const portalMode = org?.role === 'client_viewer';
+  // What the client portal calls the agency: their white-label name when set,
+  // else the organization's own name. Never ours.
+  const { brand: whiteLabel } = useBrand();
+  const portalAgency = whiteLabel?.name || org?.name || undefined;
+  // What this session is entitled to. From the ORGANIZATION — an agency's plan
+  // never reaches the user row, and reading that row locked an agency's own
+  // client sites behind "upgrade" prompts for work they had already paid for.
+  const tier = sessionTier(currentUser, org);
+  // The name of the workspace being viewed. NOT `currentUser.company_name`:
+  // that is the person's OWN account, so a customer invited into an agency
+  // would see their unrelated company in the header of the agency's client
+  // site. A client sees the agency's brand; everyone else the org's name
+  // (which, for a personal account, is their company name anyway).
+  const workspaceLabel = portalMode
+    ? portalAgency
+    : (org?.name ?? currentUser?.company_name ?? undefined);
 
   const [url, setUrl] = useState('');
   const [state, setState] = useState<AppState>('idle');
   const [progress, setProgress] = useState(0);
   const [statusText, setStatusText] = useState('');
   const [websiteId, setWebsiteId] = useState<string | null>(null);
+  const knownDomain = websites.find(w => w.id === (websiteId ?? routeWebsiteId))?.domain;
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
 
@@ -980,8 +1036,17 @@ export default function DashboardPage() {
 
     setState('loading');
 
-    getMe()
-      .then(async ({ website_id }) => {
+    // On /agency/site/:websiteId the agency has already chosen which client
+    // site to open, so the URL wins. /dashboard has no param and falls back to
+    // the account's own site via /me. The server still authorises the id —
+    // resolve_website 404s anything outside the caller's organization — so a
+    // hand-edited URL reveals nothing.
+    const resolveWebsiteId = routeWebsiteId
+      ? Promise.resolve(routeWebsiteId)
+      : getMe().then(({ website_id }) => website_id);
+
+    resolveWebsiteId
+      .then(async (website_id) => {
         if (cancelled) return;
         if (!website_id) { setState('idle'); return; }
 
@@ -1035,15 +1100,18 @@ export default function DashboardPage() {
       });
 
     return () => { cancelled = true; };
+  // Re-runs when the agency switches to a different client site, so the whole
+  // dashboard reloads against the new id instead of showing the previous
+  // site's data under a new URL.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [routeWebsiteId]);
 
   // -----------------------------------------------------------------------
   // Helpers
   // -----------------------------------------------------------------------
 
   const loadPhase3Data = async (wId: string) => {
-    const ok = (f: string) => canAccess(currentUser, f);
+    const ok = (f: string) => canAccess(tier, f);
     try {
       // Link suggestions are not surfaced in the client dashboard (Links is an
       // admin-only tab), so we don't fetch them here.
@@ -1166,7 +1234,7 @@ export default function DashboardPage() {
     // tab), so we don't fetch them here.
     const [s, intel] = await Promise.allSettled([
       getWebsiteSummary(wId),
-      canAccess(currentUser, 'intelligence') ? getIntelligence(wId) : Promise.resolve(null),
+      canAccess(tier, 'intelligence') ? getIntelligence(wId) : Promise.resolve(null),
     ]);
     if (s.status === 'fulfilled') setSummary(s.value);
     if (intel.status === 'fulfilled' && intel.value) setIntelligence(intel.value);
@@ -1180,7 +1248,7 @@ export default function DashboardPage() {
       .catch(() => {})
       .finally(() => setAiVisibilityLoading(false));
     getEntityOptimization(wId).then(d => { if (d) setEntityOptimization(d); }).catch(() => {});
-    if (canAccess(currentUser, 'manual_recrawl'))
+    if (canAccess(tier, 'manual_recrawl'))
       getRecrawlStatus(wId).then(setRecrawlStatus).catch(() => {});
     getGscStatus().then(gs => {
       setGscConnected(gs.connected);
@@ -1259,7 +1327,7 @@ export default function DashboardPage() {
     if (!websiteId || exporting) return;
     // Gated to the Audit-Unlock tier+ — free accounts get the upgrade modal
     // instead of a 403 they can't act on.
-    if (!canAccess(currentUser, 'exports')) {
+    if (!canAccess(tier, 'exports')) {
       setShowUpgrade(true);
       return;
     }
@@ -1387,27 +1455,27 @@ export default function DashboardPage() {
   // -----------------------------------------------------------------------
   const TABS: ReadonlyArray<SidebarTab<ActiveTab>> = [
     { key: 'overview',      label: 'Dashboard' },
-    { key: 'intelligence',  label: 'Business Intel',    locked: !canAccessTab(currentUser, 'intelligence') },
-    { key: 'authority',     label: 'Topical Authority', locked: !canAccessTab(currentUser, 'authority'),    badge: canAccessTab(currentUser, 'authority')    ? authority?.topics_scored : undefined },
-    { key: 'gaps',          label: 'Gap Analysis',      locked: !canAccessTab(currentUser, 'gaps'),         badge: canAccessTab(currentUser, 'gaps')         ? (validatedGaps?.top_gaps?.length ?? competitorGaps?.gaps?.length) : undefined },
-    { key: 'strategy',      label: 'SEO Strategy',      locked: !canAccessTab(currentUser, 'strategy'),     badge: canAccessTab(currentUser, 'strategy')     ? strategy?.total_recommendations : undefined },
-    { key: 'calendar',      label: 'Content Schedule',  locked: !canAccessTab(currentUser, 'calendar'),     badge: canAccessTab(currentUser, 'calendar')     ? ((contentCalendar?.total_items ?? 0) + (contentPlan?.total_items ?? 0) || undefined) : undefined },
+    { key: 'intelligence',  label: 'Business Intel',    locked: !canAccessTab(tier, 'intelligence') },
+    { key: 'authority',     label: 'Topical Authority', locked: !canAccessTab(tier, 'authority'),    badge: canAccessTab(tier, 'authority')    ? authority?.topics_scored : undefined },
+    { key: 'gaps',          label: 'Gap Analysis',      locked: !canAccessTab(tier, 'gaps'),         badge: canAccessTab(tier, 'gaps')         ? (validatedGaps?.top_gaps?.length ?? competitorGaps?.gaps?.length) : undefined },
+    { key: 'strategy',      label: 'SEO Strategy',      locked: !canAccessTab(tier, 'strategy'),     badge: canAccessTab(tier, 'strategy')     ? strategy?.total_recommendations : undefined },
+    { key: 'calendar',      label: 'Content Schedule',  locked: !canAccessTab(tier, 'calendar'),     badge: canAccessTab(tier, 'calendar')     ? ((contentCalendar?.total_items ?? 0) + (contentPlan?.total_items ?? 0) || undefined) : undefined },
     { key: 'ai_readiness',  label: 'AEO Audit',         badge: aiReadiness?.citability_summary?.pages_scored },
-    { key: 'ai_visibility', label: 'AI Visibility',     locked: !canAccessTab(currentUser, 'ai_visibility'), badge: canAccessTab(currentUser, 'ai_visibility') ? (aiVisibility?.computed ? aiVisibility.latest_run?.queries_cited : undefined) : undefined },
+    { key: 'ai_visibility', label: 'AI Visibility',     locked: !canAccessTab(tier, 'ai_visibility'), badge: canAccessTab(tier, 'ai_visibility') ? (aiVisibility?.computed ? aiVisibility.latest_run?.queries_cited : undefined) : undefined },
   ];
 
   // Tier gating (UX only — the backend enforces access). Wrap a tab's content
   // in PremiumBlur when the user's plan can't reach `feature`; the blurred real
   // content + CTA drives the upgrade.
   const gate = (feature: string, title: string, subtitle: string, node: ReactNode): ReactNode =>
-    canAccess(currentUser, feature)
+    canAccess(tier, feature)
       ? node
       : (
         <PremiumBlur
           onUpgrade={() => setShowUpgrade(true)}
           title={title}
           subtitle={subtitle}
-          ctaLabel={isFree(currentUser) ? 'Unlock for ₹1499 + GST' : 'Upgrade plan'}
+          ctaLabel={isFree(tier) ? 'Unlock for ₹1499 + GST' : 'Upgrade plan'}
         >
           {node}
         </PremiumBlur>
@@ -1427,6 +1495,28 @@ export default function DashboardPage() {
 
   // ─── Idle (no website yet) — landing page with URL form ───────────────────
   if (state === 'idle') {
+    // "Analyse your website" is the PERSONAL signup form. Never show it to an
+    // agency's client — being asked to onboard their own site is exactly the
+    // thing the agency is being paid to do, and it destroys the illusion that
+    // this is the agency's product. Nor to agency staff, who add sites from
+    // the Clients screen.
+    if (portalMode) {
+      return (
+        <PortalEmpty
+          agency={portalAgency}
+          onSignOut={handleLogoutClick}
+        />
+      );
+    }
+    if (org && isAgencyTier(orgTier(org))) {
+      return (
+        <AgencyNoSite
+          onGoToClients={() => navigate('/agency')}
+          onSignOut={handleLogoutClick}
+        />
+      );
+    }
+
     return (
       <Landing
         url={url} setUrl={setUrl}
@@ -1444,6 +1534,19 @@ export default function DashboardPage() {
   // With a website attached, offer "Resume analysis" (picks up from the failed
   // stage — no re-crawl). Without one, fall back to the URL form.
   if (state === 'error' && !summary) {
+    // A client viewer never sees the failure screen: its "Resume analysis" is a
+    // write they are not allowed (403), and "contact support" points them at
+    // US rather than their agency. From their side the agency is handling it —
+    // which is true, since the failed site shows on the agency's attention feed.
+    if (portalMode) {
+      return (
+        <PortalPending
+          domain={knownDomain || url || 'your website'}
+          agency={portalAgency}
+          onSignOut={handleLogoutClick}
+        />
+      );
+    }
     if (websiteId) {
       return (
         <div style={{
@@ -1471,6 +1574,15 @@ export default function DashboardPage() {
               }}>
                 Resume analysis
               </button>
+              {routeWebsiteId && (
+                <button onClick={() => navigate('/agency')} style={{
+                  padding: '11px 20px', fontSize: 14,
+                  backgroundColor: 'transparent', color: T.textSecondary,
+                  border: `1px solid ${T.borderStrong}`, borderRadius: 8, cursor: 'pointer',
+                }}>
+                  ← Portfolio
+                </button>
+              )}
               <button onClick={handleLogoutClick} style={{
                 padding: '11px 20px', fontSize: 14,
                 backgroundColor: 'transparent', color: T.textMuted,
@@ -1498,7 +1610,20 @@ export default function DashboardPage() {
 
   // ─── Processing stepper (full-screen, dark) ───────────────────────────────
   if (isProcessing) {
-    const domainLabel = summary?.website?.domain ?? url ?? 'your website';
+    // `||` not `??`: `url` is an empty STRING before submit, which ?? keeps,
+    // producing "is analysing ." with a blank site name.
+    // The site's domain is known from /me before its summary exists, so a
+    // freshly added (or reloaded mid-analysis) site is named, not "your website".
+    const domainLabel = summary?.website?.domain || knownDomain || url || 'your website';
+
+    // A client viewer must not see the agency-facing pipeline screen: it shows
+    // internal telemetry, offers a "notify me" they did not ask for, and — as
+    // a read-only role they cannot resume it — is a permanent dead end. They
+    // get a plain "not ready yet" instead.
+    if (portalMode) {
+      return <PortalPending domain={domainLabel} agency={portalAgency} onSignOut={handleLogoutClick} />;
+    }
+
     return (
       <PipelineStepper
         domain={domainLabel}
@@ -1507,6 +1632,7 @@ export default function DashboardPage() {
         progress={progress}
         pagesCrawled={summary?.summary?.total_pages}
         onSignOut={handleLogoutClick}
+        onBack={routeWebsiteId ? () => navigate('/agency') : undefined}
       />
     );
   }
@@ -1537,24 +1663,48 @@ export default function DashboardPage() {
   const planActive = currentUser?.subscription_status === 'active';
 
   const footer = (
-    <SidebarAccountMenu
-      companyName={currentUser?.company_name ?? 'Account'}
-      planLabel={planLabel}
-      planActive={planActive}
-      onUpgrade={() => setShowUpgrade(true)}
-      contactHref="/contact"
-      onSignOut={handleLogoutClick}
-    />
+    <>
+      {/* Renders only for people in more than one workspace — e.g. a customer
+          who was also invited into an agency. Without it they land in whichever
+          org is oldest and have no way to reach the other. */}
+      <OrgSwitcher />
+      <SidebarAccountMenu
+        companyName={workspaceLabel ?? 'Account'}
+        planLabel={planLabel}
+        planActive={planActive}
+        onUpgrade={() => setShowUpgrade(true)}
+        contactHref="/contact"
+        onSignOut={handleLogoutClick}
+        hideBilling={portalMode}
+      />
+    </>
   );
 
-  const breadcrumb = [
-    { label: currentUser?.company_name ?? 'Dashboard' },
-    { label: summary?.website.domain ?? '…' },
-    { label: TAB_TITLES[activeTab] },
-  ];
+  // In agency context the first crumb goes back to the portfolio, so a
+  // strategist can move between client sites without using the browser's back
+  // button. On /dashboard there is nowhere to go up to, so it stays inert.
+  const breadcrumb = routeWebsiteId
+    ? [
+        { label: org?.name ?? 'Portfolio', onClick: () => navigate('/agency') },
+        { label: summary?.website.domain ?? knownDomain ?? '…' },
+        { label: TAB_TITLES[activeTab] },
+      ]
+    : [
+        { label: workspaceLabel ?? 'Dashboard' },
+        { label: summary?.website.domain ?? knownDomain ?? '…' },
+        { label: TAB_TITLES[activeTab] },
+      ];
 
   const topbarRight = summary ? (
     <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+      {/* Only meaningful when the org has more than one site. */}
+      {routeWebsiteId && websites.length > 1 && (
+        <SiteSwitcher
+          websites={websites}
+          activeId={routeWebsiteId}
+          onSelect={id => navigate(`/agency/site/${id}`)}
+        />
+      )}
       <TopbarStatStrip stats={[
         { label: 'Pages',    value: summary.summary.total_pages },
         { label: 'Words',    value: `${(summary.summary.total_words / 1000).toFixed(0)}k` },
@@ -1589,7 +1739,7 @@ export default function DashboardPage() {
           Manual re-crawl/re-analyse is a Pro+ benefit; Starter and below only
           get the automatic background cadence, so the button is hidden for them.
           The backend gates the endpoint too — hiding it is purely UX. */}
-      {canAccess(currentUser, 'manual_recrawl') && (() => {
+      {!portalMode && canAccess(tier, 'manual_recrawl') && (() => {
         // remaining === null means unlimited (Agency); a number is the cap left.
         const remaining = recrawlStatus?.remaining ?? null;
         const exhausted = remaining === 0;
@@ -1634,7 +1784,7 @@ export default function DashboardPage() {
     <>
     <DashboardShell
       brand="OPSYRA"
-      brandSubtitle={currentUser?.company_name ?? undefined}
+      brandSubtitle={workspaceLabel}
       pipelineStatus={pipelineStatus}
       tabs={TABS}
       activeTab={activeTab}
@@ -1655,7 +1805,7 @@ export default function DashboardPage() {
         }}>
           {recrawling ? (
             <>
-              <LogoMark size={22} mode="loop" />
+              <LogoLoader size={22} />
 
               <span>
                 <strong style={{ color: T.textStrong }}>Re-crawling your site</strong> to refresh
@@ -1701,7 +1851,7 @@ export default function DashboardPage() {
           onConnectGsc={handleConnectGsc}
           onSelectGscProperty={handleSelectGscProperty}
           onJumpToTab={setActiveTab}
-          showGsc={canAccess(currentUser, 'strategy')}
+          showGsc={canAccess(tier, 'strategy')}
         />
       )}
       {summary && activeTab === 'intelligence' && gate(
@@ -1719,7 +1869,7 @@ export default function DashboardPage() {
             if (eo) setEntityOptimization(eo);
           }}
           onResumePipeline={retryPipeline}
-          brandPlanLocked={canAccess(currentUser, 'intelligence') && !canAccess(currentUser, 'strategy')}
+          brandPlanLocked={canAccess(tier, 'intelligence') && !canAccess(tier, 'strategy')}
           onUpgrade={() => setShowUpgrade(true)}
         />
       )}
@@ -1732,11 +1882,11 @@ export default function DashboardPage() {
           funnelRisk={funnelRisk}
           phase3HasData={phase3HasData}
           onRefresh={() => websiteId && loadPhase3Data(websiteId)}
-          maxClusters={recommendationLimit(currentUser) ?? 5}
+          maxClusters={recommendationLimit(tier) ?? 5}
           // Only capped tiers (recommendationLimit !== null) get the upsell. Free/
           // Audit/Starter cap at 3 and Pro at 5; Agency is uncapped (null) so the
           // 5 it renders is a display default, not a plan limit — no upsell there.
-          onUpgrade={recommendationLimit(currentUser) != null ? () => setShowUpgrade(true) : undefined}
+          onUpgrade={recommendationLimit(tier) != null ? () => setShowUpgrade(true) : undefined}
         />
       )}
       {summary && activeTab === 'gaps' && gate(
@@ -1762,7 +1912,7 @@ export default function DashboardPage() {
         />
       )}
       {summary && activeTab === 'strategy' && (
-        canAccess(currentUser, 'strategy') ? (
+        canAccess(tier, 'strategy') ? (
           <StrategyTab
             strategy={strategy}
             phase3HasData={phase3HasData}
@@ -1789,7 +1939,7 @@ export default function DashboardPage() {
         )
       )}
       {summary && activeTab === 'calendar' && (
-        canAccess(currentUser, 'calendar') ? (
+        canAccess(tier, 'calendar') ? (
           <UnifiedScheduleTab
             calendar={contentCalendar}
             roadmap={contentPlan}
@@ -1818,7 +1968,7 @@ export default function DashboardPage() {
         )
       )}
       {summary && activeTab === 'ai_readiness' && (
-        isFree(currentUser) ? (
+        isFree(tier) ? (
           <AuditTeaser aiReadiness={aiReadiness} onUpgrade={() => setShowUpgrade(true)} />
         ) : (
           <AiReadinessTab
@@ -1834,8 +1984,8 @@ export default function DashboardPage() {
         <AiVisibilityTab
           visibility={aiVisibility}
           loading={aiVisibilityLoading}
-          canRun={canAccess(currentUser, 'ai_visibility')}
-          lockRecommendations={!canAccess(currentUser, 'ai_visibility')}
+          canRun={canAccess(tier, 'ai_visibility')}
+          lockRecommendations={!canAccess(tier, 'ai_visibility')}
           onUpgrade={() => setShowUpgrade(true)}
           onRun={async () => { if (websiteId) await runAiVisibility(websiteId); }}
           onRefresh={async () => { if (websiteId) { const d = await getAiVisibility(websiteId); if (d) setAiVisibility(d); } }}
@@ -1860,5 +2010,166 @@ export default function DashboardPage() {
       />
     )}
     </>
+  );
+}
+
+
+/**
+ * PortalPending — what a client sees before their first report is ready.
+ *
+ * Deliberately calm and free of internal detail: the agency's customer does
+ * not need crawl telemetry, and cannot act on it anyway.
+ */
+function PortalPending({
+  domain, agency, onSignOut,
+}: { domain: string; agency?: string; onSignOut: () => void }) {
+  return (
+    <div style={{
+      minHeight: '100vh', display: 'flex', flexDirection: 'column',
+      background: T.bg, fontFamily: 'system-ui, sans-serif',
+    }}>
+      <ThemeStyles />
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        padding: '18px 28px', borderBottom: `1px solid ${T.border}`,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <BrandLogo size={26} />
+          <span style={{ fontSize: 13, fontWeight: 600, color: T.textStrong }}>
+            {agency ?? ''}
+          </span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <ThemeToggle />
+          <button onClick={onSignOut} style={{
+            padding: '5px 14px', fontSize: 12, background: 'transparent',
+            color: T.textMuted, border: `1px solid ${T.border}`,
+            borderRadius: 7, cursor: 'pointer',
+          }}>
+            Sign out
+          </button>
+        </div>
+      </div>
+
+      <div style={{
+        flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
+        padding: 24,
+      }}>
+        <div style={{
+          maxWidth: 440, textAlign: 'center',
+          background: 'var(--shell-bg-elevated)', border: `1px solid ${T.border}`,
+          borderRadius: 16, padding: '38px 34px',
+        }}>
+          <LogoLoader size={52} label="" />
+          <h1 style={{ margin: '18px 0 10px', fontSize: 19, color: T.textStrong }}>
+            Your report is being prepared
+          </h1>
+          <p style={{ margin: 0, fontSize: 13.5, color: T.textSecondary, lineHeight: 1.65 }}>
+            {agency ? `${agency} is` : 'We are'} analysing{' '}
+            <strong style={{ color: T.textStrong }}>{domain}</strong>. This page will
+            show your AI search visibility as soon as the first analysis finishes.
+          </p>
+          <p style={{ margin: '16px 0 0', fontSize: 12.5, color: T.textMuted }}>
+            Nothing to do here — check back shortly.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
+/**
+ * PortalEmpty — a client viewer whose folder has no website yet.
+ *
+ * Replaces the personal "Analyse your website" onboarding form, which asked
+ * the AGENCY'S CLIENT to enter a URL and run their own analysis. That is the
+ * work the agency is being paid for, and seeing it would tell the client this
+ * is a generic tool they have been resold.
+ */
+function PortalEmpty({ agency, onSignOut }: { agency?: string; onSignOut: () => void }) {
+  return (
+    <PortalShell agency={agency} onSignOut={onSignOut}>
+      <h1 style={{ margin: '0 0 10px', fontSize: 19, color: T.textStrong }}>
+        Your reports aren’t ready yet
+      </h1>
+      <p style={{ margin: 0, fontSize: 13.5, color: T.textSecondary, lineHeight: 1.65 }}>
+        {agency ?? 'Your agency'} hasn’t connected a website to your account
+        yet. As soon as they do, your AI search visibility will appear here.
+      </p>
+      <p style={{ margin: '16px 0 0', fontSize: 12.5, color: T.textMuted }}>
+        Nothing to do here — they’ll let you know when it’s live.
+      </p>
+    </PortalShell>
+  );
+}
+
+/** An agency staff member who somehow lands on the single-site dashboard. */
+function AgencyNoSite({
+  onGoToClients, onSignOut,
+}: { onGoToClients: () => void; onSignOut: () => void }) {
+  return (
+    <PortalShell agency={undefined} onSignOut={onSignOut}>
+      <h1 style={{ margin: '0 0 10px', fontSize: 19, color: T.textStrong }}>
+        No client site here
+      </h1>
+      <p style={{ margin: '0 0 20px', fontSize: 13.5, color: T.textSecondary, lineHeight: 1.65 }}>
+        Agency accounts add sites from the Clients screen, so each one lands in
+        the right client folder.
+      </p>
+      <button onClick={onGoToClients} style={{
+        padding: '11px 22px', fontSize: 14, fontWeight: 700,
+        background: T.green, color: 'var(--on-green)',
+        border: 'none', borderRadius: 9, cursor: 'pointer',
+      }}>
+        Go to my clients
+      </button>
+    </PortalShell>
+  );
+}
+
+/** Shared chrome for the two "nothing to show yet" screens. */
+function PortalShell({
+  agency, onSignOut, children,
+}: { agency?: string; onSignOut: () => void; children: React.ReactNode }) {
+  return (
+    <div style={{
+      minHeight: '100vh', display: 'flex', flexDirection: 'column',
+      background: T.bg, fontFamily: 'system-ui, sans-serif',
+    }}>
+      <ThemeStyles />
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        padding: '18px 28px', borderBottom: `1px solid ${T.border}`,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <BrandLogo size={26} />
+          <span style={{ fontSize: 13, fontWeight: 600, color: T.textStrong }}>
+            {agency ?? ''}
+          </span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <ThemeToggle />
+          <button onClick={onSignOut} style={{
+            padding: '5px 14px', fontSize: 12, background: 'transparent',
+            color: T.textMuted, border: `1px solid ${T.border}`,
+            borderRadius: 7, cursor: 'pointer',
+          }}>
+            Sign out
+          </button>
+        </div>
+      </div>
+      <div style={{
+        flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
+      }}>
+        <div style={{
+          maxWidth: 440, textAlign: 'center',
+          background: 'var(--shell-bg-elevated)', border: `1px solid ${T.border}`,
+          borderRadius: 16, padding: '38px 34px',
+        }}>
+          {children}
+        </div>
+      </div>
+    </div>
   );
 }

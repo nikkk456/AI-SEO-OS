@@ -11,12 +11,13 @@ with empty buckets so the FE renders a "not computed" state instead of erroring.
 """
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from apps.api.access import WebsiteScope, resolve_website
 from core.database import get_db
-from core.database.models import Website, EntityOptimizationPlan
+from core.database.models import EntityOptimizationPlan
 from core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -27,12 +28,10 @@ router = APIRouter()
 @router.get("/{website_id}/entity-optimization")
 async def get_entity_optimization(
     website_id: uuid.UUID,
+    scope: WebsiteScope = Depends(resolve_website()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return the Entity Optimization Plan for a website."""
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     plan_r = await db.execute(
         select(EntityOptimizationPlan).where(EntityOptimizationPlan.website_id == website_id)

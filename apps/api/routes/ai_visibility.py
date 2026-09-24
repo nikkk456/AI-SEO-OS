@@ -14,7 +14,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.routes.auth import require_feature
+from apps.api import quota_guard
+from modules.billing import quotas
+from apps.api.access import WebsiteScope, resolve_website
 from core.config import settings
 from core.database import get_db
 from core.database.models import (
@@ -22,12 +24,10 @@ from core.database.models import (
     AIVisibilityResult,
     AIVisibilityRun,
     Subscription,
-    User,
-    Website,
 )
 from core.logging import get_logger
 from modules.ai_visibility.engines import ENGINE_LABELS
-from modules.billing.entitlements import effective_tier, has_feature
+from modules.billing.entitlements import has_feature_for_tier
 
 logger = get_logger(__name__)
 
@@ -87,7 +87,7 @@ def _run_payload(run: AIVisibilityRun, reco_fallback: list | None = None) -> dic
 @router.get("/{website_id}/ai-visibility")
 async def get_ai_visibility(
     website_id: uuid.UUID,
-    current_user: User | None = Depends(require_feature("ai_visibility_view")),
+    scope: WebsiteScope = Depends(resolve_website(feature="ai_visibility_view")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Latest visibility run + per-query citation evidence + run trend.
@@ -98,10 +98,7 @@ async def get_ai_visibility(
     recommendations are stripped for accounts below Audit Unlock (`current_user`
     is None for admin tokens → full access).
     """
-    reco_locked = current_user is not None and not has_feature(current_user, "ai_visibility")
-    exists = await db.execute(select(Website.id).where(Website.id == website_id))
-    if exists.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
+    reco_locked = not has_feature_for_tier(scope.tier, "ai_visibility")
 
     runs_r = await db.execute(
         select(AIVisibilityRun)
@@ -205,7 +202,7 @@ async def get_ai_visibility(
 async def trigger_ai_visibility_run(
     website_id: uuid.UUID,
     body: dict | None = None,
-    current_user: User = Depends(require_feature("ai_visibility")),
+    scope: WebsiteScope = Depends(resolve_website(feature="ai_visibility", write=True)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Queue an AI-visibility tracking run. The dashboard polls the GET.
@@ -214,14 +211,7 @@ async def trigger_ai_visibility_run(
     period (the answer engines are the only expensive external call); higher tiers
     fall back to the 12h cooldown. Free accounts are blocked by require_feature.
     """
-    website = (
-        await db.execute(select(Website).where(Website.id == website_id))
-    ).scalar_one_or_none()
-    if website is None:
-        raise HTTPException(status_code=404, detail="Website not found")
-    # current_user is None for admin tokens (full access, no ownership constraint).
-    if current_user is not None and website.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Not your website")
+    current_user = scope.user   # None for admin sessions
 
     if not any(e["available"] for e in _engines_available()):
         raise HTTPException(
@@ -243,7 +233,7 @@ async def trigger_ai_visibility_run(
     from datetime import datetime, timezone
 
     # Admin (current_user is None) is treated as top tier — no cost guard.
-    tier = effective_tier(current_user) if current_user is not None else "agency"
+    tier = scope.tier
     subscription = (
         await db.execute(
             select(Subscription)
@@ -293,8 +283,19 @@ async def trigger_ai_visibility_run(
 
     from apps.worker.tasks.ai_visibility import run_ai_visibility
 
+    # Pooled monthly runs (agency plans) — reserved BEFORE the engines are
+    # called, because that call is the cost. No-ops for non-agency tiers, whose
+    # per-period guard and cooldown above already apply.
+    reservation = await quota_guard.take(db, scope, quotas.QUOTA_AIV_RUNS)
+
     rebuild_panel = bool((body or {}).get("rebuild_panel"))
-    run_ai_visibility.delay(str(website_id), rebuild_panel=rebuild_panel)
+    try:
+        run_ai_visibility.delay(str(website_id), rebuild_panel=rebuild_panel)
+    except Exception:
+        # The run never started, so the quota was not consumed. (Only ever for
+        # an enqueue that raised — never for a run that failed after starting.)
+        await quota_guard.give_back(db, scope, reservation)
+        raise
     logger.info("ai_visibility_run_queued", website_id=str(website_id),
                 tier=tier, rebuild_panel=rebuild_panel)
     return {"status": "queued", "website_id": str(website_id)}

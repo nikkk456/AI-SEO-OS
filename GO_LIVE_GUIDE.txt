@@ -558,31 +558,101 @@ From now on, "the project folder" on the server means:  /opt/opsyra
 11A.6  Make sure that same client id/secret are the ones in your .env.
 
 ----- 11B. Razorpay (LIVE payments) -----
+# Read 11B.0 before doing anything else in this section.
+
+11B.0  THE TWO THINGS THAT SILENTLY BREAK BILLING
+       ---------------------------------------------------------------------
+       (a) NO LIVE PLAN IDS  -> checkout answers "Payments are not available
+           right now" (503). Nobody can pay you. Fixed by 11B.3.
+       (b) NO WEBHOOK SECRET -> RAZORPAY_WEBHOOK_SECRET empty means the app
+           REJECTS EVERY WEBHOOK. First payments still work (the browser tells
+           us), but everything Razorpay reports on its own is lost:
+             * monthly RENEWALS never mark the account paid
+             * FAILED payments never mark it unpaid
+             * ADD-ONS (extra sites/seats) never expire when they stop being
+               paid for, so the customer keeps capacity for free
+             * a top-up bought in a tab that closed before the callback is
+               charged but never credited
+           Fixed by 11B.4. Do not skip it.
+       ---------------------------------------------------------------------
+
 11B.1  In the Razorpay Dashboard, switch from Test Mode to LIVE Mode (top
        toggle). Complete KYC if you haven't — live mode requires it.
+
 11B.2  Settings -> API Keys -> generate LIVE keys (rzp_live_...). Put the key id
        and secret into .env (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET).
-11B.3  Subscriptions -> Plans -> create your LIVE plans. You need these 7:
-         starter monthly, starter annual,
-         pro (shown as "Growth") monthly, pro annual,
-         agency (shown as "PRO") monthly, agency annual,
-         audit monthly.
-       IMPORTANT — GST: plan amounts must be GST-INCLUSIVE (base x 1.18).
-       Reference gross amounts (from your settings notes):
-         audit          1769 /mo
-         starter        4129 /mo   | annual 39634 /yr
-         pro (Growth)  10029 /mo   | annual 96274 /yr
-       Copy each plan id into the matching RAZORPAY_PLAN_* line in .env.
-       (Agency/"PRO" is custom-priced and sold via contact form — its plan ids
-        are optional.)
-11B.4  Settings -> Webhooks -> Add New Webhook:
+       NOTE: test and live keys are completely separate. Regenerating one never
+       affects the other. If a key ever starts returning "Authentication
+       failed", it was rotated — generate a fresh pair and paste BOTH the id
+       and the secret.
+
+11B.3  CREATE THE LIVE PLANS WITH THE SCRIPT (do not hand-type amounts).
+       The script computes every amount as base + 18% GST, exactly the way the
+       pricing page does, so checkout and the site can never disagree. It is
+       safe to re-run: it tags each plan it creates and reuses one that already
+       exists instead of making a duplicate (Razorpay cannot delete plans).
+
+       cd /opt/opsyra
+
+       # 1) Look first — this creates NOTHING:
+       docker compose -f docker-compose.prod.yml exec api \
+         python scripts/create_razorpay_plans.py
+
+       # 2) Then create them for real (the long flag is deliberate — this is
+       #    your live payments account):
+       docker compose -f docker-compose.prod.yml exec api \
+         python scripts/create_razorpay_plans.py --create \
+         --i-understand-this-is-live
+
+       It prints RAZORPAY_PLAN_* lines at the end. Paste them into .env.
+       That covers the 6 agency plans + the 2 add-on plans:
+         Studio    29,499 /mo   | annual  2,83,186 /yr
+         Agency    58,999 /mo   | annual  5,66,386 /yr
+         Network  1,17,999 /mo  | annual 11,32,786 /yr
+         extra client site  2,359 /mo    extra team seat  1,769 /mo
+       (all GST-inclusive — that is what the customer is actually charged)
+
+       STILL BY HAND in the dashboard — the older single-site plans, which
+       predate the script:
+         audit monthly            1,769 /mo
+         starter monthly/annual   4,129 /mo  | 39,634 /yr
+         pro ("Growth")          10,029 /mo  | 96,274 /yr
+       Copy each id into the matching RAZORPAY_PLAN_* line in .env.
+
+       The one-off top-ups (article credits, pitch audits) need NO plan — they
+       are charged per purchase.
+
+11B.4  WEBHOOK — Settings -> Webhooks -> Add New Webhook:
          URL:    https://opsyra.in/api/v1/billing/webhook
-         Secret: make up a strong secret, and paste the SAME value into
-                 RAZORPAY_WEBHOOK_SECRET in .env.
-         Active events: subscription.* and payment.* (at minimum
-                        subscription.activated, subscription.charged,
-                        subscription.cancelled, payment.captured).
+         Secret: invent a long random secret, and paste the SAME value into
+                 RAZORPAY_WEBHOOK_SECRET in .env. It is empty by default and
+                 the app rejects every webhook until it is set (see 11B.0b).
+         Active events — tick at least:
+                 subscription.activated
+                 subscription.charged        (renewals)
+                 subscription.completed      (an add-on's term ending)
+                 subscription.cancelled
+                 subscription.halted         (payments failing)
+                 payment.captured
+                 order.paid                  (one-off credit top-ups)
+
 11B.5  Set RAZORPAY_MODE=live in .env.
+
+11B.6  PROVE IT (after restarting in 11D):
+
+       # every plan id resolves — prints the 6 agency + 2 add-on ids
+       docker compose -f docker-compose.prod.yml exec api python -c \
+         "from modules.billing import razorpay_client as r;\
+          print([r.plan_id_for(t,p) for t in ('agency_studio','agency_pro','agency_network') for p in ('monthly','annual')]);\
+          print(r.addon_plan_id('extra_sites'), r.addon_plan_id('extra_seats'))"
+
+       # the webhook secret is actually loaded (prints True)
+       docker compose -f docker-compose.prod.yml exec api python -c \
+         "from core.config import settings; print(bool(settings.razorpay_webhook_secret))"
+
+       Then in the Razorpay Dashboard open the webhook you created and use
+       "Send test webhook". It must show a 200. A 400 means the secret in .env
+       does not match the one in the dashboard.
 
 ----- 11C. Brevo email (support@opsyra.in) -----
 11C.1  In Brevo: Senders, Domains & Dedicated IPs -> Domains -> authenticate
@@ -617,6 +687,18 @@ Do these in a browser as a real user:
   [ ] Do a test paid checkout in Razorpay LIVE (use a real card / small plan),
       confirm the account flips to "active". Check the webhook delivered:
       Razorpay Dashboard -> Webhooks -> recent deliveries should be 200 OK.
+      (A 400 there = RAZORPAY_WEBHOOK_SECRET does not match. See 11B.0b for
+       everything that silently stops working while that is wrong.)
+  [ ] AGENCY SIDE (only if you are selling the agency plans):
+        - Sign up choosing Studio: the form must NOT ask for a website, and
+          after payment you land on the Portfolio, not the single-site
+          dashboard.
+        - Agency -> Billing shows the plan, the monthly meters and the add-ons.
+        - Buy 1 "extra client site": the Client sites number goes up by 1 on
+          BOTH the Billing screen and the Clients screen.
+        - Agency -> Clients -> add a client with a real URL: the crawl starts.
+        - For an Agency/Network deal sold over the phone, provision it from the
+          admin panel instead of checkout (admin -> provision agency).
   [ ] Admin login at the admin URL works with your password + Authenticator code.
 
 If all boxes pass — YOU ARE LIVE. 🚀
@@ -780,5 +862,7 @@ ORDER OF OPERATIONS RECAP (if you just want the checklist):
   9. npm run build -> copy dist to /var/www/opsyra   (PART 9)
  10. Nginx config + certbot HTTPS                    (PART 10)
  11. Google + Razorpay + Brevo dashboards            (PART 11)
+     ^ including LIVE plan ids (11B.3) and the WEBHOOK SECRET (11B.4) —
+       billing is quietly broken without both
  12. Smoke test                                      (PART 12)
 ===============================================================================

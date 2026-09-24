@@ -77,20 +77,45 @@ class EngineAnswer:
     error: str | None = None
 
 
-class BudgetGuard:
-    """Global daily ceiling on paid engine calls (Redis counter, UTC day).
+class BudgetExhausted(str):
+    """Why a call was skipped — the reason the UI shows the customer."""
 
-    `spend()` atomically consumes one call from today's budget and returns
-    whether the call may proceed. Fail-open is deliberately NOT used for the
-    counter increment (a Redis outage must not disable the brake): if Redis
-    is unreachable we allow a small in-process fallback count only.
+
+#: Skipped because the whole product hit its daily ceiling.
+BUDGET_GLOBAL = "budget_exhausted"
+#: Skipped because THIS organization hit its own daily ceiling.
+BUDGET_ORG = "org_budget_exhausted"
+
+
+class BudgetGuard:
+    """Daily ceilings on paid engine calls (Redis counters, UTC day).
+
+    Two ceilings, both enforced by `spend()`:
+
+      * a GLOBAL one, protecting total spend;
+      * a PER-ORGANIZATION one, so a single agency sweeping its client sites
+        cannot eat the global pool and leave everyone else's checks unrun.
+        Without it the fairest-looking failure mode is the worst one: the
+        customer sees every engine "failed" and goes hunting for a broken API
+        key, which is exactly what happened.
+
+    `spend()` returns None when the call may proceed, or the reason string to
+    record against the skipped call. Fail-open is deliberately NOT used for the
+    counter increment (a Redis outage must not disable the brake): if Redis is
+    unreachable we allow a small in-process fallback count only.
     """
 
     _KEY_FMT = "aiviz:budget:{day}"
+    _ORG_KEY_FMT = "aiviz:budget:{day}:org:{org_id}"
     _TTL = 60 * 60 * 48  # counter lives 2 days, enough to cover the UTC day
 
-    def __init__(self, limit: int | None = None):
+    def __init__(self, limit: int | None = None, org_id=None, org_limit: int | None = None):
         self.limit = limit if limit is not None else settings.ai_visibility_daily_call_budget
+        self.org_id = str(org_id) if org_id else None
+        self.org_limit = (
+            org_limit if org_limit is not None
+            else settings.ai_visibility_org_daily_call_budget
+        )
         self._local_count = 0  # fallback when redis is down
         try:
             import redis as _redis_lib
@@ -101,25 +126,36 @@ class BudgetGuard:
             logger.warning("budget_guard_redis_unavailable", error=str(exc))
             self._redis = None
 
-    def _key(self) -> str:
-        return self._KEY_FMT.format(day=datetime.now(timezone.utc).strftime("%Y%m%d"))
+    def _day(self) -> str:
+        return datetime.now(timezone.utc).strftime("%Y%m%d")
 
-    def spend(self) -> bool:
-        """Consume one engine call from today's budget. False = do NOT call."""
+    def _key(self) -> str:
+        return self._KEY_FMT.format(day=self._day())
+
+    def _org_key(self) -> str:
+        return self._ORG_KEY_FMT.format(day=self._day(), org_id=self.org_id)
+
+    def _incr(self, key: str) -> int:
+        count = self._redis.incr(key)
+        if count == 1:
+            self._redis.expire(key, self._TTL)
+        return count
+
+    def spend(self) -> str | None:
+        """Consume one engine call. None = go ahead; a string = why it was skipped."""
         if self._redis is not None:
             try:
-                key = self._key()
-                count = self._redis.incr(key)
-                if count == 1:
-                    self._redis.expire(key, self._TTL)
-                if count > self.limit:
-                    return False
-                return True
+                if self._incr(self._key()) > self.limit:
+                    return BUDGET_GLOBAL
+                if self.org_id and self.org_limit is not None:
+                    if self._incr(self._org_key()) > self.org_limit:
+                        return BUDGET_ORG
+                return None
             except Exception as exc:
                 logger.warning("budget_guard_redis_error", error=str(exc))
         # Redis down → conservative in-process fallback (per worker process).
         self._local_count += 1
-        return self._local_count <= self.limit
+        return None if self._local_count <= self.limit else BUDGET_GLOBAL
 
     def remaining(self) -> int:
         if self._redis is not None:
@@ -292,7 +328,19 @@ class GeminiEngine:
 
 
 class OpenAISearchEngine:
-    """OpenAI web-search chat model — citations come as url_citation annotations."""
+    """ChatGPT with browsing — the Responses API plus the `web_search` tool.
+
+    This replaced a `chat.completions` call against
+    `gpt-4o-mini-search-preview`, a model OpenAI deprecated in April 2026 and
+    switched off that July. Every query returned 404 from then on, and because
+    a failed engine simply showed as "failed" next to the others, the product
+    quietly measured AI visibility with three engines instead of four for
+    months. The lesson is in `_engine_health`, not here.
+
+    Citations arrive as `url_citation` annotations on the output text; we also
+    ask for the full source list, because the model consults more pages than it
+    ends up citing and a site can be read without being quoted.
+    """
 
     name = OPENAI_SEARCH
 
@@ -304,29 +352,40 @@ class OpenAISearchEngine:
             from openai import OpenAI
 
             client = OpenAI(api_key=settings.openai_api_key)
-            # `web_search_options` rides in extra_body so any SDK ≥1.50 works;
-            # search-preview models reject `temperature`, so none is sent.
-            resp = client.chat.completions.create(
+            resp = client.responses.create(
                 model=settings.model_visibility_search,
-                messages=[{"role": "user", "content": f"{_ANSWER_SYSTEM}\n\n{query}"}],
-                extra_body={"web_search_options": {}},
+                tools=[{"type": "web_search"}],
+                input=f"{_ANSWER_SYSTEM}\n\n{query}",
             )
-            message = resp.choices[0].message
-            text = message.content or ""
 
+            text = getattr(resp, "output_text", "") or ""
             seen: set[str] = set()
             cites: list[Citation] = []
-            for ann in getattr(message, "annotations", None) or []:
-                # SDK objects and raw dicts both occur depending on version.
-                if isinstance(ann, dict):
-                    cite = ann.get("url_citation") or {}
-                    url = cite.get("url")
-                else:
-                    cite = getattr(ann, "url_citation", None)
-                    url = getattr(cite, "url", None) if cite else None
+
+            def _add(url: str | None) -> None:
                 if url and url not in seen:
                     seen.add(url)
                     cites.append(Citation(url=url))
+
+            # Annotations hang off the message content items. Both SDK objects
+            # and plain dicts occur depending on version, so read defensively:
+            # a shape change must degrade to "no citations", never to a crash
+            # that reads as the engine being down.
+            for item in getattr(resp, "output", None) or []:
+                for content in getattr(item, "content", None) or []:
+                    for ann in getattr(content, "annotations", None) or []:
+                        if isinstance(ann, dict):
+                            _add(ann.get("url") or (ann.get("url_citation") or {}).get("url"))
+                        else:
+                            _add(getattr(ann, "url", None))
+
+            if not text:
+                # Some responses carry the text only inside the content items.
+                parts = []
+                for item in getattr(resp, "output", None) or []:
+                    for content in getattr(item, "content", None) or []:
+                        parts.append(getattr(content, "text", "") or "")
+                text = "\n".join(p for p in parts if p)
 
             return EngineAnswer(engine=self.name, ok=True, answer_text=text, citations=cites)
         except Exception as exc:

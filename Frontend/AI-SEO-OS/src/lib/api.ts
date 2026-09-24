@@ -62,14 +62,19 @@ export interface AuthUser {
 // is the ₹1499/mo Audit plan (monthly only); `agency` is custom-priced (sold via
 // contact form). `free` is not a purchasable PlanTier — it's the default when
 // plan_tier is null/"free".
-export type PlanTier = 'audit' | 'starter' | 'pro' | 'agency';
+export type PlanTier =
+  | 'audit' | 'starter' | 'pro'
+  /** Legacy agency id, retained so existing rows keep resolving. Not sellable. */
+  | 'agency'
+  | 'agency_studio' | 'agency_pro' | 'agency_network';
 export type BillingPeriod = 'monthly' | 'annual';
 
 export interface RegisterRequest {
   company_name: string;
   email: string;
   password: string;
-  website_url: string;
+  /** Null for an agency signup — they add client sites after payment. */
+  website_url: string | null;
   plan_tier: PlanTier;
   billing_period: BillingPeriod;
   coupon_code?: string | null;
@@ -90,6 +95,11 @@ export interface LoginRequest {
 export interface AuthResponse {
   token: string;
   user: AuthUser;
+  /** Present on /login. Absent on /register, where the org exists but the
+   *  response predates the session payload. */
+  org?: Org;
+  orgs?: OrgSummary[];
+  websites?: OrgWebsite[];
   website_id: string | null;
   crawl_job_id?: string;
   already_crawled?: boolean;
@@ -99,8 +109,57 @@ export interface AuthResponse {
   razorpay_key_id?: string;
 }
 
+/** A website inside the caller's organization. */
+export interface OrgWebsite {
+  id: string;
+  domain: string;
+  /** Which client folder it belongs to. null for personal (single-site) orgs. */
+  client_id: string | null;
+  /** Pitch-mode prospect audit — does not consume a paid client slot. */
+  is_pitch: boolean;
+}
+
+/** Agency white-labelling. Applied by overriding the --shell-green family. */
+export interface OrgBranding {
+  /** Branding APPLIES: switched on AND still included in the org's plan.
+   *  Resolved server-side — this is the only flag the UI should key on. */
+  active: boolean;
+  /** The agency's own switch, kept even while a downgrade makes it inactive. */
+  enabled: boolean;
+  /** Display name (falls back to the org name server-side). */
+  name: string | null;
+  logo_url: string | null;
+  accent_hex: string | null;
+}
+
+/** The account that owns websites, billing and branding. Every user has one. */
+export interface Org {
+  id: string;
+  name: string;
+  slug: string;
+  kind: 'personal' | 'agency';
+  plan_tier: string | null;
+  subscription_status: string;
+  /** The caller's role IN this org: owner | admin | strategist | client_viewer. */
+  role: OrgRole | null;
+  branding: OrgBranding;
+}
+
+export type OrgRole = 'owner' | 'admin' | 'strategist' | 'client_viewer';
+
 export interface MeResponse {
   user: AuthUser;
+  /** The organization this session is currently acting in. */
+  org: Org;
+  /** Every organization the user belongs to — drives the switcher. */
+  orgs?: OrgSummary[];
+  websites: OrgWebsite[];
+  /**
+   * @deprecated Use `websites`. Still returned for one release so the previous
+   * build keeps working through the deploy; it is the org's first website,
+   * which is correct for every single-site account and meaningless for an
+   * agency. See AGENCY_MODE_BUILD_PLAN.md §13.
+   */
   website_id: string | null;
 }
 
@@ -983,7 +1042,7 @@ export async function submitWebsite(url: string): Promise<SubmitResponse> {
 }
 
 export async function getCrawlJobs(websiteId: string): Promise<CrawlJobInfo[]> {
-  const res = await fetch(`${API_BASE}/${websiteId}/crawl-jobs`);
+  const res = await fetch(`${API_BASE}/${websiteId}/crawl-jobs`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch crawl jobs`);
   return res.json();
 }
@@ -1010,13 +1069,13 @@ export class RecrawlLimitError extends Error {
 }
 
 export async function getRecrawlStatus(websiteId: string): Promise<RecrawlStatus> {
-  const res = await fetch(`${API_BASE}/${websiteId}/recrawl-status`);
+  const res = await fetch(`${API_BASE}/${websiteId}/recrawl-status`, { headers: authHeaders() });
   if (!res.ok) throw new Error('Failed to fetch re-crawl status');
   return res.json();
 }
 
 export async function recrawlWebsite(websiteId: string): Promise<CrawlJobInfo> {
-  const res = await fetch(`${API_BASE}/${websiteId}/recrawl`, { method: 'POST' });
+  const res = await fetch(`${API_BASE}/${websiteId}/recrawl`, { method: 'POST', headers: authHeaders() });
   if (res.status === 403) {
     let msg = 'You have used all the manual re-crawls included in your plan.';
     try {
@@ -1030,19 +1089,19 @@ export async function recrawlWebsite(websiteId: string): Promise<CrawlJobInfo> {
 }
 
 export async function classifyPages(websiteId: string): Promise<ClassifyResponse> {
-  const res = await fetch(`${API_BASE}/${websiteId}/classify`, { method: 'POST' });
+  const res = await fetch(`${API_BASE}/${websiteId}/classify`, { method: 'POST', headers: authHeaders() });
   if (!res.ok) throw new Error(`Classification failed`);
   return res.json();
 }
 
 export async function extractContent(websiteId: string): Promise<ExtractResponse> {
-  const res = await fetch(`${API_BASE}/${websiteId}/extract`, { method: 'POST' });
+  const res = await fetch(`${API_BASE}/${websiteId}/extract`, { method: 'POST', headers: authHeaders() });
   if (!res.ok) throw new Error(`Extraction failed`);
   return res.json();
 }
 
 export async function getWebsiteSummary(websiteId: string): Promise<WebsiteSummary> {
-  const res = await fetch(`${API_BASE}/${websiteId}/summary`);
+  const res = await fetch(`${API_BASE}/${websiteId}/summary`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch summary`);
   return res.json();
 }
@@ -1074,25 +1133,25 @@ export async function exportReportPdf(websiteId: string): Promise<void> {
 }
 
 export async function getIntelligence(websiteId: string): Promise<IntelligenceData> {
-  const res = await fetch(`${API_BASE}/${websiteId}/intelligence`);
+  const res = await fetch(`${API_BASE}/${websiteId}/intelligence`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch intelligence`);
   return res.json();
 }
 
 export async function getTopics(websiteId: string): Promise<TopicsData> {
-  const res = await fetch(`${API_BASE}/${websiteId}/topics`);
+  const res = await fetch(`${API_BASE}/${websiteId}/topics`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch topics`);
   return res.json();
 }
 
 export async function getPipelineStatus(websiteId: string): Promise<PipelineStatus> {
-  const res = await fetch(`${API_BASE}/${websiteId}/pipeline-status`);
+  const res = await fetch(`${API_BASE}/${websiteId}/pipeline-status`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch pipeline status`);
   return res.json();
 }
 
 export async function resumePipeline(websiteId: string): Promise<ResumeResponse> {
-  const res = await fetch(`${API_BASE}/${websiteId}/resume`, { method: 'POST' });
+  const res = await fetch(`${API_BASE}/${websiteId}/resume`, { method: 'POST', headers: authHeaders() });
   if (!res.ok) throw new Error(`Resume failed`);
   return res.json();
 }
@@ -1976,4 +2035,569 @@ export async function runAiVisibility(
     throw new Error(typeof detail === 'string' ? detail : 'Failed to start AI visibility run');
   }
   return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Agency — portfolio, usage, clients
+// ---------------------------------------------------------------------------
+// Every one of these is ORGANIZATION-scoped server-side. None of them takes an
+// org id: the server decides what you can see from your session, so there is
+// no id in the URL for anyone to change. See AGENCY_MODE_BUILD_PLAN.md §5.
+
+const AGENCY_BASE = '/api/v1/agency';
+
+export interface PortfolioSite {
+  website_id: string;
+  domain: string;
+  client_id: string | null;
+  client_name: string | null;
+  is_pitch: boolean;
+  /** Site-average AI citability, 0–100. null until the first analysis lands. */
+  aeo_score: number | null;
+  /** Change vs the previous analysis run. null when there is only one. */
+  score_delta: number | null;
+  eeat_score: number | null;
+  pages_scored: number | null;
+  last_analysed_at: string | null;
+  crawl_status: string | null;
+  last_crawled_at: string | null;
+  /** Live progress, so a newly added client reads as "working" not "broken". */
+  analysis: {
+    state: 'not_started' | 'queued' | 'crawling' | 'analysing' | 'ready' | 'failed';
+    stages_done: number;
+    stages_total: number;
+    current_stage: string | null;
+  };
+  open_gaps: number;
+  ai_visibility: {
+    cited: number | null;
+    total: number | null;
+    share_of_voice: number | null;
+  };
+}
+
+export type AlertKind =
+  | 'score_drop' | 'crawl_failed' | 'stale' | 'no_citations' | 'never_analysed';
+
+export interface PortfolioAlert {
+  website_id: string;
+  domain: string;
+  kind: AlertKind;
+  severity: 'high' | 'medium' | 'low';
+  message: string;
+  value: number | null;
+}
+
+export interface PortfolioTotals {
+  total_sites: number;
+  /** Sites currently crawling or analysing. */
+  in_progress: number;
+  pitch_sites: number;
+  analysed_sites: number;
+  avg_aeo_score: number | null;
+  improving: number;
+  declining: number;
+  needs_attention: number;
+  open_gaps: number;
+}
+
+export interface PortfolioResponse {
+  totals: PortfolioTotals;
+  sites: PortfolioSite[];
+  alerts: PortfolioAlert[];
+  limits: { websites: number; seats: number | null };
+}
+
+export async function getPortfolio(clientId?: string): Promise<PortfolioResponse> {
+  const qs = clientId ? `?client_id=${encodeURIComponent(clientId)}` : '';
+  const res = await fetch(`${AGENCY_BASE}/portfolio${qs}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to load portfolio');
+  return res.json();
+}
+
+export interface QuotaMeter {
+  used: number;
+  limit: number | null;      // null = unlimited
+  remaining: number | null;
+}
+
+export interface UsageResponse {
+  period_start: string;
+  tier: string;
+  metrics: Record<string, QuotaMeter>;
+}
+
+export async function getAgencyUsage(): Promise<UsageResponse> {
+  const res = await fetch(`${AGENCY_BASE}/usage`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to load usage');
+  return res.json();
+}
+
+export interface AgencyClient {
+  id: string;
+  name: string;
+  contact_email: string | null;
+  notes: string | null;
+  archived: boolean;
+  site_count: number;
+  created_at: string | null;
+}
+
+export async function getAgencyClients(
+  includeArchived = false,
+): Promise<{ clients: AgencyClient[] }> {
+  const qs = includeArchived ? '?include_archived=true' : '';
+  const res = await fetch(`${AGENCY_BASE}/clients${qs}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Failed to load clients');
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Agency — team, roles and invitations
+// ---------------------------------------------------------------------------
+
+export interface TeamMember {
+  user_id: string;
+  email: string;
+  name: string | null;
+  role: OrgRole;
+  status: string;
+  client_id: string | null;
+  /** Staff occupy a paid seat; client viewers are free. */
+  consumes_seat: boolean;
+  joined_at: string | null;
+}
+
+export interface TeamInvitation {
+  id: string;
+  email: string;
+  role: OrgRole;
+  client_id: string | null;
+  consumes_seat: boolean;
+  expires_at: string;
+  created_at: string | null;
+}
+
+export interface TeamResponse {
+  members: TeamMember[];
+  invitations: TeamInvitation[];
+  /** `limit`/`remaining` are null when the plan has unlimited seats. */
+  seats: { used: number; limit: number | null; remaining: number | null };
+  your_role: OrgRole | null;
+  assignable_roles: OrgRole[];
+}
+
+export async function getTeam(): Promise<TeamResponse> {
+  const res = await fetch(`${AGENCY_BASE}/team`, { headers: authHeaders() });
+  if (!res.ok) throw await agencyError(res, 'Failed to load the team');
+  return res.json();
+}
+
+export interface InviteResult {
+  id: string;
+  email: string;
+  role: OrgRole;
+  expires_at: string;
+  /** False when the invite was created but the email could not be delivered. */
+  email_sent: boolean;
+  /** Always returned so the UI can offer "copy link" if the email failed. */
+  accept_url: string;
+}
+
+export async function inviteMember(
+  email: string, role: OrgRole, clientId?: string,
+): Promise<InviteResult> {
+  const res = await fetch(`${AGENCY_BASE}/team/invites`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ email, role, client_id: clientId ?? null }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not send the invitation');
+  return res.json();
+}
+
+export async function cancelInvitation(invitationId: string): Promise<void> {
+  const res = await fetch(`${AGENCY_BASE}/team/invites/${invitationId}`, {
+    method: 'DELETE', headers: authHeaders(),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not cancel the invitation');
+}
+
+export async function changeMemberRole(userId: string, role: OrgRole): Promise<void> {
+  const res = await fetch(`${AGENCY_BASE}/team/members/${userId}`, {
+    method: 'PATCH', headers: authHeaders(), body: JSON.stringify({ role }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not change that role');
+}
+
+export async function removeMember(userId: string): Promise<void> {
+  const res = await fetch(`${AGENCY_BASE}/team/members/${userId}`, {
+    method: 'DELETE', headers: authHeaders(),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not remove that member');
+}
+
+/**
+ * Surface the server's own message. These endpoints return a structured
+ * `detail` ({error, message, ...}) whose message is already written for the
+ * user — replacing it with a generic string would throw away the useful part
+ * ("Your plan includes 3 team seats…").
+ */
+async function agencyError(res: Response, fallback: string): Promise<Error> {
+  const detail = await res.json().then(d => d?.detail).catch(() => null);
+  if (detail && typeof detail === 'object' && detail.message) {
+    const err = new Error(detail.message) as Error & { code?: string };
+    err.code = detail.error;
+    return err;
+  }
+  return new Error(typeof detail === 'string' ? detail : fallback);
+}
+
+// ---------------------------------------------------------------------------
+// Invitation acceptance (public — the recipient may have no account yet)
+// ---------------------------------------------------------------------------
+
+export interface InvitePreview {
+  email: string;
+  role: OrgRole;
+  organization: string;
+  expires_at: string;
+  /** True when they must choose a password; false if the account exists. */
+  needs_account: boolean;
+  /** The agency's white-label — the join page is branded as theirs. */
+  branding?: OrgBranding;
+}
+
+export async function peekInvite(token: string): Promise<InvitePreview> {
+  const res = await fetch(`${AUTH_BASE}/invite?token=${encodeURIComponent(token)}`);
+  if (!res.ok) throw await agencyError(res, 'This invitation link is not valid');
+  return res.json();
+}
+
+export async function acceptInvite(
+  token: string, password?: string,
+): Promise<{ token: string; user: AuthUser; org: { id: string; name: string; role: OrgRole } }> {
+  const res = await fetch(`${AUTH_BASE}/invite/accept`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, password: password ?? null }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not accept the invitation');
+  return res.json();
+}
+
+/** An organization this user belongs to (own account, plus any agency). */
+export interface OrgSummary {
+  id: string;
+  name: string;
+  slug: string;
+  kind: 'personal' | 'agency';
+  role: OrgRole;
+}
+
+/**
+ * Move the session into another organization the user belongs to.
+ * Returns a NEW token carrying that org — the caller must adopt it (see
+ * AuthContext.applySession) or the next request reverts to the previous org.
+ */
+export async function switchOrg(orgId: string): Promise<{
+  token: string; user: AuthUser; org: Org; websites: OrgWebsite[]; orgs: OrgSummary[];
+}> {
+  const res = await fetch(`${AUTH_BASE}/switch-org`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ org_id: orgId }),
+  });
+  if (!res.ok) throw new Error('Could not switch organization');
+  return res.json();
+}
+
+export interface ClientsResponse {
+  clients: AgencyClient[];
+  /** Live site usage — archived clients' sites do not count. */
+  site_usage: { used: number; limit: number };
+}
+
+export async function listClients(includeArchived = false): Promise<ClientsResponse> {
+  const qs = includeArchived ? '?include_archived=true' : '';
+  const res = await fetch(`${AGENCY_BASE}/clients${qs}`, { headers: authHeaders() });
+  if (!res.ok) throw await agencyError(res, 'Failed to load clients');
+  return res.json();
+}
+
+export async function createClient(
+  name: string, contactEmail?: string, notes?: string,
+): Promise<{ id: string; name: string }> {
+  const res = await fetch(`${AGENCY_BASE}/clients`, {
+    method: 'POST', headers: authHeaders(),
+    body: JSON.stringify({ name, contact_email: contactEmail ?? null, notes: notes ?? null }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not create the client');
+  return res.json();
+}
+
+export async function renameClient(clientId: string, name: string): Promise<void> {
+  const res = await fetch(`${AGENCY_BASE}/clients/${clientId}`, {
+    method: 'PATCH', headers: authHeaders(), body: JSON.stringify({ name }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not rename the client');
+}
+
+/** Archive keeps the history and frees the paid site slot; restore reverses it. */
+export async function setClientArchived(
+  clientId: string, archived: boolean,
+): Promise<void> {
+  const action = archived ? 'archive' : 'restore';
+  const res = await fetch(`${AGENCY_BASE}/clients/${clientId}/${action}`, {
+    method: 'POST', headers: authHeaders(),
+  });
+  if (!res.ok) throw await agencyError(res, `Could not ${action} the client`);
+}
+
+/** Move a site into a client folder, or out of one with null. */
+export async function assignWebsiteToClient(
+  websiteId: string, clientId: string | null,
+): Promise<void> {
+  const res = await fetch(`${AGENCY_BASE}/websites/${websiteId}/client`, {
+    method: 'PATCH', headers: authHeaders(),
+    body: JSON.stringify({ client_id: clientId }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not move that site');
+}
+
+export interface AddSiteResult {
+  website_id: string;
+  domain: string;
+  client_id: string | null;
+  crawl_job_id: string | null;
+  already_tracked: boolean;
+  message: string;
+}
+
+/**
+ * Add a client's website and start its first crawl — the agency's onboarding
+ * action. Distinct from `submitWebsite`, which is the personal signup form and
+ * asks for "your website".
+ */
+export async function addClientSite(
+  url: string, clientId?: string | null,
+): Promise<AddSiteResult> {
+  const res = await fetch(`${AGENCY_BASE}/websites`, {
+    method: 'POST', headers: authHeaders(),
+    body: JSON.stringify({ url, client_id: clientId ?? null }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not add that site');
+  return res.json();
+}
+
+
+// ─── White-labelling (Phase 6) ────────────────────────────────────────────────
+
+/** The five accent variables, per theme, as computed by the backend. */
+export type AccentVars = Record<
+  '--shell-green' | '--shell-green-soft' | '--shell-green-softer' | '--shell-green-faded' | '--on-green',
+  string
+>;
+
+export interface BrandingSettings extends OrgBranding {
+  palette: { dark: AccentVars; light: AccentVars } | null;
+  /** Whether this member's role may edit (owner/admin). UI only. */
+  can_edit: boolean;
+}
+
+export async function getBranding(): Promise<BrandingSettings> {
+  const res = await fetch(`${AGENCY_BASE}/branding`, { headers: authHeaders() });
+  if (!res.ok) throw await agencyError(res, 'Could not load branding');
+  return res.json();
+}
+
+/** Only the fields passed are changed; pass `null` to clear one. */
+export async function updateBranding(patch: {
+  enabled?: boolean; name?: string | null; accent_hex?: string | null;
+}): Promise<BrandingSettings> {
+  const res = await fetch(`${AGENCY_BASE}/branding`, {
+    method: 'PATCH', headers: authHeaders(), body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not save branding');
+  return res.json();
+}
+
+/** Upload a logo (PNG / WebP / JPEG, ≤ 512 KB). The server re-encodes it. */
+export async function uploadBrandLogo(file: File): Promise<BrandingSettings> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Could not read that file'));
+    reader.readAsDataURL(file);
+  });
+  const res = await fetch(`${AGENCY_BASE}/branding/logo`, {
+    method: 'PUT', headers: authHeaders(), body: JSON.stringify({ data_base64: dataUrl }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not upload the logo');
+  return res.json();
+}
+
+export async function deleteBrandLogo(): Promise<BrandingSettings> {
+  const res = await fetch(`${AGENCY_BASE}/branding/logo`, {
+    method: 'DELETE', headers: authHeaders(),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not remove the logo');
+  return res.json();
+}
+
+
+// ─── Agency billing: plan, usage, add-ons and top-ups (Phase 7) ──────────────
+
+export interface QuotaMeter {
+  used: number;
+  /** null = unlimited on this plan. */
+  limit: number | null;
+  remaining: number | null;
+  /** Bought top-up credits, spent only after the monthly allowance runs out. */
+  credits: number;
+}
+
+export interface AgencyAddon {
+  id: string;
+  kind: 'extra_sites' | 'extra_seats';
+  label: string;
+  quantity: number;
+  status: string;
+  live: boolean;
+  cancel_requested: boolean;
+  current_period_end: string | null;
+  monthly_ex_gst: number;
+  created_at: string | null;
+}
+
+export interface AddonCatalogue {
+  recurring: {
+    kind: 'extra_sites' | 'extra_seats';
+    label: string; unit: string;
+    price_ex_gst: number; price_gross: number; max_quantity: number;
+  }[];
+  packs: {
+    metric: string; label: string; units_per_pack: number;
+    price_ex_gst: number; price_gross: number; max_packs: number;
+  }[];
+  gst_rate: number;
+}
+
+export interface AgencyBilling {
+  plan: {
+    tier: string;
+    status: string | null;
+    billing_period: string | null;
+    current_period_end: string | null;
+    subscription_id: string | null;
+  };
+  limits: { websites: number | null; seats: number | null };
+  usage: Record<string, QuotaMeter>;
+  addons: AgencyAddon[];
+  credits: Record<string, number>;
+  purchases: {
+    id: string; metric: string; label: string; units: number;
+    amount_inr: number; payment_id: string | null; purchased_at: string | null;
+  }[];
+  catalogue: AddonCatalogue;
+  /** UI only — the endpoints enforce the same rule server-side. */
+  can_buy: boolean;
+  razorpay_key_id: string;
+}
+
+const AGENCY_BILLING = `${AGENCY_BASE}/billing`;
+
+export async function getAgencyBilling(): Promise<AgencyBilling> {
+  const res = await fetch(AGENCY_BILLING, { headers: authHeaders() });
+  if (!res.ok) throw await agencyError(res, 'Could not load billing');
+  return res.json();
+}
+
+export async function buyAddon(
+  kind: 'extra_sites' | 'extra_seats', quantity: number,
+): Promise<{ addon_id: string; subscription_id: string; razorpay_key_id: string; monthly_gross: number }> {
+  const res = await fetch(`${AGENCY_BILLING}/addons`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify({ kind, quantity }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not start checkout');
+  return res.json();
+}
+
+export async function verifyAddon(payload: {
+  razorpay_payment_id: string; razorpay_subscription_id: string; razorpay_signature: string;
+}): Promise<{ status: string; limits: { websites: number | null; seats: number | null } }> {
+  const res = await fetch(`${AGENCY_BILLING}/addons/verify`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await agencyError(res, 'Payment could not be verified');
+  return res.json();
+}
+
+/** Stops the add-on renewing; the capacity stays until the cycle ends. */
+export async function cancelAddon(addonId: string): Promise<void> {
+  const res = await fetch(`${AGENCY_BILLING}/addons/${addonId}`, {
+    method: 'DELETE', headers: authHeaders(),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not cancel that add-on');
+}
+
+export async function buyCredits(
+  metric: string, packs: number,
+): Promise<{ purchase_id: string; order_id: string; amount: number; units: number; razorpay_key_id: string }> {
+  const res = await fetch(`${AGENCY_BILLING}/credits`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify({ metric, packs }),
+  });
+  if (!res.ok) throw await agencyError(res, 'Could not start checkout');
+  return res.json();
+}
+
+export async function verifyCredits(payload: {
+  razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string;
+}): Promise<{ status: string; granted: boolean; units: number; balance: number }> {
+  const res = await fetch(`${AGENCY_BILLING}/credits/verify`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await agencyError(res, 'Payment could not be verified');
+  return res.json();
+}
+
+interface OpenOrderCheckoutArgs {
+  keyId: string;
+  orderId: string;
+  amount: number;          // paise, for display only — Razorpay uses the order
+  description: string;
+  name?: string;
+  email?: string;
+  onSuccess: (r: {
+    razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string;
+  }) => void;
+  onDismiss?: () => void;
+}
+
+/**
+ * Checkout for a ONE-OFF payment (credit top-ups).
+ *
+ * Separate from `openRazorpayCheckout`, which passes `subscription_id`: an
+ * order and a subscription are different Razorpay objects and their success
+ * callbacks carry different fields, so one function cannot serve both without
+ * quietly dropping the id the verify endpoint needs.
+ */
+export async function openRazorpayOrderCheckout(args: OpenOrderCheckoutArgs): Promise<void> {
+  await loadRazorpayCheckout();
+  if (!window.Razorpay) throw new Error('Razorpay unavailable');
+  const rzp = new window.Razorpay({
+    key: args.keyId,
+    order_id: args.orderId,
+    amount: args.amount,
+    currency: 'INR',
+    name: 'OPSYRA',
+    description: args.description,
+    prefill: { name: args.name, email: args.email },
+    theme: { color: '#00d97e' },
+    handler: (resp: {
+      razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string;
+    }) => args.onSuccess(resp),
+    modal: { ondismiss: () => args.onDismiss?.() },
+  });
+  rzp.open();
 }

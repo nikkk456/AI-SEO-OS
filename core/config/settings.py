@@ -106,6 +106,8 @@ class Settings(BaseSettings):
     # Verified-email pass: how long a verified email may be used to register
     otp_verified_ttl_minutes: int = 30
     # Public app URL used in email links (welcome mail "open dashboard" CTA).
+    # May be configured with or without a trailing path — use `public_origin`
+    # when building a link rather than reading this directly.
     app_public_url: str = "http://localhost:5173"
 
     # Web Push (VAPID) — "your analysis is ready" browser push notifications.
@@ -138,8 +140,27 @@ class Settings(BaseSettings):
     # grounded request); every call passes the BudgetGuard below.
     gemini_api_key: str = ""
     gemini_visibility_model: str = "gemini-2.5-flash"
-    # OpenAI web-search-enabled model — the "ChatGPT with browsing" probe.
-    model_visibility_search: str = "gpt-4o-mini-search-preview"
+    # OpenAI web-search-grounded model — the "ChatGPT with browsing" probe.
+    #
+    # Called through the RESPONSES API with the `web_search` tool, which is the
+    # supported path. The old `gpt-4o-mini-search-preview` was deprecated on
+    # 2026-04-22 and shut down 2026-07-23; it answered every query with
+    # "404 model_not_found" for months while the dashboard just showed the
+    # engine as failed, so a quarter of the AI-visibility measurement was
+    # silently missing. `_engine_health` now makes that impossible to miss.
+    #
+    # Why the CHEAPEST model and not a flagship: what we measure is which
+    # sources the web_search layer surfaced and whether the customer's site is
+    # among them. That retrieval is the same whichever model is paired with it;
+    # the model only writes the answer around it. Measured on the same question:
+    #   gpt-5.5        6 citations   ~₹95 per 17-question run
+    #   gpt-5.6-terra  2 citations   ~₹47
+    #   gpt-5.6-luna   6 citations   ~₹18   ← this
+    # Fewer citations means fewer chances to detect the customer, i.e. a
+    # harsher score for no reason, so terra is the wrong trade at twice the
+    # price. Below this the $0.01/call web_search fee dominates anyway (~83%
+    # of the cost here), so going cheaper still saves nothing.
+    model_visibility_search: str = "gpt-5.6-luna"
     # Cost caps: queries per run × engines available = LLM/search calls per run.
     ai_visibility_max_queries: int = 18
     ai_visibility_answer_max_chars: int = 1500
@@ -147,9 +168,19 @@ class Settings(BaseSettings):
     #  - daily_call_budget: global ceiling on engine calls per UTC day across
     #    ALL websites and engines. When exhausted, remaining calls are skipped
     #    and recorded as budget_exhausted — never silently billed.
+    #  - org_daily_call_budget: the same ceiling PER ORGANIZATION, so one
+    #    agency sweeping its 25 client sites cannot drain the global pool and
+    #    leave every other customer's checks unrun.
     #  - min_hours_between_runs: per-website cooldown; the API refuses to
     #    queue a new run before it elapses (weekly beat is unaffected).
-    ai_visibility_daily_call_budget: int = 150
+    #
+    # The arithmetic that matters: ONE run = max_queries × live engines. At 18
+    # queries and 4 engines that is 72 calls, so the old global ceiling of 150
+    # was two site-runs a day for the ENTIRE product — the third site of the
+    # day silently recorded every engine as unavailable. Sized instead for a
+    # weekly sweep burst: ~28 site-runs in a day globally, ~5 per organization.
+    ai_visibility_daily_call_budget: int = 2000
+    ai_visibility_org_daily_call_budget: int = 400
     ai_visibility_min_hours_between_runs: int = 12
 
     # Google Search Console OAuth 2.0
@@ -189,6 +220,27 @@ class Settings(BaseSettings):
     razorpay_plan_pro_annual: str = ""
     razorpay_plan_agency_monthly: str = ""
     razorpay_plan_agency_annual: str = ""
+    # Agency slabs (AGENCY_MODE_BUILD_PLAN.md §12). Prices below are EX-GST;
+    # the Razorpay plan amount must be the GROSS (base + 18% GST), exactly as
+    # the existing plans are configured:
+    #   Studio   ₹24,999/mo   ₹19,999/mo billed annually (₹2,39,988/yr)
+    #   Agency   ₹49,999/mo   ₹39,999/mo billed annually (₹4,79,988/yr)
+    #   Network  ₹99,999/mo   ₹79,999/mo billed annually (₹9,59,988/yr)
+    # Only Studio is self-serve; the other two are sold via the contact form, so
+    # their plan ids are only needed once a deal is signed.
+    razorpay_plan_agency_studio_monthly: str = ""
+    razorpay_plan_agency_studio_annual: str = ""
+    razorpay_plan_agency_pro_monthly: str = ""
+    razorpay_plan_agency_pro_annual: str = ""
+    razorpay_plan_agency_network_monthly: str = ""
+    razorpay_plan_agency_network_annual: str = ""
+    # Recurring add-ons (AGENCY_MODE_BUILD_PLAN.md §12), also GROSS incl. GST:
+    #   extra client site  ₹1,999/mo → ₹2,359   |  extra seat ₹1,499/mo → ₹1,769
+    # Billed per UNIT via subscription quantity, so one plan covers any number.
+    # One-time top-ups (article credits, pitch audits) are Razorpay Orders and
+    # need no plan id — the amount is set per purchase.
+    razorpay_plan_addon_site_monthly: str = ""
+    razorpay_plan_addon_seat_monthly: str = ""
     # Freemium "Audit" tier — a single ₹1499/mo (gross ₹1769 incl. GST) plan that
     # opens the full diagnostic dashboard (audit, Zone Matrix, citation gaps, AI
     # Visibility, exports) but NOT generation/roadmap/monitoring. Empty until the
@@ -204,6 +256,23 @@ class Settings(BaseSettings):
     free_tier_max_pages: int = 30
     crawl_delay_seconds: float = 1.0
     request_timeout_seconds: int = 30
+
+    @property
+    def public_origin(self) -> str:
+        """Scheme + host of the public app, with any path stripped.
+
+        `APP_PUBLIC_URL` is configured inconsistently in practice — an origin in
+        production (`https://opsyra.in`) but `http://localhost:5173/dashboard`
+        in development. Appending a route to the raw value therefore produced
+        broken links in dev (`/dashboard/invite`, and `/dashboard/dashboard` in
+        the completion email). Build every link from this instead.
+        """
+        from urllib.parse import urlparse
+
+        parsed = urlparse((self.app_public_url or "").strip())
+        if parsed.scheme and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}"
+        return (self.app_public_url or "").rstrip("/")
 
 
 settings = Settings()

@@ -8,6 +8,7 @@
  */
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { workspaceActive } from '../lib/featureTiers';
 import { useAuth } from '../contexts/AuthContext';
 import { ThemeToggle } from '../components/shell';
 import { BrandLogo } from '../components/BrandLogo';
@@ -20,8 +21,22 @@ import {
 import { RegisterFlow } from './auth/RegisterFlow';
 import { OtpStep } from './auth/OtpStep';
 
-const PLAN_LABELS: Record<PlanTier, string> = { audit: 'Audit', starter: 'Starter', pro: 'Growth', agency: 'PRO' };
-const PLAN_TIERS: PlanTier[] = ['starter', 'pro', 'agency'];
+const PLAN_LABELS: Record<PlanTier, string> = {
+  audit: 'Audit',
+  starter: 'Starter',
+  pro: 'Growth',
+  agency: 'PRO',               // legacy id — still labelled for existing rows
+  agency_studio: 'Studio',
+  agency_pro: 'Agency',
+  agency_network: 'Network',
+};
+// Self-serve signup: the single-site ladder plus the entry agency slab.
+//
+// Studio is self-serve (its Razorpay plans exist as of Phase 7); Agency and
+// Network stay contact-sales by design — at ₹50k+/mo a conversation converts
+// better than a card box (AGENCY_MODE_BUILD_PLAN.md §12), and an admin turns
+// the signed deal into an account with /admin/provision-agency.
+const PLAN_TIERS: PlanTier[] = ['starter', 'pro', 'agency_studio'];
 
 const CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
@@ -391,8 +406,10 @@ export default function AuthPage() {
     e.preventDefault();
     try {
       const res = await handleLogin(loginEmail, loginPassword);
-      // Unpaid accounts stay on /auth to finish checkout (route guard enforces this too).
-      if (res.user.subscription_status === 'active') navigate('/dashboard');
+      // Unpaid accounts stay on /auth to finish checkout (route guard enforces
+      // this too). Read the ORG: an agency's plan never reaches the user row,
+      // so a paid agency owner was being held on the activation screen.
+      if (workspaceActive(res.user, res.org ?? null)) navigate('/dashboard');
     } catch { /* error shown via authError */ }
   };
 

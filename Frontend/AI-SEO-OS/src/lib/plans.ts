@@ -114,31 +114,105 @@ export const PLAN_TIERS: PlanTierInfo[] = [
     ],
     cta: 'Start Growth',
   },
+  /* ─────────────────────────────────────────────────────────────────────
+     AGENCY SLABS — priced per CLIENT SITE, with seats bundled.
+     See AGENCY_MODE_BUILD_PLAN.md §12. The value story against Growth is the
+     per-site cost: Growth is ₹8,499 for ONE site; Studio is ₹2,500 per site.
+
+     Studio is self-serve. Agency and Network go through the contact form
+     first — at ₹50k+/mo a conversation converts far better than a card form,
+     and it is how we learn what agencies actually want.
+     ───────────────────────────────────────────────────────────────────── */
   {
-    // Internal id stays `agency`; the public-facing name is "PRO". Custom-priced
-    // — no fixed amount and no self-serve checkout; sold via the contact form.
-    id: 'agency',
-    name: 'PRO',
-    tagline: 'For agencies managing multiple client sites at scale.',
-    monthly: 0,
-    annual: 0,
-    annualTotal: 0,
+    id: 'agency_studio',
+    name: 'Studio',
+    tagline: 'For boutique agencies running up to 10 client brands.',
+    monthly: 24999,
+    annual: 19999,
+    annualTotal: 239988,
     featured: false,
     rank: 4,
+    bullets: [
+      '10 client websites',
+      '3 team seats + unlimited client logins',
+      'White-label: your logo, colour and PDFs',
+      'Read-only client portal',
+      '40 AI articles/month (pooled)',
+      'Portfolio view + attention feed',
+      '3 Pitch Mode prospect audits/month',
+      'Up to 1,500 pages per site',
+    ],
+    cta: 'Start Studio',
+  },
+  {
+    id: 'agency_pro',
+    name: 'Agency',
+    tagline: 'For established agencies with a full client roster.',
+    monthly: 49999,
+    annual: 39999,
+    annualTotal: 479988,
+    featured: true,
+    rank: 5,
     contactSales: true,
     bullets: [
-      'Multiple websites tracked',
-      'Up to 2,000 pages per site',
-      'Weekly recrawl — 7-day cadence',
-      'Unlimited AI article generation',
-      'Custom content briefs',
-      'AI Visibility — all 3 engines',
-      'PDF report export',
-      'Dedicated support + API access',
+      '25 client websites',
+      '10 team seats + unlimited client logins',
+      'Everything in Studio, plus:',
+      'Bulk multi-site actions',
+      'Cross-client benchmarking',
+      '120 AI articles/month (pooled)',
+      '15 Pitch Mode audits/month',
+      'Read-only API access',
+      'Priority support + onboarding call',
     ],
-    cta: 'Contact Sales',
+    cta: 'Talk to Sales',
+  },
+  {
+    id: 'agency_network',
+    name: 'Network',
+    tagline: 'For agency networks and high-volume operators.',
+    monthly: 99999,
+    annual: 79999,
+    annualTotal: 959988,
+    featured: false,
+    rank: 6,
+    contactSales: true,
+    bullets: [
+      '60 client websites',
+      'Unlimited team seats',
+      'Everything in Agency, plus:',
+      '350 AI articles/month (pooled)',
+      'Unlimited Pitch Mode audits',
+      'Unlimited manual re-crawls',
+      'Up to 5,000 pages per site',
+      'Full API + webhooks',
+      'Dedicated manager + white-glove migration',
+    ],
+    cta: 'Talk to Sales',
   },
 ];
+
+/** Per-client-site cost — the number that makes the agency pitch land. */
+export function perSiteCost(plan: PlanTierInfo, annual = false): number | null {
+  const sites = AGENCY_SITE_COUNTS[plan.id];
+  if (!sites) return null;
+  return Math.round((annual ? plan.annual : plan.monthly) / sites);
+}
+
+/** Client-site allowance per agency slab. Mirrors WEBSITE_LIMITS. */
+export const AGENCY_SITE_COUNTS: Partial<Record<PlanTier, number>> = {
+  agency_studio: 10,
+  agency_pro: 25,
+  agency_network: 60,
+};
+
+/** The agency slabs, in display order. */
+export const AGENCY_PLANS: PlanTierInfo[] =
+  PLAN_TIERS.filter(t => t.id.startsWith('agency'));
+
+/** The single-site plans (free ladder + Growth), in display order. */
+export const STANDARD_PLANS: PlanTierInfo[] =
+  PLAN_TIERS.filter(t => !t.id.startsWith('agency'));
 
 /** Look up a tier by id (e.g. the user's current plan_tier). */
 export function planByTier(tier: string | null | undefined): PlanTierInfo | undefined {

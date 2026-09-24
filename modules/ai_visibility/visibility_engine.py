@@ -31,6 +31,10 @@ from core.config import settings
 from core.logging import get_logger
 from infrastructure.llm.openai_client import OpenAIClient
 from modules.ai_visibility.engines import (
+    BUDGET_GLOBAL,
+    BUDGET_ORG,
+)
+from modules.ai_visibility.engines import (
     ENGINE_LABELS,
     BudgetGuard,
     EngineAnswer,
@@ -39,6 +43,51 @@ from modules.ai_visibility.engines import (
 from modules.ai_visibility.query_builder import BRAND, QueryPanelBuilder, brand_name_from_domain
 
 logger = get_logger(__name__)
+
+#: Skipped-for-cost reasons — not engine failures.
+_BUDGET_REASONS = {BUDGET_GLOBAL, BUDGET_ORG}
+
+
+def _engine_health(answers, jobs, website_id, run) -> None:
+    """Shout when an engine answered NOTHING, and record why on the run.
+
+    This exists because `gpt-4o-mini-search-preview` was deprecated by OpenAI,
+    returned 404 to every single query for two months, and nobody noticed: the
+    dashboard showed that engine as "failed" beside three working ones, so a
+    quarter of the measurement was missing and the citation counts silently
+    fell. Per-query warnings were already being logged — thousands of them —
+    which is the same as logging nothing.
+
+    A whole engine down is an ERROR about the PRODUCT, not about one query, and
+    it is written onto the run so the dashboard can say so in plain words.
+    """
+    totals: dict[str, dict] = {}
+    for (_query, engine), answer in zip(jobs, answers):
+        t = totals.setdefault(engine.name, {"total": 0, "failed": 0, "error": None})
+        t["total"] += 1
+        if not answer.ok:
+            t["failed"] += 1
+            if t["error"] is None and answer.error not in _BUDGET_REASONS:
+                t["error"] = (answer.error or "")[:300]
+
+    broken = {
+        name: t for name, t in totals.items()
+        if t["total"] and t["failed"] == t["total"] and t["error"]
+    }
+    if not broken:
+        return
+
+    for name, t in broken.items():
+        logger.error(
+            "ai_visibility_engine_down",
+            engine=name,
+            website_id=str(website_id),
+            queries=t["total"],
+            error=t["error"],
+        )
+    # Kept on the run so the UI can name the broken engine instead of showing
+    # a wall of identical "failed" chips.
+    run.error = "; ".join(f"{name}: {t['error']}" for name, t in broken.items())[:2000]
 
 _MAX_PARALLEL = 4
 _LEADERBOARD_SIZE = 10
@@ -199,27 +248,30 @@ class AIVisibilityEngine:
             # Every call passes the global daily BudgetGuard first; once the
             # day's budget is spent, remaining calls are recorded as skipped
             # instead of billed.
-            guard = BudgetGuard()
+            guard = BudgetGuard(org_id=getattr(website, "org_id", None))
             jobs = [(q, e) for q in queries for e in engines]
 
             def _guarded_ask(je):
                 query, engine = je
-                if not guard.spend():
-                    return EngineAnswer(
-                        engine=engine.name, ok=False, error="budget_exhausted",
-                    )
+                skipped = guard.spend()
+                if skipped:
+                    # Recorded, never billed — and reported to the customer as
+                    # "not checked", not as an engine failure.
+                    return EngineAnswer(engine=engine.name, ok=False, error=skipped)
                 return engine.ask(query.query_text)
 
             with ThreadPoolExecutor(max_workers=_MAX_PARALLEL) as pool:
                 answers = list(pool.map(_guarded_ask, jobs))
 
-            skipped = sum(1 for a in answers if a.error == "budget_exhausted")
+            skipped = sum(1 for a in answers if a.error in _BUDGET_REASONS)
             if skipped:
                 logger.warning(
                     "ai_visibility_budget_exhausted",
                     website_id=str(website_id),
                     skipped_calls=skipped,
                     daily_budget=settings.ai_visibility_daily_call_budget,
+                    org_daily_budget=settings.ai_visibility_org_daily_call_budget,
+                    reasons=sorted({a.error for a in answers if a.error in _BUDGET_REASONS}),
                 )
 
             # ── Parse + persist per-answer evidence ──────────────────────────
@@ -252,12 +304,18 @@ class AIVisibilityEngine:
             # ── Aggregates ───────────────────────────────────────────────────
             agg = self._aggregate(parsed_rows, queries, competitor_hosts, competitor_tokens)
 
-            run.status = "completed"
+            # A run where EVERY call was skipped for cost never touched an
+            # engine. Calling that "completed" starts the 12-hour cooldown on
+            # work that never happened, so the customer sees "failed" engines
+            # and cannot retry until tomorrow. Mark it apart, and let them
+            # straight back in once budget frees up.
+            run.status = "skipped_budget" if skipped == len(jobs) and jobs else "completed"
             run.queries_cited = agg["queries_cited"]
             run.share_of_voice = agg["share_of_voice"]
             run.brand_recognized = agg["brand_recognized"]
             run.competitor_leaderboard = agg["leaderboard"]
             run.engine_breakdown = agg["engine_breakdown"]
+            _engine_health(answers, jobs, website_id, run)
             run.category_breakdown = agg["category_breakdown"]
             run.completed_at = datetime.now(timezone.utc)
             session.commit()

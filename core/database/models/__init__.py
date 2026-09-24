@@ -1,4 +1,28 @@
 from core.database.models.user import User
+from core.database.models.organization import (
+    Organization,
+    OrgMember,
+    Client,
+    OrgInvitation,
+    OrgUsageCounter,
+    ROLE_OWNER,
+    ROLE_ADMIN,
+    ROLE_STRATEGIST,
+    ROLE_CLIENT_VIEWER,
+    ALL_ROLES,
+    STAFF_ROLES,
+    KIND_PERSONAL,
+    KIND_AGENCY,
+)
+from core.database.models.org_addon import (
+    OrgAddon,
+    OrgCreditWallet,
+    OrgCreditPurchase,
+    ADDON_EXTRA_SEATS,
+    ADDON_EXTRA_SITES,
+    ADDON_LIVE_STATES,
+    ALL_ADDON_KINDS,
+)
 from core.database.models.admin_user import AdminUser, AdminLoginLog
 from core.database.models.subscription import Subscription, PaymentEvent
 from core.database.models.promo import Coupon, PromoBanner
@@ -52,6 +76,27 @@ from core.database.models.push_subscription import PushSubscription
 __all__ = [
     # Auth
     "User",
+    # Organizations (agency mode)
+    "Organization",
+    "OrgMember",
+    "Client",
+    "OrgInvitation",
+    "OrgUsageCounter",
+    "OrgAddon",
+    "OrgCreditWallet",
+    "OrgCreditPurchase",
+    "ADDON_EXTRA_SITES",
+    "ADDON_EXTRA_SEATS",
+    "ADDON_LIVE_STATES",
+    "ALL_ADDON_KINDS",
+    "ROLE_OWNER",
+    "ROLE_ADMIN",
+    "ROLE_STRATEGIST",
+    "ROLE_CLIENT_VIEWER",
+    "ALL_ROLES",
+    "STAFF_ROLES",
+    "KIND_PERSONAL",
+    "KIND_AGENCY",
     "AdminUser",
     "AdminLoginLog",
     # Billing

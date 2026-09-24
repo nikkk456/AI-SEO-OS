@@ -121,15 +121,15 @@ def start_analysis(self, website_id: str) -> dict:
         # entity-optimization, topic clustering, embeddings, and readiness Phase 2
         # (zero-click, E-E-A-T plan, citability fixes). It all runs when the user
         # upgrades (billing re-triggers a full analysis). This keeps free ≈ $0.
-        from modules.billing.entitlements import resolve_tier
+        # Tier from the website's ORGANIZATION. This used to join through
+        # `websites.user_id` to a User row, which reads "free" for every agency
+        # (an agency's plan is never mirrored onto member users) — so an
+        # agency's client sites were analysed in LITE mode: no entities, no
+        # topics, no embeddings, and therefore empty Topical Authority and Gap
+        # Analysis, for work the agency had already paid for.
+        from apps.worker.pipeline_state import website_tier
         with Session(engine) as session:
-            owner = (
-                session.query(User.plan_tier, User.subscription_status)
-                .join(Website, Website.user_id == User.id)
-                .filter(Website.id == uuid.UUID(website_id))
-                .first()
-            )
-        is_free = (resolve_tier(owner[0], owner[1]) if owner else "free") == "free"
+            is_free = website_tier(session, website_id) == "free"
         logger.info("Analysis tier resolved", website_id=website_id,
                     is_free=is_free, mode="lite" if is_free else "full")
 

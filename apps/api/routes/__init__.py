@@ -3,6 +3,8 @@ from fastapi import APIRouter
 from apps.api.routes.admin import router as admin_router, public_router as settings_public_router
 from apps.api.routes.admin_website import router as admin_website_router
 from apps.api.routes.admin_promo import router as admin_promo_router, public_router as promo_public_router
+from apps.api.routes.agency import router as agency_router, public_router as branding_public_router
+from apps.api.routes.agency_billing import router as agency_billing_router
 from apps.api.routes.auth import router as auth_router
 from apps.api.routes.billing import router as billing_router
 from apps.api.routes.health import router as health_router
@@ -26,6 +28,9 @@ router.include_router(admin_promo_router)
 router.include_router(settings_public_router)
 router.include_router(promo_public_router)
 router.include_router(auth_router)
+router.include_router(agency_router)
+router.include_router(agency_billing_router)
+router.include_router(branding_public_router)
 router.include_router(billing_router)
 router.include_router(health_router, tags=["health"])
 router.include_router(websites_router, prefix="/api/v1/websites", tags=["websites"])

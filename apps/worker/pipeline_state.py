@@ -207,16 +207,45 @@ def _website_effective_tier(website_id: str) -> str:
 
 
 def select_user_for_website(website_id: str):
-    """SELECT (plan_tier, subscription_status) for the website's owner."""
+    """SELECT (plan_tier, subscription_status) governing this website.
+
+    Read from the website's ORGANIZATION, which is what is billed. Joining
+    through `websites.user_id` instead would be wrong on an agency account —
+    that column records whoever happened to add the site, not the payer, and it
+    is dropped entirely in Migration C.
+
+    The name is kept because callers and tests reference it; it now returns the
+    org's plan rather than a user's.
+    """
     from sqlalchemy import select as _select
-    from core.database.models import User, Website
+    from core.database.models import Organization, Website
 
     return (
-        _select(User.plan_tier, User.subscription_status)
-        .join(Website, Website.user_id == User.id)
+        _select(Organization.plan_tier, Organization.subscription_status)
+        .join(Website, Website.org_id == Organization.id)
         .where(Website.id == _uuid.UUID(website_id))
         .limit(1)
     )
+
+
+def website_tier(session, website_id: str) -> str:
+    """Effective plan tier governing this website, read from its ORGANIZATION.
+
+    The one definition for the worker. Joining through `websites.user_id` to a
+    User row instead is wrong on any agency account: that column records who
+    ADDED the site, not who pays, and an agency's plan is deliberately never
+    mirrored onto member user rows — so the row reads "free" and the site gets
+    the free treatment the agency already paid not to have.
+
+    Fails closed to "free" when nothing can be resolved: over-granting paid work
+    costs money, under-granting is visible and fixable.
+    """
+    from modules.billing.entitlements import resolve_tier
+
+    row = session.execute(select_user_for_website(website_id)).first()
+    if not row:
+        return "free"
+    return resolve_tier(row[0], row[1])
 
 
 def chain_stage(engine, website_id: str, next_stage: str) -> None:
@@ -225,7 +254,23 @@ def chain_stage(engine, website_id: str, next_stage: str) -> None:
     won't hang waiting on stages that will never run)."""
     from modules.billing.entitlements import tier_rank
 
+    from modules.billing.entitlements import TIER_RANK
+
     tier = _website_effective_tier(website_id)
+
+    # An unknown tier silently resolves to rank 0 — i.e. "free" — and quietly
+    # skips every paid stage. That is exactly how a stale worker process (one
+    # started before a new tier was added to TIER_RANK) degraded every agency
+    # client to a free-tier analysis with no error anywhere. Fail LOUD instead:
+    # the pipeline still proceeds on the safe side, but the cause is in the log
+    # rather than invisible.
+    if tier not in TIER_RANK:
+        logger.error(
+            "UNKNOWN TIER — treating as free. This usually means the worker is "
+            "running older code than the database (restart the worker).",
+            website_id=website_id, tier=tier, known_tiers=sorted(TIER_RANK),
+        )
+
     required = STAGE_MIN_TIER.get(next_stage, "free")
     if tier_rank(tier) >= tier_rank(required):
         trigger_stage(engine, website_id, next_stage)
@@ -307,7 +352,7 @@ def notify_pipeline_complete(engine, website_id: str) -> bool:
                     EmailError, send_email, send_web_push, templates,
                 )
 
-                dashboard_url = f"{settings.app_public_url.rstrip('/')}/dashboard"
+                dashboard_url = f"{settings.public_origin}/dashboard"
                 now = datetime.now(timezone.utc)
 
                 # 1) Email — always, regardless of push opt-in (decision: email + push).
@@ -379,18 +424,21 @@ def enqueue_audit_visibility_if_due(website_id: str) -> bool:
     from datetime import datetime, timezone
     from sqlalchemy import select as _select
 
-    from modules.billing.entitlements import effective_tier
     from core.database.models import User, Website, Subscription
 
     try:
         engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
         try:
             with Session(engine) as s:
+                # Tier from the ORGANIZATION (see website_tier); the user row
+                # is only used to find the subscription that carries the guard.
+                if website_tier(s, website_id) != "audit":
+                    return False
                 user = s.execute(
                     _select(User).join(Website, Website.user_id == User.id)
                     .where(Website.id == _uuid.UUID(website_id)).limit(1)
                 ).scalar_one_or_none()
-                if user is None or effective_tier(user) != "audit":
+                if user is None:
                     return False
                 sub = s.execute(
                     _select(Subscription)
@@ -427,18 +475,13 @@ def enqueue_free_visibility_once(website_id: str) -> bool:
     """
     from sqlalchemy import select as _select
 
-    from modules.billing.entitlements import effective_tier
     from core.database.models import AIVisibilityRun, User, Website
 
     try:
         engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
         try:
             with Session(engine) as s:
-                user = s.execute(
-                    _select(User).join(Website, Website.user_id == User.id)
-                    .where(Website.id == _uuid.UUID(website_id)).limit(1)
-                ).scalar_one_or_none()
-                if user is None or effective_tier(user) != "free":
+                if website_tier(s, website_id) != "free":
                     return False  # only free accounts get the one-time run here
                 existing = s.execute(
                     _select(AIVisibilityRun.id)

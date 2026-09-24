@@ -17,6 +17,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { LogoMark } from './LogoMark';
+import { useBrand } from './BrandThemeProvider';
 
 interface BrandLogoProps {
   size?: number;
@@ -26,6 +27,7 @@ interface BrandLogoProps {
 }
 
 export function BrandLogo({ size = 30, style, animateOnHover = true }: BrandLogoProps) {
+  const { brand } = useBrand();
   const wrapRef = useRef<HTMLSpanElement>(null);
   const [hovered, setHovered] = useState(false);
   // Bumped on each hover-in so the LogoMark remounts and replays its draw.
@@ -48,6 +50,21 @@ export function BrandLogo({ size = 30, style, animateOnHover = true }: BrandLogo
       target.removeEventListener('mouseleave', leave);
     };
   }, [animateOnHover]);
+
+  // White-labelled session: the agency's logo, or nothing — never ours.
+  if (brand) {
+    return brand.logoUrl ? (
+      <img
+        src={brand.logoUrl}
+        alt={brand.name}
+        height={size}
+        style={{
+          height: size, width: 'auto', maxWidth: size * 5,
+          objectFit: 'contain', display: 'block', flexShrink: 0, ...style,
+        }}
+      />
+    ) : null;
+  }
 
   return (
     <span

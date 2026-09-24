@@ -624,3 +624,102 @@ async def get_devtools_ban_public() -> dict:
     Intentionally unauthenticated — the flag carries no sensitive data and the
     site must read it before the user logs in."""
     return {"enabled": _get_devtools_ban()}
+
+
+# ---------------------------------------------------------------------------
+# Provision an agency (contact-sales slabs) — AGENCY_MODE_BUILD_PLAN.md §12
+# ---------------------------------------------------------------------------
+#
+# Studio is self-serve; Agency and Network are sold through the contact form,
+# because at ₹50k+/mo a conversation converts better than a card box. This is
+# what closes that loop: after the deal is signed (and paid by invoice or a
+# Razorpay payment link), an admin turns it into a working account.
+#
+# Deliberately NOT a payment path. It grants access on the strength of a signed
+# deal, so it is admin-only, audited in the log, and every call says who did it.
+
+class ProvisionAgencyRequest(BaseModel):
+    email: str
+    company_name: str
+    plan_tier: str = "agency_pro"      # agency_studio | agency_pro | agency_network
+    #: Optional: a temporary password. Omitted → the owner uses "forgot password".
+    password: str | None = None
+
+
+@router.post("/provision-agency", status_code=201)
+async def provision_agency(
+    body: ProvisionAgencyRequest,
+    payload: dict = Depends(_require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Create (or upgrade) an agency workspace without a self-serve checkout.
+
+    Idempotent on the email: an existing customer is given an agency workspace
+    alongside whatever they already had, rather than having their personal
+    account converted — that would silently move their own site into an agency
+    they may not be paying for personally.
+    """
+    from modules.accounts import orgs as org_store
+    from modules.billing.entitlements import AGENCY_TIERS
+    from core.database.models import KIND_AGENCY, ROLE_OWNER, OrgMember, Organization
+
+    tier = body.plan_tier.strip().lower()
+    if tier not in AGENCY_TIERS:
+        raise HTTPException(status_code=422, detail=f"{tier} is not an agency plan")
+
+    email = body.email.strip().lower()
+    user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
+    created_user = False
+    if user is None:
+        if not body.password:
+            raise HTTPException(
+                status_code=422,
+                detail="A password is required when the owner has no account yet.",
+            )
+        import bcrypt
+        user = User(
+            email=email,
+            password_hash=bcrypt.hashpw(body.password.encode(), bcrypt.gensalt()).decode(),
+            company_name=body.company_name,
+            subscription_status="active",
+        )
+        db.add(user)
+        await db.flush()
+        created_user = True
+
+    # Reuse an agency workspace this person already owns, so re-running the
+    # action after a plan change does not leave two agencies behind.
+    existing = (await db.execute(
+        select(Organization)
+        .join(OrgMember, OrgMember.org_id == Organization.id)
+        .where(OrgMember.user_id == user.id, Organization.kind == KIND_AGENCY,
+               OrgMember.role == ROLE_OWNER)
+        .limit(1)
+    )).scalar_one_or_none()
+
+    if existing is None:
+        org = await org_store.create_org_for_user(
+            db, user, name=body.company_name, kind=KIND_AGENCY,
+            plan_tier=tier, subscription_status="active",
+        )
+    else:
+        org = existing
+        await org_store.set_plan(db, org, plan_tier=tier, subscription_status="active")
+
+    await db.commit()
+    logger.info("agency_provisioned", admin=payload.get("sub"), email=email,
+                org_id=str(org.id), tier=tier, new_user=created_user)
+
+    return {
+        "org_id": str(org.id),
+        "org_name": org.name,
+        "plan_tier": tier,
+        "owner_email": email,
+        "created_user": created_user,
+        "message": (
+            f"{org.name} is on {tier}. "
+            + ("The owner can sign in with the password you set."
+               if created_user else
+               "The existing account now owns this agency workspace.")
+        ),
+    }

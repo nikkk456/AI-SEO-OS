@@ -7,12 +7,28 @@
  *
  * `size` sets the font-size (px).
  */
+import { useBrand } from './BrandThemeProvider';
+
 interface BrandWordmarkProps {
   size?: number;
   style?: React.CSSProperties;
 }
 
 export function BrandWordmark({ size = 16, style }: BrandWordmarkProps) {
+  const { brand } = useBrand();
+  // White-labelled session: the agency's name in the (re-themed) accent.
+  if (brand) {
+    return (
+      <span style={{
+        fontSize: size * 0.9, fontWeight: 800, lineHeight: 1.1,
+        color: 'var(--shell-text-strong)',
+        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 170,
+        ...style,
+      }}>
+        {brand.name}
+      </span>
+    );
+  }
   return (
     <span
       className="brand-wordmark"

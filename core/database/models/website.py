@@ -1,7 +1,15 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from typing import Optional
@@ -11,10 +19,16 @@ from core.database.base import Base
 
 class Website(Base):
     __tablename__ = "websites"
-    # A domain is unique PER USER, not globally — two customers may legitimately
-    # analyse the same domain, and each must get a fully isolated website row.
+    # A domain is unique PER ORGANIZATION, not globally. Two different accounts
+    # may legitimately analyse the same domain — agencies routinely audit a site
+    # a previous agency already tracked — and each gets a fully isolated row.
+    # One account must not hold the same domain twice.
+    #
+    # Was (domain, user_id) before organizations existed. That was too strict
+    # (one person can belong to several orgs) and was about to disappear with
+    # `user_id` in Migration C. See migration 3c7d21a8fe94.
     __table_args__ = (
-        UniqueConstraint("domain", "user_id", name="uq_website_domain_user"),
+        UniqueConstraint("domain", "org_id", name="uq_website_domain_org"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -22,8 +36,31 @@ class Website(Base):
     )
     domain: Mapped[str] = mapped_column(String(512), nullable=False, index=True)
     root_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    # DEPRECATED — the owning *user*. Superseded by org_id (agency mode, see
+    # AGENCY_MODE_BUILD_PLAN.md §6). Still written on creation and still read by
+    # nothing outside the backfill, so the release can be rolled back; dropped
+    # in Migration C. Do not add new reads of this column.
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+    # The owning organization — the real tenant boundary. Nullable only until
+    # the Phase 1 backfill completes; Migration C sets it NOT NULL.
+    org_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=True, index=True,
+    )
+    # Which client folder this site belongs to. NULL for personal orgs, which
+    # have no client folders.
+    client_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clients.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
+    # Pitch Mode (AGENCY_MODE_BUILD_PLAN.md §10.5): a capped, audit-only
+    # analysis of a PROSPECT's site. Does not consume a client-site slot and
+    # auto-expires unless converted into a real client.
+    is_pitch: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false"
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

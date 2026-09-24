@@ -123,8 +123,26 @@ export function QueryEvidenceSection({ queries }: { queries: AiVisibilityQueryRo
                         <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-strong)' }}>
                           {r.engine_label}
                         </span>
-                        {r.error ? (
-                          <span style={{ fontSize: 11, color: 'var(--accent-danger-text)' }}>failed</span>
+                        {r.error === 'budget_exhausted' ? (
+                          // NOT a failure: the engine was never called. The daily
+                          // cap on paid answer-engine calls was already spent, so
+                          // saying "failed" sent people hunting for a broken API key.
+                          <span
+                            title="The daily limit on answer-engine checks was reached before this query ran. It resets at 00:00 UTC."
+                            style={{
+                              fontSize: 10, fontWeight: 700, padding: '1px 8px', borderRadius: 99,
+                              color: 'var(--text-muted)', backgroundColor: 'var(--surface-2)',
+                            }}
+                          >
+                            NOT CHECKED · daily limit reached
+                          </span>
+                        ) : r.error ? (
+                          <span
+                            title={r.error}
+                            style={{ fontSize: 11, color: 'var(--accent-danger-text)' }}
+                          >
+                            failed
+                          </span>
                         ) : r.cited ? (
                           <span style={{
                             fontSize: 10, fontWeight: 700, padding: '1px 8px', borderRadius: 99,

@@ -18,33 +18,51 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.routes.auth import get_current_user
+from apps.api import quota_guard
+from modules.billing import quotas
+from apps.api.access import AccessContext, require_write_context
 from core.database import get_db
 from core.database.models import User, Website, Topic
 from core.database.models.article_draft import ArticleDraft
 from core.database.models.content_plan import ContentPlan
 from core.database.models.content_calendar_item import ContentCalendarItem
 from core.logging import get_logger
-from modules.billing.entitlements import has_feature
+from modules.accounts import orgs as org_store
+from modules.billing.entitlements import has_feature_for_tier
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/v1/content-generation", tags=["content-generation"])
 
 
-def _require_generation(user: User) -> None:
+def _require_generation(ctx: AccessContext) -> None:
     """Article generation is a starter+ feature — the Audit Unlock tier is
-    diagnosis-only, no generation. Raises 403 for free/audit tiers."""
-    if not has_feature(user, "generation"):
+    diagnosis-only, no generation. Raises 403 for free/audit tiers.
+
+    Gates on the ORGANIZATION's tier (`ctx.tier`), never on the user row. An
+    agency's plan is deliberately never mirrored onto its members' user rows,
+    so `has_feature(user, ...)` reads "free" for every agency and refused
+    generation on client sites the agency had already paid for.
+    """
+    if not has_feature_for_tier(ctx.tier, "generation"):
         raise HTTPException(
             status_code=403,
             detail={"error": "upgrade_required", "feature": "generation",
+                    "current_tier": ctx.tier,
                     "message": "Article generation requires a subscription plan."},
         )
 
 
 async def _get_website(user: User, db: AsyncSession) -> Website:
-    result = await db.execute(select(Website).where(Website.user_id == user.id))
-    website = result.scalar_one_or_none()
+    """This account's primary website.
+
+    Org-scoped and deterministic. The previous implementation was
+    `scalar_one_or_none()` on `Website.user_id`, which RAISES once an account
+    owns two websites — immediate on any agency account. See
+    modules/accounts/orgs.default_website for why this endpoint should take an
+    explicit website_id once the agency site switcher lands.
+    """
+    website = await org_store.default_website(db, user)
     if not website:
         raise HTTPException(status_code=404, detail="No website found for this account")
     return website
@@ -54,6 +72,7 @@ async def _get_website(user: User, db: AsyncSession) -> Website:
 async def create_draft(
     plan_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
+    ctx: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -61,7 +80,7 @@ async def create_draft(
     Returns immediately with draft_id and status='generating'.
     Poll GET /drafts/{plan_id} to check progress.
     """
-    _require_generation(current_user)
+    _require_generation(ctx)
     website = await _get_website(current_user, db)
 
     # Verify the plan item belongs to this website
@@ -102,6 +121,10 @@ async def create_draft(
         await db.delete(existing_draft)
         await db.flush()
 
+    # One pooled article credit, taken before the generation is queued. On an
+    # agency plan this is the real cap; on other tiers reserve() no-ops.
+    reservation = await quota_guard.take(db, ctx, quotas.QUOTA_ARTICLES)
+
     # Create the draft record in 'generating' state
     draft = ArticleDraft(
         content_plan_id=plan_id,
@@ -114,7 +137,11 @@ async def create_draft(
 
     # Dispatch Celery task
     from apps.worker.tasks.draft_generation import generate_article_draft
-    generate_article_draft.delay(str(draft.id))
+    try:
+        generate_article_draft.delay(str(draft.id))
+    except Exception:
+        await quota_guard.give_back(db, ctx, reservation)
+        raise
 
     logger.info(
         "Draft generation queued",
@@ -158,6 +185,7 @@ def _brief_to_plan_fields(brief: dict, topic: Topic) -> dict:
 async def create_draft_from_topic(
     topic_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
+    ctx: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -167,7 +195,7 @@ async def create_draft_from_topic(
     Returns immediately with draft_id + status='generating'.
     Poll GET /drafts/by-topic/{topic_id} for the result.
     """
-    _require_generation(current_user)
+    _require_generation(ctx)
     website = await _get_website(current_user, db)
 
     topic_r = await db.execute(
@@ -226,13 +254,22 @@ async def create_draft_from_topic(
         await db.delete(existing_draft)
         await db.flush()
 
+    # One pooled article credit, taken before the generation is queued (see
+    # create_draft). Placed after the already-generated / already-running early
+    # returns, so re-opening an existing draft never costs a second credit.
+    reservation = await quota_guard.take(db, ctx, quotas.QUOTA_ARTICLES)
+
     draft = ArticleDraft(content_plan_id=plan.id, website_id=website.id, status="generating")
     db.add(draft)
     await db.commit()
     await db.refresh(draft)
 
     from apps.worker.tasks.draft_generation import generate_article_draft
-    generate_article_draft.delay(str(draft.id))
+    try:
+        generate_article_draft.delay(str(draft.id))
+    except Exception:
+        await quota_guard.give_back(db, ctx, reservation)
+        raise
 
     logger.info("Gap-topic draft queued", draft_id=str(draft.id), topic=topic.canonical_name)
     return {
@@ -307,6 +344,7 @@ def _calendar_item_to_plan_fields(item: ContentCalendarItem) -> dict:
 async def create_draft_from_calendar(
     item_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
+    ctx: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -316,7 +354,7 @@ async def create_draft_from_calendar(
     generation gap topics use. Returns immediately with plan_id + status='generating'.
     Poll GET /drafts/{plan_id} for the result (the plan is the polling key).
     """
-    _require_generation(current_user)
+    _require_generation(ctx)
     website = await _get_website(current_user, db)
 
     item_r = await db.execute(
@@ -369,6 +407,11 @@ async def create_draft_from_calendar(
         await db.delete(existing_draft)
         await db.flush()
 
+    # One pooled article credit, taken before the generation is queued (see
+    # create_draft). Placed after the already-generated / already-running early
+    # returns, so re-opening an existing draft never costs a second credit.
+    reservation = await quota_guard.take(db, ctx, quotas.QUOTA_ARTICLES)
+
     draft = ArticleDraft(content_plan_id=plan.id, website_id=website.id, status="generating")
     db.add(draft)
     await db.flush()
@@ -380,7 +423,11 @@ async def create_draft_from_calendar(
     await db.refresh(draft)
 
     from apps.worker.tasks.draft_generation import generate_calendar_article
-    generate_calendar_article.delay(str(draft.id))
+    try:
+        generate_calendar_article.delay(str(draft.id))
+    except Exception:
+        await quota_guard.give_back(db, ctx, reservation)
+        raise
 
     logger.info("Calendar draft queued", draft_id=str(draft.id), item=item.title, plan_id=str(plan.id))
     return {
@@ -452,6 +499,7 @@ async def mark_published(
     plan_id: uuid.UUID,
     body: dict,
     current_user: User = Depends(get_current_user),
+    ctx: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Phase 6 — record that this draft was published at a live URL. Starts the
@@ -491,10 +539,11 @@ async def mark_published(
 async def trigger_refresh(
     plan_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
+    ctx: AccessContext = Depends(require_write_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Phase 6 — re-run the pipeline in refresh mode for this article."""
-    _require_generation(current_user)
+    _require_generation(ctx)
     website = await _get_website(current_user, db)
     r = await db.execute(
         select(ArticleDraft).where(
@@ -506,8 +555,15 @@ async def trigger_refresh(
     if not draft:
         raise HTTPException(status_code=404, detail="Draft not found")
 
+    # A refresh re-runs the whole generation pipeline, so it costs a credit
+    # exactly like a new article does.
+    reservation = await quota_guard.take(db, ctx, quotas.QUOTA_ARTICLES)
     from apps.worker.tasks.draft_generation import refresh_article_draft
-    refresh_article_draft.delay(str(draft.id))
+    try:
+        refresh_article_draft.delay(str(draft.id))
+    except Exception:
+        await quota_guard.give_back(db, ctx, reservation)
+        raise
     return {"status": "refreshing", "plan_id": str(plan_id), "draft_id": str(draft.id)}
 
 

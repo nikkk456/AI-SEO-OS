@@ -21,11 +21,16 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from apps.api.access import AccessContext, require_context
 from apps.api.routes.auth import get_current_user
+from modules.agency import permissions
 from core.config import settings
 from core.database import get_db
 from core.database.models import (
     CrawlJob,
+    OrgAddon,
+    OrgCreditPurchase,
+    Organization,
     CrawlStatus,
     PaymentEvent,
     PipelineRun,
@@ -34,8 +39,15 @@ from core.database.models import (
     Website,
 )
 from core.logging import get_logger
+from core.database.models import KIND_PERSONAL
+from modules.accounts import orgs as org_store
+from modules.billing import addons as addons_svc
 from modules.billing import coupons, razorpay_client
-from modules.billing.entitlements import page_limit, resolve_tier
+from modules.billing.entitlements import (
+    org_tier,
+    page_limit_for_tier,
+    resolve_tier,
+)
 
 logger = get_logger(__name__)
 
@@ -57,9 +69,18 @@ async def _start_crawl_if_needed(
     """Start the site crawl once, if the user's website has no completed crawl yet.
 
     `max_pages` caps the crawl for free signups (None = paid default).
+
+    Takes the OLDEST website deterministically rather than
+    `scalar_one_or_none()`, which RAISES the moment an account owns two — and
+    an agency owner owns every client site their org added. That turned
+    activation into a 500 for exactly the customer who had just paid.
     """
-    website_result = await db.execute(select(Website).where(Website.user_id == user_id))
-    website = website_result.scalar_one_or_none()
+    website = (await db.execute(
+        select(Website)
+        .where(Website.user_id == user_id)
+        .order_by(Website.created_at.asc())
+        .limit(1)
+    )).scalar_one_or_none()
     if website is None:
         return None
 
@@ -74,7 +95,9 @@ async def _start_crawl_if_needed(
     if last_job and last_job.status in (CrawlStatus.COMPLETED, CrawlStatus.PENDING, CrawlStatus.IN_PROGRESS):
         return str(last_job.id)
 
-    crawl_job = CrawlJob(website_id=website.id, status=CrawlStatus.PENDING)
+    crawl_job = CrawlJob(
+        website_id=website.id, org_id=website.org_id, status=CrawlStatus.PENDING
+    )
     db.add(crawl_job)
     await db.commit()
 
@@ -116,10 +139,23 @@ async def _apply_subscription_state(
     was_free = resolve_tier(user.plan_tier, user.subscription_status) == "free"
 
     if rzp_status in _ACTIVE_STATES:
-        user.subscription_status = "active"
-        # The activated subscription is now the source of truth for the user's
-        # tier — this is what makes a plan upgrade actually take effect.
-        user.plan_tier = subscription.plan_tier
+        # The activated subscription is now the source of truth for the tier —
+        # this is what makes a plan upgrade actually take effect. Billing state
+        # lives on the ORGANIZATION now; set_plan writes it there and mirrors it
+        # onto the user rows for the dual-write window. Never assign
+        # user.plan_tier directly or the two copies drift.
+        # The organization being paid for. `subscription.org_id` is set at
+        # checkout and is the only correct answer on an agency account: the
+        # buyer may also own a personal org, and activating the agency plan
+        # must not upgrade their personal one (or vice versa).
+        org = await _paying_org(db, subscription, user)
+        if subscription.org_id is None:
+            subscription.org_id = org.id
+        await org_store.set_plan(
+            db, org,
+            plan_tier=subscription.plan_tier,
+            subscription_status="active",
+        )
         # Credit the coupon redemption exactly once, on first activation (so an
         # abandoned checkout never burns a use, and renewals don't re-count).
         credit_coupon_id = None
@@ -131,13 +167,23 @@ async def _apply_subscription_state(
             await coupons.redeem(db, credit_coupon_id)  # commits its own counter bump
         # Retire any *other* still-live subscription so an upgrade doesn't leave
         # the user paying for two plans at once. Idempotent + best-effort.
-        await _cancel_other_subscriptions(db, user.id, keep_id=subscription.id)
-        if was_free:
+        await _cancel_other_subscriptions(
+            db, user.id, keep_id=subscription.id, org_id=org.id,
+        )
+        if was_free and org.kind == KIND_PERSONAL:
             # Fresh signup → start the crawl (idempotent), capped to the new tier's
             # page limit. Free→paid upgrade → crawl already ran (idempotent no-op),
             # so resume the now-unlocked downstream stages.
+            #
+            # PERSONAL orgs only. An agency has no site of its own — it adds
+            # client sites afterwards, and each one starts its own crawl when
+            # it is added. Crawling "their" website here would either do
+            # nothing or, worse, spend a client's crawl on whichever site
+            # happened to be first.
+            # Page cap from the ORG's plan (this branch is personal-org only,
+            # where they agree — but the org stays the source of truth).
             crawl_job_id = await _start_crawl_if_needed(
-                db, user.id, max_pages=page_limit(user)
+                db, user.id, max_pages=page_limit_for_tier(org_tier(org))
             )
             await _resume_pipeline_if_analyzed(db, user.id)
         if is_renewal:
@@ -145,10 +191,29 @@ async def _apply_subscription_state(
         return {"activated": True, "crawl_job_id": crawl_job_id}
 
     if rzp_status in _DEAD_STATES:
-        user.subscription_status = _DEAD_STATES[rzp_status]
+        org = await _paying_org(db, subscription, user)
+        await org_store.set_plan(
+            db, org, subscription_status=_DEAD_STATES[rzp_status]
+        )
 
     await db.commit()
     return {"activated": False, "crawl_job_id": None}
+
+
+async def _paying_org(
+    db: AsyncSession, subscription: Subscription, user: User
+):
+    """The organization this subscription pays for.
+
+    Falls back to the buyer's personal org only for rows created before
+    checkout carried an org (and for the plain single-site path, where they are
+    the same thing).
+    """
+    if subscription.org_id is not None:
+        org = await db.get(Organization, subscription.org_id)
+        if org is not None:
+            return org
+    return await org_store.ensure_personal_org(db, user)
 
 
 async def _resume_pipeline_if_analyzed(db: AsyncSession, user_id: uuid.UUID) -> None:
@@ -161,9 +226,13 @@ async def _resume_pipeline_if_analyzed(db: AsyncSession, user_id: uuid.UUID) -> 
     which now runs in 'full' mode (the tier is paid) and auto-chains forward to
     authority → gaps → the AI-Visibility run. For a brand-new paid signup the
     crawl was just started and will trigger analysis itself, so we no-op."""
-    website = (
-        await db.execute(select(Website).where(Website.user_id == user_id))
-    ).scalar_one_or_none()
+    # Oldest first, never scalar_one_or_none() — see _start_crawl_if_needed.
+    website = (await db.execute(
+        select(Website)
+        .where(Website.user_id == user_id)
+        .order_by(Website.created_at.asc())
+        .limit(1)
+    )).scalar_one_or_none()
     if website is None:
         return
 
@@ -215,9 +284,15 @@ async def _grant_period_visibility_run(
 
 
 async def _cancel_other_subscriptions(
-    db: AsyncSession, user_id: uuid.UUID, keep_id: uuid.UUID
+    db: AsyncSession, user_id: uuid.UUID, keep_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
 ) -> None:
     """Cancel every other live subscription for the user except `keep_id`.
+
+    Scoped to ONE organization when `org_id` is given. An agency owner can
+    legitimately pay for two things at once — their own single-site account and
+    the agency — and cancelling across orgs would silently kill the plan they
+    did not touch.
 
     Called after an upgrade activates the new plan so the previous plan stops
     billing. This is payment-critical: we must NOT leave a superseded plan
@@ -229,13 +304,14 @@ async def _cancel_other_subscriptions(
          terminal. If cancellation can't be confirmed, we leave the flag set and
          log an error; `reconcile_pending_cancellations` keeps retrying.
     """
-    others = await db.execute(
-        select(Subscription).where(
-            Subscription.user_id == user_id,
-            Subscription.id != keep_id,
-            Subscription.status.in_(_ACTIVE_STATES | {"created"}),
-        )
-    )
+    conditions = [
+        Subscription.user_id == user_id,
+        Subscription.id != keep_id,
+        Subscription.status.in_(_ACTIVE_STATES | {"created"}),
+    ]
+    if org_id is not None:
+        conditions.append(Subscription.org_id == org_id)
+    others = await db.execute(select(Subscription).where(*conditions))
     for sub in others.scalars().all():
         if sub.cancel_requested_at is None:
             sub.cancel_requested_at = datetime.now(timezone.utc)
@@ -286,6 +362,7 @@ class ValidateCouponRequest(BaseModel):
 async def subscribe(
     body: SubscribeRequest,
     current_user: User = Depends(get_current_user),
+    ctx: AccessContext = Depends(require_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Create a new Razorpay subscription for an existing, logged-in user.
@@ -293,8 +370,25 @@ async def subscribe(
     This powers in-dashboard plan upgrades/changes. It mirrors the subscription
     half of /auth/register (no new account, no new crawl): the frontend then
     runs Razorpay Checkout and calls /billing/verify, which activates the new
-    plan, syncs user.plan_tier, and cancels the previous subscription.
+    plan, syncs the org's tier, and cancels the previous subscription.
+
+    The purchase is attached to the organization the caller is ACTING IN, and
+    only a role holding `billing` may make it. Both matter once one login can
+    reach several workspaces: without the org, an agency owner upgrading the
+    agency would silently upgrade whichever org happened to be resolved; without
+    the role check, any member could put a plan change on the agency's card.
     """
+    if ctx.org is not None and not ctx.is_admin:
+        if not permissions.can(ctx.role, permissions.CAP_BILLING):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error": "insufficient_role",
+                    "required": permissions.CAP_BILLING,
+                    "your_role": ctx.role,
+                    "message": "Only the workspace owner can change the plan.",
+                },
+            )
     tier = body.plan_tier.strip().lower()
     period = body.billing_period.strip().lower()
     if tier not in razorpay_client.VALID_TIERS:
@@ -303,10 +397,15 @@ async def subscribe(
         raise HTTPException(status_code=422, detail="Invalid billing period")
 
     # Reuse the existing Razorpay customer id (from the latest subscription) so we
-    # don't create a duplicate customer on every plan change.
+    # don't create a duplicate customer on every plan change. Scoped to the org
+    # being paid for, so the "already on this plan" check below compares like
+    # with like on an account that holds more than one workspace.
+    latest_conditions = [Subscription.user_id == current_user.id]
+    if ctx.org_id is not None:
+        latest_conditions.append(Subscription.org_id == ctx.org_id)
     latest_result = await db.execute(
         select(Subscription)
-        .where(Subscription.user_id == current_user.id)
+        .where(*latest_conditions)
         .order_by(Subscription.created_at.desc())
         .limit(1)
     )
@@ -317,7 +416,10 @@ async def subscribe(
     # latest subscription row — that row can be stale (an abandoned/cancelled
     # upgrade, or a downgrade to free) and would otherwise wrongly block a free
     # user from subscribing while a leftover paid row lingers.
-    current_effective = resolve_tier(current_user.plan_tier, current_user.subscription_status)
+    # The ORG's tier — what actually governs access — not the buyer's own row.
+    current_effective = ctx.tier if ctx.org is not None else resolve_tier(
+        current_user.plan_tier, current_user.subscription_status
+    )
     if (
         current_effective == tier
         and latest is not None
@@ -368,6 +470,7 @@ async def subscribe(
 
     subscription = Subscription(
         user_id=current_user.id,
+        org_id=ctx.org_id,
         plan_tier=tier,
         billing_period=period,
         razorpay_customer_id=customer_id,
@@ -382,8 +485,8 @@ async def subscribe(
 
     logger.info(
         "Subscription created for upgrade",
-        user_id=str(current_user.id), subscription_id=rzp_sub["id"],
-        tier=tier, period=period,
+        user_id=str(current_user.id), org_id=str(ctx.org_id or ""),
+        subscription_id=rzp_sub["id"], tier=tier, period=period,
     )
 
     return {
@@ -477,7 +580,11 @@ async def razorpay_webhook(
     db.add(PaymentEvent(razorpay_event_id=event_id, event_type=event_type, payload=event))
     await db.commit()
 
-    # Only subscription.* events matter here.
+    # One-off payments (credit top-ups) come through as order/payment events.
+    if event_type in ("order.paid", "payment.captured"):
+        return await _handle_one_off_payment(db, event, event_type)
+
+    # Only subscription.* events matter beyond this point.
     sub_entity = (
         event.get("payload", {}).get("subscription", {}).get("entity", {})
     )
@@ -490,6 +597,12 @@ async def razorpay_webhook(
     )
     subscription = sub_result.scalar_one_or_none()
     if subscription is None:
+        # It may be an ADD-ON subscription (extra sites / seats), which lives in
+        # its own table — the webhook is the reliable path for its renewals and
+        # its eventual expiry, and capacity must follow that state.
+        handled = await _apply_addon_state(db, rzp_sub_id, sub_entity)
+        if handled:
+            return {"status": "ok", "kind": "addon"}
         logger.warning("Webhook for unknown subscription", subscription_id=rzp_sub_id)
         return {"status": "unknown_subscription"}
 
@@ -497,28 +610,120 @@ async def razorpay_webhook(
     current_end = sub_entity.get("current_end")
     result = await _apply_subscription_state(db, subscription, rzp_status, current_end)
     logger.info(
-        "Webhook processed", event=event_type, subscription_id=rzp_sub_id,
+        "Webhook processed", razorpay_event=event_type, subscription_id=rzp_sub_id,
         rzp_status=rzp_status, activated=result["activated"],
     )
     return {"status": "ok"}
 
 
+async def _apply_addon_state(
+    db: AsyncSession, rzp_sub_id: str, entity: dict
+) -> bool:
+    """Track an add-on subscription's Razorpay state. True if it was ours.
+
+    Capacity is derived from `status` (see ADDON_LIVE_STATES), so an expired or
+    halted add-on stops granting sites/seats the moment Razorpay says so —
+    without us having to run a clock of our own.
+    """
+    addon = (await db.execute(
+        select(OrgAddon).where(OrgAddon.razorpay_subscription_id == rzp_sub_id)
+    )).scalar_one_or_none()
+    if addon is None:
+        return False
+
+    addon.status = entity.get("status", addon.status)
+    current_end = entity.get("current_end")
+    if current_end:
+        addon.current_period_end = datetime.fromtimestamp(current_end, tz=timezone.utc)
+    await db.commit()
+    logger.info("Add-on state applied", addon_id=str(addon.id),
+                kind=addon.kind, status=addon.status)
+    return True
+
+
+async def _handle_one_off_payment(
+    db: AsyncSession, event: dict, event_type: str
+) -> dict:
+    """Grant credits for a paid top-up order.
+
+    The client's /credits/verify normally gets here first; this is the safety
+    net for a closed tab or a failed callback. `grant_purchase` is idempotent,
+    so whichever arrives second changes nothing.
+    """
+    payload = event.get("payload", {})
+    order_id = (
+        payload.get("order", {}).get("entity", {}).get("id")
+        or payload.get("payment", {}).get("entity", {}).get("order_id")
+    )
+    if not order_id:
+        return {"status": "ignored"}
+
+    purchase = (await db.execute(
+        select(OrgCreditPurchase).where(OrgCreditPurchase.razorpay_order_id == order_id)
+    )).scalar_one_or_none()
+    if purchase is None:
+        return {"status": "unknown_order"}
+
+    payment_id = payload.get("payment", {}).get("entity", {}).get("id")
+    if payment_id and not purchase.razorpay_payment_id:
+        purchase.razorpay_payment_id = payment_id
+    granted = await addons_svc.grant_purchase(db, purchase)
+    await db.commit()
+    # NB: `event` is structlog's own message key — passing it as a field raises
+    # TypeError and would 500 the webhook back to Razorpay.
+    logger.info("One-off payment handled", razorpay_event=event_type,
+                order_id=order_id, granted=granted)
+    return {"status": "ok", "granted": granted}
+
+
 @router.get("/status")
 async def billing_status(
     current_user: User = Depends(get_current_user),
+    ctx: AccessContext = Depends(require_context()),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Current subscription status for the logged-in user — used to gate the dashboard."""
-    sub_result = await db.execute(
-        select(Subscription)
-        .where(Subscription.user_id == current_user.id)
-        .order_by(Subscription.created_at.desc())
-        .limit(1)
-    )
-    subscription = sub_result.scalar_one_or_none()
+    """Current billing state for the session — used to gate the dashboard.
+
+    Reports the ORGANIZATION's state, because that is what is billed. An
+    agency's plan is deliberately never mirrored onto its members' user rows
+    (orgs.set_plan), so reading the user row told a paid agency it had not paid.
+
+    It also RECONCILES: if we think the plan is unpaid but Razorpay says the
+    subscription is live, we apply that here. Two ordinary situations leave us
+    behind otherwise — the payer closed the tab before the browser callback
+    ran, and the webhook is not configured (RAZORPAY_WEBHOOK_SECRET unset means
+    every webhook is rejected). Both end with money taken and the customer
+    staring at "Activate your account", which is the worst screen we own.
+    """
+    conditions = [Subscription.user_id == current_user.id]
+    if ctx.org_id is not None:
+        conditions.append(Subscription.org_id == ctx.org_id)
+    subscription = (await db.execute(
+        select(Subscription).where(*conditions)
+        .order_by(Subscription.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
+
+    org = ctx.org
+    status = org.subscription_status if org else current_user.subscription_status
+    plan_tier = org.plan_tier if org else current_user.plan_tier
+
+    if (
+        status != "active"
+        and subscription is not None
+        and subscription.razorpay_subscription_id
+        and subscription.status not in _ACTIVE_STATES
+    ):
+        reconciled = await _reconcile_with_razorpay(db, subscription, current_user)
+        if reconciled:
+            await db.refresh(current_user)
+            if org is not None:
+                await db.refresh(org)
+            status = org.subscription_status if org else current_user.subscription_status
+            plan_tier = org.plan_tier if org else current_user.plan_tier
+
     return {
-        "subscription_status": current_user.subscription_status,
-        "plan_tier": current_user.plan_tier,
+        "subscription_status": status,
+        "plan_tier": plan_tier,
         "billing_period": subscription.billing_period if subscription else None,
         "current_period_end": (
             subscription.current_period_end.isoformat()
@@ -527,3 +732,32 @@ async def billing_status(
         "subscription_id": subscription.razorpay_subscription_id if subscription else None,
         "razorpay_key_id": settings.razorpay_key_id,
     }
+
+
+async def _reconcile_with_razorpay(
+    db: AsyncSession, subscription: Subscription, user: User
+) -> bool:
+    """Ask Razorpay what really happened to this subscription, and apply it.
+
+    Best-effort: a payment provider being unreachable must not break the
+    status endpoint (the caller simply sees the state we already had).
+    """
+    try:
+        remote = razorpay_client.fetch_subscription(subscription.razorpay_subscription_id)
+    except Exception as exc:  # noqa: BLE001 — network / config / unknown id
+        logger.warning("Could not reconcile subscription with Razorpay",
+                       subscription_id=subscription.razorpay_subscription_id,
+                       error=str(exc))
+        return False
+
+    remote_status = remote.get("status", "")
+    if remote_status == subscription.status:
+        return False
+
+    logger.info("Reconciled subscription from Razorpay",
+                subscription_id=subscription.razorpay_subscription_id,
+                was=subscription.status, now=remote_status, user_id=str(user.id))
+    await _apply_subscription_state(
+        db, subscription, remote_status, remote.get("current_end")
+    )
+    return remote_status in _ACTIVE_STATES

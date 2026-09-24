@@ -11,11 +11,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.routes.auth import require_feature
-from modules.billing.entitlements import recommendation_limit
+from apps.api.access import WebsiteScope, resolve_website
+from modules.billing.entitlements import recommendation_limit_for_tier
 from core.database import get_db
 from core.database.models import (
-    Website,
     Topic,
     TopicalAuthorityScore,
     ContentGap,
@@ -26,7 +25,6 @@ from core.database.models import (
     StrategicContentGaps,
     FunnelRiskReport,
     CompetitorGapAnalysis,
-    User,
 )
 from core.logging import get_logger
 
@@ -42,13 +40,10 @@ router = APIRouter()
 @router.get("/{website_id}/authority")
 async def get_authority_scores(
     website_id: uuid.UUID,
-    current_user: User = Depends(require_feature("authority")),
+    scope: WebsiteScope = Depends(resolve_website(feature="authority")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return topical authority scores for all parent topics."""
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     scores_r = await db.execute(
         select(TopicalAuthorityScore)
@@ -61,7 +56,7 @@ async def get_authority_scores(
     # authority clusters (highest overall_score first); Pro+ see more. Enforced
     # here so the raw list AND the Zone Matrix derived from it can never exceed
     # the plan — the slice is the security boundary, not just a UI cosmetic.
-    limit = recommendation_limit(current_user)
+    limit = recommendation_limit_for_tier(scope.tier)
     total_available = len(scores)
     capped = limit is not None and total_available > limit
     if limit is not None:
@@ -122,7 +117,7 @@ async def get_authority_scores(
 @router.get("/{website_id}/content-gaps")
 async def get_content_gaps(
     website_id: uuid.UUID,
-    current_user: User = Depends(require_feature("gaps_view")),
+    scope: WebsiteScope = Depends(resolve_website(feature="gaps_view")),
     priority: str | None = Query(None, description="Filter: high | medium | low"),
     funnel_stage: str | None = Query(None, description="Filter: TOFU | MOFU | BOFU"),
     intent: str | None = Query(None, description="Filter: informational | commercial | transactional"),
@@ -131,9 +126,6 @@ async def get_content_gaps(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return detected content gaps, optionally filtered."""
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     query = select(ContentGap).where(ContentGap.website_id == website_id)
 
@@ -157,7 +149,7 @@ async def get_content_gaps(
     # Tier cap: lower tiers see only their plan's slice (highest-priority first).
     # `total_available`/`capped` tell the FE how many gaps the cap is hiding so it
     # can show an "upgrade to unlock all" CTA (the slice is the security boundary).
-    limit = recommendation_limit(current_user)
+    limit = recommendation_limit_for_tier(scope.tier)
     total_available = len(gaps_sorted)
     capped = limit is not None and total_available > limit
     if limit is not None:
@@ -193,7 +185,7 @@ async def get_content_gaps(
 @router.get("/{website_id}/strategic-content-gaps")
 async def get_strategic_content_gaps(
     website_id: uuid.UUID,
-    current_user: User = Depends(require_feature("gaps_view")),
+    scope: WebsiteScope = Depends(resolve_website(feature="gaps_view")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -205,9 +197,6 @@ async def get_strategic_content_gaps(
     Always 200. Returns `computed: false` with empty lists if the LLM pass
     hasn't run yet (FE renders an empty state).
     """
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     row_r = await db.execute(
         select(StrategicContentGaps).where(StrategicContentGaps.website_id == website_id)
@@ -243,7 +232,7 @@ async def get_strategic_content_gaps(
 @router.get("/{website_id}/competitor-gaps")
 async def get_competitor_gaps(
     website_id: uuid.UUID,
-    current_user: User = Depends(require_feature("competitor")),
+    scope: WebsiteScope = Depends(resolve_website(feature="competitor")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -253,9 +242,6 @@ async def get_competitor_gaps(
     Always 200. Returns `computed: false` with an empty list if the analysis
     hasn't run yet (FE renders an empty state).
     """
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     row_r = await db.execute(
         select(CompetitorGapAnalysis).where(CompetitorGapAnalysis.website_id == website_id)
@@ -344,7 +330,7 @@ def _gap_row(t: Topic) -> dict:
 @router.get("/{website_id}/validated-gaps")
 async def get_validated_gaps(
     website_id: uuid.UUID,
-    current_user: User = Depends(require_feature("gaps_view")),
+    scope: WebsiteScope = Depends(resolve_website(feature="gaps_view")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -358,9 +344,6 @@ async def get_validated_gaps(
     Always 200. `computed: false` if the gap pipeline hasn't produced scored
     topics yet (FE renders an empty state).
     """
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     scored_r = await db.execute(
         select(Topic)
@@ -383,7 +366,7 @@ async def get_validated_gaps(
     # top gaps; Pro+ see the full brief set. Enforced here so the FE can never
     # request more than the plan allows. The reserve pool (ranks beyond the brief
     # set) is suppressed for capped tiers too — it must not leak via the raw API.
-    limit = recommendation_limit(current_user)
+    limit = recommendation_limit_for_tier(scope.tier)
     # Everything a Pro+ account would unlock here: the full brief set + reserve pool.
     total_available = len(top_gaps) + len(reserve_gaps)
     capped = limit is not None and total_available > limit
@@ -422,7 +405,7 @@ async def get_validated_gaps(
 @router.get("/{website_id}/content-roadmap")
 async def get_content_roadmap(
     website_id: uuid.UUID,
-    current_user: User = Depends(require_feature("strategy")),
+    scope: WebsiteScope = Depends(resolve_website(feature="strategy")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -435,9 +418,6 @@ async def get_content_roadmap(
     components work without changes. When this endpoint returns data the
     dashboard uses it instead of the old content_plans table.
     """
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     topics_r = await db.execute(
         select(Topic)
@@ -448,7 +428,7 @@ async def get_content_roadmap(
 
     # Tier cap: lower tiers get a shorter gap-plan roadmap (top-ranked first).
     # total_available/capped drive the "unlock the full roadmap" CTA on the FE.
-    limit = recommendation_limit(current_user)
+    limit = recommendation_limit_for_tier(scope.tier)
     total_available = len(topics)
     capped = limit is not None and total_available > limit
     if limit is not None:
@@ -522,7 +502,7 @@ async def get_content_roadmap(
 @router.get("/{website_id}/funnel-risk")
 async def get_funnel_risk(
     website_id: uuid.UUID,
-    current_user: User = Depends(require_feature("strategy")),
+    scope: WebsiteScope = Depends(resolve_website(feature="strategy")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -533,9 +513,6 @@ async def get_funnel_risk(
 
     Always 200. `computed: false` with zero counts if the worker hasn't run yet.
     """
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     row_r = await db.execute(
         select(FunnelRiskReport).where(FunnelRiskReport.website_id == website_id)
@@ -597,16 +574,13 @@ async def get_funnel_risk(
 @router.get("/{website_id}/link-suggestions")
 async def get_link_suggestions(
     website_id: uuid.UUID,
-    current_user: User = Depends(require_feature("strategy")),
+    scope: WebsiteScope = Depends(resolve_website(feature="strategy")),
     min_relevance: float = Query(0.5, description="Minimum cosine relevance score (0–1)"),
     status: str | None = Query(None, description="Filter: pending | applied | dismissed"),
     limit: int = Query(50, le=200),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return internal link suggestions ordered by relevance."""
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     # Project only scalar columns to avoid loading Page relationships (content_chunks etc.)
     query = (
@@ -676,16 +650,13 @@ async def get_link_suggestions(
 @router.get("/{website_id}/seo-strategy")
 async def get_seo_strategy(
     website_id: uuid.UUID,
-    current_user: User = Depends(require_feature("strategy")),
+    scope: WebsiteScope = Depends(resolve_website(feature="strategy")),
     status: str | None = Query(None, description="Filter: pending | in_progress | done | dismissed"),
     priority: str | None = Query(None, description="Filter: critical | high | medium | low"),
     recommendation_type: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return SEO recommendations ordered by priority."""
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     # Fetch the special strategy_analysis row separately for rich frontend rendering
     analysis_r = await db.execute(
@@ -720,7 +691,7 @@ async def get_seo_strategy(
     # Tier cap: Starter (and below) see only their plan's number of SEO blog
     # recommendations (highest-priority first); Pro+ see all. The strategy engine
     # always generates 5 — the slice is what each tier is entitled to view.
-    limit = recommendation_limit(current_user)
+    limit = recommendation_limit_for_tier(scope.tier)
     total_available = len(recs_sorted)
     capped = limit is not None and total_available > limit
     if limit is not None:
@@ -779,13 +750,10 @@ async def get_seo_strategy(
 @router.get("/{website_id}/content-plan")
 async def get_content_plan(
     website_id: uuid.UUID,
-    current_user: User = Depends(require_feature("calendar")),
+    scope: WebsiteScope = Depends(resolve_website(feature="calendar")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return the content plan grouped by week number."""
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     plans_r = await db.execute(
         select(ContentPlan)
@@ -844,7 +812,7 @@ async def get_content_plan(
 @router.post("/{website_id}/run-phase3")
 async def run_phase3(
     website_id: uuid.UUID,
-    current_user: User = Depends(require_feature("generation")),
+    scope: WebsiteScope = Depends(resolve_website(feature="generation", write=True)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """
@@ -856,9 +824,6 @@ async def run_phase3(
     double-queued (duplicate parallel chains used to race each other's
     delete+insert writes and corrupt results).
     """
-    result = await db.execute(select(Website.id).where(Website.id == website_id))
-    if result.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Website not found")
 
     # Guard: Phase 2 must be done (topics must exist)
     from core.database.models import Topic
