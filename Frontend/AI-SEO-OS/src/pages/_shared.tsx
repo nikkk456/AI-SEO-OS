@@ -170,9 +170,10 @@ export function PageFooter() {
             <div>
               <div style={{ fontSize: 10, fontWeight: 700, color: T.textMuted, letterSpacing: '.1em', marginBottom: 16 }}>PRODUCT</div>
               {[
-                { label: 'AEO / GEO',   path: '/aeo-geo' },
-                { label: 'Pricing',     path: '/pricing' },
-                { label: 'Zone Matrix', path: '/aeo-geo#zone-matrix' },
+                { label: 'AEO Platform',       path: '/answer-engine-optimization-tool' },
+                { label: 'AI Visibility Tracker', path: '/ai-visibility-tracker' },
+                { label: 'AEO / GEO',          path: '/aeo-geo' },
+                { label: 'Pricing',            path: '/pricing' },
               ].map(l => (
                 <Link key={l.label} to={l.path} style={linkStyle}>{l.label}</Link>
               ))}
@@ -180,9 +181,10 @@ export function PageFooter() {
             <div>
               <div style={{ fontSize: 10, fontWeight: 700, color: T.textMuted, letterSpacing: '.1em', marginBottom: 16 }}>RESOURCES</div>
               {[
-                { label: 'Blog',                 path: '/blog' },
-                { label: 'What is AEO?',         path: '/blog/what-is-answer-engine-optimization' },
-                { label: 'AEO vs SEO',           path: '/blog/aeo-vs-seo' },
+                { label: 'Blog',                path: '/blog' },
+                { label: 'Best AEO Tools',      path: '/blog/best-aeo-tools' },
+                { label: 'Profound Alternatives', path: '/blog/profound-alternatives' },
+                { label: 'What is AEO?',        path: '/blog/what-is-answer-engine-optimization' },
               ].map(l => (
                 <Link key={l.label} to={l.path} style={linkStyle}>{l.label}</Link>
               ))}

@@ -6,10 +6,11 @@
  * a title. Adding a public route means adding it here.
  */
 import {
-  SITE_URL, absolute, breadcrumbSchema, faqSchema, softwareSchema,
+  SITE_URL, WEBSITE_ID, ORGANIZATION_ID, absolute, breadcrumbSchema, faqSchema, softwareSchema,
   organizationSchema, AUTHOR, type SeoMeta,
 } from './seo';
 import { posts } from './blog';
+import { solutions } from './solutions';
 
 const HOME_FAQS = [
   {
@@ -120,6 +121,45 @@ const staticRoutes: SeoMeta[] = [
     ],
   },
   {
+    path: '/authors/nikhil-mishra',
+    title: 'Nikhil Mishra — Founder of OPSYRA',
+    description:
+      'Nikhil Mishra is the founder of OPSYRA and writes about answer engine optimization, AI search and technical SEO.',
+    keywords: 'Nikhil Mishra, OPSYRA founder, AEO expert, answer engine optimization author',
+    changefreq: 'monthly',
+    priority: '0.6',
+    schema: [
+      breadcrumbSchema([
+        { name: 'Home', path: '/' },
+        { name: 'About', path: '/about' },
+        { name: 'Nikhil Mishra', path: '/authors/nikhil-mishra' },
+      ]),
+      {
+        '@type': 'ProfilePage',
+        '@id': `${SITE_URL}/authors/nikhil-mishra#profile`,
+        url: absolute('/authors/nikhil-mishra'),
+        mainEntity: { '@id': `${SITE_URL}/#person-nikhil` },
+        isPartOf: { '@id': WEBSITE_ID },
+      },
+      {
+        '@type': 'Person',
+        '@id': `${SITE_URL}/#person-nikhil`,
+        name: AUTHOR.name,
+        jobTitle: AUTHOR.jobTitle,
+        url: absolute('/authors/nikhil-mishra'),
+        worksFor: { '@id': ORGANIZATION_ID },
+        knowsAbout: [
+          'Answer Engine Optimization',
+          'Generative Engine Optimization',
+          'Technical SEO',
+          'Structured data',
+          'AI search visibility',
+        ],
+        sameAs: [...AUTHOR.sameAs],
+      },
+    ],
+  },
+  {
     path: '/blog',
     title: 'AEO & AI Search Blog | OPSYRA',
     description:
@@ -194,6 +234,7 @@ const blogRoutes: SeoMeta[] = posts.map(post => {
     dateModified: post.dateModified,
     author: {
       '@type': 'Person',
+      '@id': `${SITE_URL}/#person-nikhil`,
       name: post.author,
       url: AUTHOR.url,
     },
@@ -227,7 +268,47 @@ const blogRoutes: SeoMeta[] = posts.map(post => {
   };
 });
 
-export const seoRoutes: SeoMeta[] = [...staticRoutes, ...blogRoutes];
+/**
+ * Category landing pages served at the root (/ai-visibility-tracker, …).
+ *
+ * These carry WebPage + FAQPage rather than BlogPosting: they are product pages
+ * targeting a category term, not dated editorial, and marking them as articles
+ * would misrepresent them. Priority is 0.9 — above articles, below the homepage.
+ */
+const solutionRoutes: SeoMeta[] = solutions.map(page => {
+  const url = absolute(`/${page.slug}`);
+  return {
+    path: `/${page.slug}`,
+    title: page.seoTitle ?? page.title,
+    description: page.description,
+    keywords: page.keywords.join(', '),
+    changefreq: 'monthly' as const,
+    priority: '0.9',
+    lastmod: page.dateModified,
+    schema: [
+      {
+        '@type': 'WebPage',
+        '@id': `${url}#webpage`,
+        url,
+        name: page.title,
+        description: page.description,
+        isPartOf: { '@id': WEBSITE_ID },
+        about: { '@id': `${SITE_URL}/#software` },
+        primaryImageOfPage: { '@type': 'ImageObject', url: `${SITE_URL}/Logo.png` },
+        dateModified: page.dateModified,
+        inLanguage: 'en',
+      },
+      softwareSchema,
+      breadcrumbSchema([
+        { name: 'Home', path: '/' },
+        { name: page.title, path: `/${page.slug}` },
+      ]),
+      ...(page.faqs.length ? [faqSchema(page.faqs)] : []),
+    ],
+  };
+});
+
+export const seoRoutes: SeoMeta[] = [...staticRoutes, ...solutionRoutes, ...blogRoutes];
 
 const byPath = new Map(seoRoutes.map(r => [r.path, r]));
 

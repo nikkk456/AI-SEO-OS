@@ -142,7 +142,7 @@ export default function BlogPostPage() {
                 {post.author.split(' ').map(n => n[0]).join('').slice(0, 2)}
               </div>
               <div style={{ fontSize: 13.5, color: T.textSecondary, lineHeight: 1.5 }}>
-                <Link to="/about" className="pg-link" style={{ fontWeight: 600 }}>{post.author}</Link>
+                <Link to="/authors/nikhil-mishra" className="pg-link" style={{ fontWeight: 600 }}>{post.author}</Link>
                 <div style={{ fontSize: 12.5, color: T.textFaint }}>
                   <time dateTime={post.datePublished}>{formatDate(post.datePublished)}</time>
                   {post.dateModified !== post.datePublished && (
