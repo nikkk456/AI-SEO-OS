@@ -4,7 +4,6 @@ import { AdminAuthProvider, useAdminAuth } from './contexts/AdminAuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ThemeStyles } from './components/shell';
 import LandingPage  from './pages/LandingPage';
-import AeoGeoPage   from './pages/AeoGeoPage';
 import AuthPage from './pages/AuthPage';
 import DashboardPage from './pages/DashboardPage';
 import AgencyPage from './pages/AgencyPage';
@@ -78,7 +77,6 @@ function AppRoutes() {
     <Routes>
       {/* Public */}
       <Route path="/"        element={<LandingPage />} />
-      <Route path="/aeo-geo"  element={<AeoGeoPage />} />
       <Route path="/pricing"  element={<PricingPage />} />
       <Route path="/about"    element={<AboutPage />} />
       <Route path="/blog"     element={<BlogIndexPage />} />

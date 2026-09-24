@@ -442,7 +442,7 @@ function ScrollChrome({ onAuth }: { onAuth: () => void }) {
           <BrandWordmark size={16} />
         </div>
         <div className="lx-nav-links" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          <Link className="lx-nav-btn" to="/aeo-geo">AEO / GEO</Link>
+          <Link className="lx-nav-btn" to="/answer-engine-optimization-tool">Platform</Link>
           <Link className="lx-nav-btn" to="/blog">Blog</Link>
           <a className="lx-nav-btn" href="/#roadmap" onClick={e => { e.preventDefault(); toRoadmap(); }}>Roadmap</a>
           <Link className="lx-nav-btn" to="/pricing">Pricing</Link>
@@ -1196,7 +1196,6 @@ function Footer() {
               {[
                 { label: 'AEO Platform',          path: '/answer-engine-optimization-tool' },
                 { label: 'AI Visibility Tracker', path: '/ai-visibility-tracker' },
-                { label: 'AEO / GEO',             path: '/aeo-geo' },
                 { label: 'Pricing',               path: '/pricing' },
               ].map(l => (
                 <Link key={l.label} className="lx-foot-link" to={l.path}>{l.label}</Link>

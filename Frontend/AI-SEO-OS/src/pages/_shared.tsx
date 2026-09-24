@@ -96,10 +96,23 @@ export const SHARED_CSS = `
   .pg-faq:last-child { border-bottom: none; }
 `;
 
-export type ActiveNav = 'aeo' | 'pricing' | 'contact' | 'blog' | 'about' | null;
+export type ActiveNav = 'platform' | 'pricing' | 'contact' | 'blog' | 'about' | null;
 
 /** Support email — shown on the contact page and linked from the footer. */
 export const SUPPORT_EMAIL = 'support@opsyra.in';
+
+/**
+ * Official profiles. These are the same URLs listed in the Organization
+ * `sameAs` array, and they have to match exactly: entity resolution works by
+ * corroboration, so a profile claimed in schema but absent from the page (or
+ * spelled differently) weakens the claim instead of supporting it.
+ */
+export const SOCIAL_LINKS = [
+  { label: 'LinkedIn',  href: 'https://www.linkedin.com/company/opsyra/' },
+  { label: 'X',         href: 'https://x.com/opsyraai' },
+  { label: 'Instagram', href: 'https://www.instagram.com/opsyra.in' },
+  { label: 'Facebook',  href: 'https://www.facebook.com/profile.php?id=61591154635569' },
+] as const;
 
 /** Mono-spaced section label */
 export function SectionTag({ children }: { children: string }) {
@@ -128,7 +141,7 @@ export function PageNav({ active }: { active?: ActiveNav }) {
       </Link>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-        <Link to="/aeo-geo" className={`pg-nav-btn${active === 'aeo' ? ' pg-nav-active' : ''}`}>AEO / GEO</Link>
+        <Link to="/answer-engine-optimization-tool" className={`pg-nav-btn${active === 'platform' ? ' pg-nav-active' : ''}`}>Platform</Link>
         <Link to="/blog"    className={`pg-nav-btn${active === 'blog' ? ' pg-nav-active' : ''}`}>Blog</Link>
         <Link to="/pricing" className={`pg-nav-btn${active === 'pricing' ? ' pg-nav-active' : ''}`}>Pricing</Link>
         <Link to="/about"   className={`pg-nav-btn${active === 'about' ? ' pg-nav-active' : ''}`}>About</Link>
@@ -161,9 +174,26 @@ export function PageFooter() {
               <BrandLogo size={24} />
               <BrandWordmark size={14} />
             </Link>
-            <p style={{ fontSize: 12, color: T.textMuted, margin: 0, lineHeight: 1.75 }}>
+            <p style={{ fontSize: 12, color: T.textMuted, margin: '0 0 16px', lineHeight: 1.75 }}>
               AI-driven SEO intelligence for the answer engine era. Built for founders, agencies, and content teams.
             </p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {SOCIAL_LINKS.map(s => (
+                <a
+                  key={s.label}
+                  href={s.href}
+                  target="_blank"
+                  rel="noopener"
+                  aria-label={`OPSYRA on ${s.label}`}
+                  style={{
+                    fontSize: 11.5, padding: '6px 12px', borderRadius: 7,
+                    border: `1px solid ${T.border}`, color: T.textMuted, textDecoration: 'none',
+                  }}
+                >
+                  {s.label}
+                </a>
+              ))}
+            </div>
           </div>
 
           <div style={{ display: 'flex', gap: 56, flexWrap: 'wrap' }}>
@@ -172,7 +202,6 @@ export function PageFooter() {
               {[
                 { label: 'AEO Platform',       path: '/answer-engine-optimization-tool' },
                 { label: 'AI Visibility Tracker', path: '/ai-visibility-tracker' },
-                { label: 'AEO / GEO',          path: '/aeo-geo' },
                 { label: 'Pricing',            path: '/pricing' },
               ].map(l => (
                 <Link key={l.label} to={l.path} style={linkStyle}>{l.label}</Link>

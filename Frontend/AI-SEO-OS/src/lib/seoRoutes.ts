@@ -39,24 +39,6 @@ const HOME_FAQS = [
   },
 ];
 
-const AEO_FAQS = [
-  {
-    question: 'Do AI crawlers execute JavaScript?',
-    answer:
-      'Generally no. GPTBot, PerplexityBot and ClaudeBot fetch raw HTML and do not run client-side JavaScript. A single-page application that renders its content in the browser therefore appears completely empty to them, regardless of how good that content is. Server-rendered or prerendered HTML is a hard prerequisite for AI citation.',
-  },
-  {
-    question: 'What is the AEO Zone Matrix?',
-    answer:
-      'The Zone Matrix classifies every topic cluster on two axes — how well you cover it, and whether AI answers it without a click. Zone A is cited and should be maintained. Zone B needs unique data to defend clicks. Zone C is wasted ground. Zone D is high opportunity: AI cannot answer it well and you do not cover it yet, which is where new content pays back fastest.',
-  },
-  {
-    question: 'Does schema markup help with AI Overviews?',
-    answer:
-      'Schema does not guarantee a citation, but it materially helps extraction. FAQPage and Article markup give answer engines unambiguous question-answer boundaries and clear authorship, which reduces the work an engine has to do to quote you safely. It is a cheap, high-certainty signal compared with most AEO work.',
-  },
-];
-
 /** Static marketing and legal routes. */
 const staticRoutes: SeoMeta[] = [
   {
@@ -69,20 +51,6 @@ const staticRoutes: SeoMeta[] = [
     changefreq: 'weekly',
     priority: '1.0',
     schema: [softwareSchema, faqSchema(HOME_FAQS)],
-  },
-  {
-    path: '/aeo-geo',
-    title: 'What Is AEO & GEO? Answer Engine Optimization Explained | OPSYRA',
-    description:
-      'What AEO and GEO mean in practice: how answer engines pick sources, why JavaScript sites are invisible to them, and how the Zone Matrix guides content.',
-    keywords:
-      'what is AEO, what is GEO, answer engine optimization, generative engine optimization, AI overviews optimization, AEO zone matrix',
-    changefreq: 'monthly',
-    priority: '0.9',
-    schema: [
-      breadcrumbSchema([{ name: 'Home', path: '/' }, { name: 'AEO & GEO', path: '/aeo-geo' }]),
-      faqSchema(AEO_FAQS),
-    ],
   },
   {
     path: '/pricing',

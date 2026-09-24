@@ -97,7 +97,7 @@ export default function AboutPage() {
             </li>
           </ul>
           <p>
-            <Link to="/aeo-geo">The AEO and GEO explainer</Link> covers the methodology in more
+            <Link to="/answer-engine-optimization-tool">The AEO and GEO explainer</Link> covers the methodology in more
             detail, and <Link to="/pricing">pricing</Link> lists what each tier unlocks.
           </p>
 
