@@ -5,6 +5,7 @@ import { SHARED_CSS, SectionTag, PageNav, PageFooter } from './_shared';
 import { Reveal, REVEAL_CSS } from '../lib/anim';
 import { PLAN_TIERS, grossWithGst } from '../lib/plans';
 import { Check, Minus, ChevronDown, ArrowRight, Lock, BarChart2 } from 'lucide-react';
+import { Seo } from '../components/Seo';
 
 /** Display ₹ amount in the Indian numbering system. */
 const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
@@ -429,6 +430,7 @@ export default function PricingPage() {
   return (
     <div className="pr-root">
       <style>{SHARED_CSS + CSS}</style>
+      <Seo />
       <PageNav active="pricing" />
 
       {/* ── Hero ──────────────────────────────────────────────────────── */}

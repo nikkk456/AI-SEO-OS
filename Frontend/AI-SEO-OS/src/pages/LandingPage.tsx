@@ -11,11 +11,12 @@
  * only and respect prefers-reduced-motion.
  */
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ThemeToggle } from '../components/shell';
 import { BrandLogo } from '../components/BrandLogo';
 import { BrandWordmark } from '../components/BrandWordmark';
 import { Reveal, CountUp, useInView, REVEAL_CSS } from '../lib/anim';
+import { Seo } from '../components/Seo';
 
 /* ────────────────────────────────────────────────────────────────────────
    Stylesheet
@@ -160,6 +161,9 @@ const CSS = `
     background:none; border:none; color: var(--shell-text-muted); font-size:13.5px; font-weight:500;
     cursor:pointer; padding: 7px 13px; font-family:inherit; border-radius:9px;
     transition: color .18s, background .18s;
+    /* Now applied to <a> as well as <button>: nav items are real links so
+       crawlers can follow them off the homepage. */
+    text-decoration:none; display:inline-block; line-height:1.5; white-space:nowrap;
   }
   .lx-nav-btn:hover { color: var(--shell-text-strong); background: var(--lx-chip-bg); }
 
@@ -314,7 +318,11 @@ const CSS = `
   .lx-blink { animation: lx-blink .65s step-end infinite; }
   .lx-float-slow { animation: lx-float 7s ease-in-out infinite; }
   .lx-float-alt  { animation: lx-float-r 9s ease-in-out infinite; }
-  .lx-foot-link { font-size:13px; color: var(--shell-text-muted); margin-bottom:11px; cursor:pointer; transition: color .18s, transform .18s; }
+  .lx-foot-link {
+    font-size:13px; color: var(--shell-text-muted); margin-bottom:11px; cursor:pointer;
+    transition: color .18s, transform .18s;
+    text-decoration:none; display:block;
+  }
   .lx-foot-link:hover { color: var(--shell-green); transform: translateX(3px); }
   .lx-social-row { display:flex; gap:10px; margin-top:18px; flex-wrap:wrap; }
   .lx-social {
@@ -405,7 +413,9 @@ function Logo({ size = 30 }: { size?: number }) {
 /* ────────────────────────────────────────────────────────────────────────
    Scroll progress + Nav
    ──────────────────────────────────────────────────────────────────────── */
-function ScrollChrome({ onAuth, onAeo, onPricing, onContact }: { onAuth: () => void; onAeo: () => void; onPricing: () => void; onContact: () => void }) {
+// Nav destinations are <Link>s now, so the page no longer passes navigate
+// callbacks down; only the auth CTAs still need one.
+function ScrollChrome({ onAuth }: { onAuth: () => void }) {
   const [progress, setProgress] = useState(0);
   const [scrolled, setScrolled] = useState(false);
 
@@ -432,10 +442,12 @@ function ScrollChrome({ onAuth, onAeo, onPricing, onContact }: { onAuth: () => v
           <BrandWordmark size={16} />
         </div>
         <div className="lx-nav-links" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          <button className="lx-nav-btn" onClick={onAeo}>AEO / GEO</button>
-          <button className="lx-nav-btn" onClick={toRoadmap}>Roadmap</button>
-          <button className="lx-nav-btn" onClick={onPricing}>Pricing</button>
-          <button className="lx-nav-btn" onClick={onContact}>Contact</button>
+          <Link className="lx-nav-btn" to="/aeo-geo">AEO / GEO</Link>
+          <Link className="lx-nav-btn" to="/blog">Blog</Link>
+          <a className="lx-nav-btn" href="/#roadmap" onClick={e => { e.preventDefault(); toRoadmap(); }}>Roadmap</a>
+          <Link className="lx-nav-btn" to="/pricing">Pricing</Link>
+          <Link className="lx-nav-btn" to="/about">About</Link>
+          <Link className="lx-nav-btn" to="/contact">Contact</Link>
         </div>
         <div className="lx-nav-actions" style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
           <ThemeToggle />
@@ -1158,7 +1170,6 @@ function SocialLinks() {
 }
 
 function Footer() {
-  const navigate = useNavigate();
   return (
     <footer style={{ borderTop: '1px solid var(--lx-card-border)', padding: '52px 28px 34px', background: 'var(--lx-bg-alt)' }}>
       <div style={{ maxWidth: 1180, margin: '0 auto' }}>
@@ -1175,31 +1186,36 @@ function Footer() {
             <SocialLinks />
           </div>
 
+          {/* Columns mirror the shared PageFooter so the homepage exposes the
+              same destinations. Every entry is a real <a href> — these used to
+              be <div onClick>, which meant the most-linked page on the site
+              passed no crawlable links to anything. */}
           <div style={{ display: 'flex', gap: 64, flexWrap: 'wrap' }}>
             <div>
               <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>PRODUCT</div>
               {[
-                { label: 'AEO / GEO', path: '/aeo-geo' },
-                { label: 'Zone Matrix', path: '/aeo-geo' },
-                { label: 'Pricing', path: '/pricing' },
+                { label: 'AEO / GEO',   path: '/aeo-geo' },
+                { label: 'Zone Matrix', path: '/aeo-geo#zone-matrix' },
+                { label: 'Pricing',     path: '/pricing' },
               ].map(l => (
-                <div key={l.label} className="lx-foot-link" onClick={() => navigate(l.path)}>{l.label}</div>
+                <Link key={l.label} className="lx-foot-link" to={l.path}>{l.label}</Link>
               ))}
             </div>
             <div>
-              <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>ACCOUNT</div>
+              <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>RESOURCES</div>
               {[
-                { label: 'Sign In', path: '/auth' },
-                { label: 'Get Started', path: '/auth' },
+                { label: 'Blog',         path: '/blog' },
+                { label: 'What is AEO?', path: '/blog/what-is-answer-engine-optimization' },
+                { label: 'AEO vs SEO',   path: '/blog/aeo-vs-seo' },
               ].map(l => (
-                <div key={l.label} className="lx-foot-link" onClick={() => navigate(l.path)}>{l.label}</div>
+                <Link key={l.label} className="lx-foot-link" to={l.path}>{l.label}</Link>
               ))}
             </div>
             <div>
               <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>COMPANY</div>
-              <div className="lx-foot-link" onClick={() => navigate('/pricing')}>Pricing</div>
-              <div className="lx-foot-link" onClick={() => navigate('/contact')}>Contact</div>
-              <a className="lx-foot-link" href="mailto:support@opsyra.in" style={{ display: 'block', textDecoration: 'none' }}>support@opsyra.in</a>
+              <Link className="lx-foot-link" to="/about">About</Link>
+              <Link className="lx-foot-link" to="/contact">Contact</Link>
+              <a className="lx-foot-link" href="mailto:support@opsyra.in">support@opsyra.in</a>
             </div>
             <div>
               <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>LEGAL</div>
@@ -1208,7 +1224,7 @@ function Footer() {
                 { label: 'Privacy Policy',          path: '/privacy' },
                 { label: 'Cancellation & Refund',   path: '/refund-policy' },
               ].map(l => (
-                <div key={l.label} className="lx-foot-link" onClick={() => navigate(l.path)}>{l.label}</div>
+                <Link key={l.label} className="lx-foot-link" to={l.path}>{l.label}</Link>
               ))}
             </div>
           </div>
@@ -1233,8 +1249,9 @@ export default function LandingPage() {
   return (
     <>
       <style>{CSS}</style>
+      <Seo />
       <div className="lx-root">
-        <ScrollChrome onAuth={goAuth} onAeo={() => navigate('/aeo-geo')} onPricing={() => navigate('/pricing')} onContact={() => navigate('/contact')} />
+        <ScrollChrome onAuth={goAuth} />
         <Hero onAuth={goAuth} />
         <Marquee />
         <Stats />

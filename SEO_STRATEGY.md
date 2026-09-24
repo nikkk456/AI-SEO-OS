@@ -1,0 +1,178 @@
+# OPSYRA — Search & AI Visibility Strategy
+
+> **Owner:** Nikhil Mishra
+> **Started:** 24 September 2026
+> **Status:** Phase 1 (technical foundation) built, awaiting deploy
+> **Domain:** opsyra.in
+
+---
+
+## The situation, measured
+
+A search for **OPSYRA** on Google returns *"These are results for OPSTRA"* — the brand does not exist as an entity. That is a symptom, not the disease. Three measurements taken on 24 September 2026 explain it:
+
+| Check | Result |
+|---|---|
+| `curl -A "GPTBot/1.0" https://opsyra.in/pricing` → body text | **0 bytes** |
+| Canonical tag on `/pricing`, `/aeo-geo`, `/contact` | **all `https://opsyra.in/`** |
+| `https://opsyra.in/this-page-does-not-exist-12345` | **HTTP 200** |
+| Internal `<a href>` links in nav and footer | **0** |
+| Third-party mentions of "OPSYRA" in AEO listicles | **0** |
+
+Read together: the site was unreadable to AI crawlers, told Google that six of its seven pages were duplicates of the homepage, returned success for every nonsense URL, had no internal link graph, and had no external corroboration for its name.
+
+Nothing about content strategy mattered until those were fixed.
+
+---
+
+## Phase 1 — Technical foundation ✅ BUILT
+
+*Status: complete in the working tree, not yet deployed. See "Deploying" below.*
+
+### What changed
+
+**Prerendering.** The Vite build now emits one real HTML file per public route (`scripts/prerender.mjs`). A second SSR bundle (`src/entry-ssg.tsx`) renders only the public marketing pages — deliberately excluding the auth and admin providers — and the output is injected into the template.
+
+| Page | Crawler-visible text, before → after |
+|---|---|
+| `/` | 0 → 24,859 chars |
+| `/pricing` | 0 → 18,326 chars |
+| `/aeo-geo` | 0 → 13,583 chars |
+| `/blog/what-is-answer-engine-optimization` | n/a → 11,816 chars |
+
+**Per-route metadata.** `src/lib/seoRoutes.ts` is now the single registry for every public URL's title, description, canonical, Open Graph and JSON-LD. The prerender bakes it into `<head>`; the `<Seo />` component re-applies it after client-side navigation. Every page now has a correct self-referencing canonical.
+
+**Structured data.** One `@graph` per page with cross-referenced `@id`s: `Organization` (with `alternateName` and `sameAs` for entity disambiguation), `WebSite`, `SoftwareApplication`, plus `BlogPosting`, `BreadcrumbList` and `FAQPage` where relevant. FAQ schema is parsed from each article's own visible `## FAQ` section, so markup and content physically cannot drift.
+
+**Internal link graph.** Nav and footer were `<button onClick>` and `<div onClick>` — invisible to crawlers. Now real anchors via `<Link>`. An article page carries ~25 internal links where it previously had zero.
+
+**Serving layer** (`deploy/nginx-opsyra.conf`): directory-index serving for prerendered routes, a genuine 404 instead of blanket HTTP 200, `robots.txt` / `llms.txt` / `sitemap.xml` served as real files, and app routes (`/dashboard`, `/auth`, `/admin`, …) served a separate **empty noindex shell** so signed-in users never see a flash of marketing copy.
+
+**Crawler files.** `llms.txt` generated from the route registry (it previously returned the HTML shell with a 200). `robots.txt` explicitly allows the 15 answer-engine user agents, with a comment recording why. Sitemap regenerated from the same registry with honest `lastmod`.
+
+**Regression guard.** The build prints a warning for any route that renders under 500 characters, has no description, or has a title or description long enough to truncate in search results. A page that silently stops rendering will show up in the deploy log.
+
+### Content shipped
+
+Five articles, ~1,600–2,200 words each, all with answer-first openings, question-shaped H2s with anchor ids, visible author bylines and FAQ sections that feed `FAQPage` schema:
+
+| Article | Targets |
+|---|---|
+| `what-is-answer-engine-optimization` | "what is AEO" — the definitional pillar |
+| `aeo-vs-seo` | "AEO vs SEO" — high-volume comparison |
+| `javascript-sites-invisible-to-ai-crawlers` | "GPTBot javascript", "React AI SEO" — **contains original data; the link-bait piece** |
+| `how-to-check-if-ai-cites-your-site` | "track ChatGPT citations" — maps directly to the product |
+| `schema-markup-for-ai-search` | "schema for AI search" — reference/utility content |
+| `llms-txt-explained` | "llms.txt" — low competition, rising demand |
+
+Plus `/about`, built specifically as the brand-entity anchor: it states what OPSYRA is, spells the name out, explicitly disambiguates it from Opstra, and carries `Person` + `Organization` schema.
+
+---
+
+## The strategic read
+
+**Do not compete head-on for "best AEO tools" this year.** That SERP is held by funded incumbents — Profound, Scrunch, Peec, AthenaHQ, Semrush, Ahrefs — and the AI answers for it are synthesised from listicles on airops.com, tryprofound.com, nogood.io and aimultiple.com. You cannot out-rank that from a standing start.
+
+Three positions are actually winnable:
+
+**1. The technical long tail.** "Why can't GPTBot see my React site", "does llms.txt work", "schema for AI overviews". Low competition, high intent, and answer engines *need* a citable source for them. This is where the article set is aimed.
+
+**2. India + price.** Every incumbent prices in USD at enterprise rates. OPSYRA starts at ₹1,499. "AEO tool India", "affordable AI visibility tracking", "answer engine optimization pricing" are uncontested and commercially qualified.
+
+**3. Measured vs. estimated.** Most competitors score on-page readiness and call it AI visibility. OPSYRA runs live query panels and records actual citations. That is a real, defensible product difference and it should be the spine of the positioning.
+
+---
+
+## Phase 2 — Off-page (⚠️ the part that actually decides commercial visibility)
+
+**This is not optional, and I cannot do it for you.** When an AI engine answers "best AEO tools", it reads listicles and forums — not vendor homepages. On-page work makes you *citable*. Only this makes you *cited*.
+
+Ordered by leverage:
+
+### 2.1 Fix the entity problem (week 1–2)
+The `sameAs` block claims LinkedIn, X, Instagram and Facebook profiles. Verify every one exists, is active, and describes OPSYRA in **identical wording** to the `/about` page. Entity resolution works on agreement across sources; inconsistent descriptions actively prevent it.
+
+Then add corroboration:
+- **Crunchbase** and **LinkedIn company page** — fully completed.
+- **G2** and **Capterra** vendor listings — these show up constantly in AI citation leaderboards for software categories.
+- **Product Hunt** launch — a durable, high-authority mention.
+- **Wikidata** entry once there is press coverage to cite.
+
+### 2.2 Get into the listicles (week 2–8)
+Identify every "best AEO tools 2026" article ranking on page one. For each: find the author, email them, offer a free account and a specific, accurate, one-paragraph description of what OPSYRA does differently (measured citations, INR pricing, agency mode).
+
+Expect a 10–20% response rate. Ten placements would change your AI visibility more than fifty blog posts.
+
+### 2.3 Communities (ongoing)
+Reddit (r/SEO, r/bigseo, r/juststart), Indie Hackers, relevant Slack and Discord groups. **Participate, do not promote** — Reddit threads are cited heavily by AI engines, and a promotional post gets removed and helps nothing. Answer questions in your actual area of expertise; mention the product only when it is genuinely the answer.
+
+### 2.4 Original research (month 2–3)
+The single strongest link magnet available to you, and you are uniquely positioned for it: **you already run citation panels across engines.** Publish the aggregate. *"We measured 500 sites across ChatGPT, Perplexity and AI Overviews — here is what actually gets cited."*
+
+Nobody else can publish that dataset. It earns links, press and citations simultaneously, and it demonstrates the product rather than describing it.
+
+---
+
+## Phase 3 — Ongoing
+
+- **Publishing cadence:** 2 articles/month minimum. Freshness is weighted harder by answer engines than by classic ranking.
+- **Run your own product on opsyra.in weekly.** Dogfooding is both a QA loop and your own measurement.
+- **Track the citation leaderboard** — the domains cited instead of you are your real off-page target list, and they will change.
+- **Refresh top articles quarterly** and update `dateModified` *only when content genuinely changes*.
+
+---
+
+## Deploying this
+
+The working tree is built and verified but **not committed and not deployed**. To ship:
+
+```bash
+# 1. Build (runs tsc, both bundles, prerender, sitemap, llms.txt)
+cd Frontend/AI-SEO-OS && npm run build
+
+# 2. Ship dist/ to /var/www/opsyra/dist on the server
+
+# 3. Install the new nginx config — THIS IS REQUIRED.
+#    Without it the old SPA fallback serves index.html for every route and
+#    all of the prerendering is bypassed.
+sudo cp deploy/nginx-opsyra.conf /etc/nginx/sites-available/opsyra.in
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+> ⚠️ **The nginx change is not optional.** Certbot rewrote the live config to add the 443 block; re-apply the new `location` rules inside the **HTTPS** server block, not just the HTTP one, or the changes only take effect on port 80.
+
+### Verify after deploy
+
+```bash
+# Body text must be non-zero
+curl -s -A "GPTBot/1.0" https://opsyra.in/pricing | sed -n 's/.*<body>\(.*\)<\/body>.*/\1/p' | wc -c
+
+# Canonicals must differ per route
+for p in / /pricing /about /blog; do
+  echo -n "$p -> "; curl -s "https://opsyra.in$p" | grep -o '<link rel="canonical"[^>]*>' | head -1
+done
+
+# Must be plain text, not HTML
+curl -s https://opsyra.in/llms.txt | head -c 40
+
+# Must be 404, not 200
+curl -s -o /dev/null -w "%{http_code}\n" https://opsyra.in/nonexistent-12345
+```
+
+### Then, in Google Search Console
+1. Submit `https://opsyra.in/sitemap.xml`.
+2. Use **URL Inspection → Request Indexing** on `/`, `/about`, `/blog` and each article. This is the fastest path to initial indexation.
+3. Watch Coverage for the pages that were previously canonicalised away — they should move from "Duplicate, Google chose different canonical" to "Indexed".
+4. Set up Bing Webmaster Tools too. Bing's index feeds ChatGPT and Copilot, and it is routinely neglected.
+
+---
+
+## What to expect, honestly
+
+| Timeframe | Realistic outcome |
+|---|---|
+| Week 1–2 | Pages indexed as distinct URLs. Brand search for "OPSYRA" stops autocorrecting *if* the entity work in 2.1 is done in parallel. |
+| Month 1–2 | Long-tail technical queries start ranking. First AI citations appear, almost certainly on informational queries first. |
+| Month 3–6 | Commercial visibility — but **only** if Phase 2 happens. Content alone will not get you into "best AEO tools" answers. |
+
+The technical work is done and it was the blocker. It is not the finish line — it is what makes the rest of the work capable of producing a result.
