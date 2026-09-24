@@ -30,13 +30,16 @@ import { ThemeStyles } from './components/shell';
 import { Routes, Route } from 'react-router-dom';
 
 import LandingPage from './pages/LandingPage';
-import AeoGeoPage from './pages/AeoGeoPage';
 import PricingPage from './pages/PricingPage';
 import ContactPage from './pages/ContactPage';
 import AboutPage from './pages/AboutPage';
 import BlogIndexPage from './pages/BlogIndexPage';
 import BlogPostPage from './pages/BlogPostPage';
 import NotFoundPage from './pages/NotFoundPage';
+import SolutionPage from './pages/SolutionPage';
+import AuthorPage from './pages/AuthorPage';
+import { solutions } from './lib/solutions';
+import { authors } from './lib/authors';
 import TermsPage from './pages/legal/TermsPage';
 import PrivacyPolicyPage from './pages/legal/PrivacyPolicyPage';
 import RefundPolicyPage from './pages/legal/RefundPolicyPage';
@@ -47,11 +50,16 @@ function PublicRoutes() {
   return (
     <Routes>
       <Route path="/" element={<LandingPage />} />
-      <Route path="/aeo-geo" element={<AeoGeoPage />} />
       <Route path="/pricing" element={<PricingPage />} />
       <Route path="/about" element={<AboutPage />} />
       <Route path="/blog" element={<BlogIndexPage />} />
       <Route path="/blog/:slug" element={<BlogPostPage />} />
+      {solutions.map(s => (
+        <Route key={s.slug} path={`/${s.slug}`} element={<SolutionPage slug={s.slug} />} />
+      ))}
+      {authors.map(a => (
+        <Route key={a.slug} path={`/authors/${a.slug}`} element={<AuthorPage slug={a.slug} />} />
+      ))}
       <Route path="/contact" element={<ContactPage />} />
       <Route path="/terms" element={<TermsPage />} />
       <Route path="/privacy" element={<PrivacyPolicyPage />} />

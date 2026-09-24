@@ -97,16 +97,25 @@ export default function AboutPage() {
             </li>
           </ul>
           <p>
-            <Link to="/aeo-geo">The AEO and GEO explainer</Link> covers the methodology in more
+            <Link to="/answer-engine-optimization-tool">The AEO and GEO explainer</Link> covers the methodology in more
             detail, and <Link to="/pricing">pricing</Link> lists what each tier unlocks.
           </p>
 
           <h2 id="who-builds-it">Who builds it</h2>
           <p>
-            OPSYRA is built by <strong>Nikhil Mishra</strong>, its founder. The product grew out of
-            a straightforward observation while doing SEO work: the advice being sold about AI
-            search was almost entirely untested, because almost nobody was checking what the
-            engines returned. The platform is the checking apparatus, turned into a product.
+            OPSYRA is built by two co-founders.{' '}
+            <Link to="/authors/nikhil-mishra"><strong>Nikhil Mishra</strong></Link> is founder and
+            CEO, and a senior software engineer working in generative AI and LLM systems — he
+            builds the measurement engine and writes the technical work here.{' '}
+            <Link to="/authors/sananda-roy"><strong>Sananda Roy</strong></Link> is co-founder and
+            Head of Marketing, a content strategist and published author who leads positioning
+            and the content side of answer engine optimization.
+          </p>
+          <p>
+            The product grew out of a straightforward observation while doing search work: the
+            advice being sold about AI search was almost entirely untested, because almost nobody
+            was checking what the engines returned. The platform is the checking apparatus,
+            turned into a product.
           </p>
           <p>
             We write about the results on <Link to="/blog">the blog</Link> — including the parts

@@ -37,7 +37,7 @@ export default function NotFoundPage() {
           <Link to="/pricing" className="pg-ghost" style={{ padding: '11px 24px', fontSize: 14, borderRadius: 8 }}>
             Pricing
           </Link>
-          <Link to="/aeo-geo" className="pg-ghost" style={{ padding: '11px 24px', fontSize: 14, borderRadius: 8 }}>
+          <Link to="/answer-engine-optimization-tool" className="pg-ghost" style={{ padding: '11px 24px', fontSize: 14, borderRadius: 8 }}>
             What is AEO?
           </Link>
         </div>

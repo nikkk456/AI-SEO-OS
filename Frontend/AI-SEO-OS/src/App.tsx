@@ -4,7 +4,6 @@ import { AdminAuthProvider, useAdminAuth } from './contexts/AdminAuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ThemeStyles } from './components/shell';
 import LandingPage  from './pages/LandingPage';
-import AeoGeoPage   from './pages/AeoGeoPage';
 import AuthPage from './pages/AuthPage';
 import DashboardPage from './pages/DashboardPage';
 import AgencyPage from './pages/AgencyPage';
@@ -17,6 +16,10 @@ import PricingPage from './pages/PricingPage';
 import AboutPage from './pages/AboutPage';
 import BlogIndexPage from './pages/BlogIndexPage';
 import BlogPostPage from './pages/BlogPostPage';
+import SolutionPage from './pages/SolutionPage';
+import AuthorPage from './pages/AuthorPage';
+import { solutions } from './lib/solutions';
+import { authors } from './lib/authors';
 import ContactPage from './pages/ContactPage';
 import TermsPage from './pages/legal/TermsPage';
 import PrivacyPolicyPage from './pages/legal/PrivacyPolicyPage';
@@ -74,11 +77,18 @@ function AppRoutes() {
     <Routes>
       {/* Public */}
       <Route path="/"        element={<LandingPage />} />
-      <Route path="/aeo-geo"  element={<AeoGeoPage />} />
       <Route path="/pricing"  element={<PricingPage />} />
       <Route path="/about"    element={<AboutPage />} />
       <Route path="/blog"     element={<BlogIndexPage />} />
       <Route path="/blog/:slug" element={<BlogPostPage />} />
+      {/* Category landing pages live at the root (/ai-visibility-tracker, …),
+          generated from content/solutions so adding a page needs no route. */}
+      {solutions.map(s => (
+        <Route key={s.slug} path={`/${s.slug}`} element={<SolutionPage slug={s.slug} />} />
+      ))}
+      {authors.map(a => (
+        <Route key={a.slug} path={`/authors/${a.slug}`} element={<AuthorPage slug={a.slug} />} />
+      ))}
       <Route path="/contact"  element={<ContactPage />} />
       <Route path="/terms"          element={<TermsPage />} />
       <Route path="/privacy"        element={<PrivacyPolicyPage />} />

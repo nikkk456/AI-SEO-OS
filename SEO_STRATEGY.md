@@ -90,18 +90,33 @@ Three positions are actually winnable:
 Ordered by leverage:
 
 ### 2.1 Fix the entity problem (week 1–2)
-The `sameAs` block claims LinkedIn, X, Instagram and Facebook profiles. Verify every one exists, is active, and describes OPSYRA in **identical wording** to the `/about` page. Entity resolution works on agreement across sources; inconsistent descriptions actively prevent it.
+The `sameAs` block claims LinkedIn, X, Instagram and Facebook. All four are now
+linked in the site footer too — entity resolution works by corroboration, so a
+profile claimed in schema but absent from the page weakens the claim. Keep the
+company description **word-for-word identical** across all four profiles and
+`/about`. Inconsistent descriptions actively prevent resolution.
 
-Then add corroboration:
-- **Crunchbase** and **LinkedIn company page** — fully completed.
-- **G2** and **Capterra** vendor listings — these show up constantly in AI citation leaderboards for software categories.
-- **Product Hunt** launch — a durable, high-authority mention.
-- **Wikidata** entry once there is press coverage to cite.
+### 2.2 Directories — corrected for an India-first target
 
-### 2.2 Get into the listicles (week 2–8)
-Identify every "best AEO tools 2026" article ranking on page one. For each: find the author, email them, offer a free account and a specific, accurate, one-paragraph description of what OPSYRA does differently (measured citations, INR pricing, agency mode).
+My earlier advice said G2 and Capterra. **That was US-centric and you were right
+to push back.** The corrected read:
 
-Expect a 10–20% response rate. Ten placements would change your AI visibility more than fifty blog posts.
+| Platform | Worth it for India? | Why |
+|---|---|---|
+| **G2** | ⚠️ Yes, but not first | Indian buyer traffic is thin, BUT AI engines cite g2.com heavily worldwide. Do it for the *citation*, not the leads. Free listing, ~2 hours. |
+| **Capterra** | ❌ Skip for now | Same US skew, weaker AI citation footprint than G2. Revisit if you go global. |
+| **Product Hunt** | ✅ **Do this** | Strong Indian founder community, durable high-authority backlink, and PH pages get cited by AI. You're already planning it. |
+| **Crunchbase** | ✅ Do this | Free, and a primary entity source Google's Knowledge Graph reads. High value for the OPSYRA→OPSTRA problem specifically. |
+| **AlternativeTo / SaaSHub** | ✅ Cheap win | Free, and they rank for "X alternative" queries — which is exactly the intent we now have pages for. |
+| **IndiaSaaS / SaaSBoomi community** | ✅ India-specific | Where Indian SaaS buyers and founders actually are. |
+| **LinkedIn company page** | ✅ Done | Already complete. |
+
+**Order:** Crunchbase → Product Hunt → AlternativeTo → G2 (citation play only).
+
+The point about G2 is worth being precise about: you are not listing there for
+Indian traffic, which will be minimal. You are listing there because when an
+answer engine is asked "best AEO tools" it reads g2.com, and a vendor absent
+from that page is invisible to that synthesis regardless of geography.
 
 ### 2.3 Communities (ongoing)
 Reddit (r/SEO, r/bigseo, r/juststart), Indie Hackers, relevant Slack and Discord groups. **Participate, do not promote** — Reddit threads are cited heavily by AI engines, and a promotional post gets removed and helps nothing. Answer questions in your actual area of expertise; mention the product only when it is genuinely the answer.

@@ -791,7 +791,7 @@ export default function PricingPage() {
                 <ArrowRight size={16} strokeWidth={2.5} />
               </button>
               <button
-                onClick={() => navigate('/aeo-geo')}
+                onClick={() => navigate('/answer-engine-optimization-tool')}
                 className="pr-btn-ghost"
                 style={{ padding: '14px 28px', fontSize: 15, borderRadius: 12 }}
               >

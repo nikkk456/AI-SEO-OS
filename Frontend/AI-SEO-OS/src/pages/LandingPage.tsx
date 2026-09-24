@@ -442,7 +442,7 @@ function ScrollChrome({ onAuth }: { onAuth: () => void }) {
           <BrandWordmark size={16} />
         </div>
         <div className="lx-nav-links" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          <Link className="lx-nav-btn" to="/aeo-geo">AEO / GEO</Link>
+          <Link className="lx-nav-btn" to="/answer-engine-optimization-tool">Platform</Link>
           <Link className="lx-nav-btn" to="/blog">Blog</Link>
           <a className="lx-nav-btn" href="/#roadmap" onClick={e => { e.preventDefault(); toRoadmap(); }}>Roadmap</a>
           <Link className="lx-nav-btn" to="/pricing">Pricing</Link>
@@ -1194,9 +1194,9 @@ function Footer() {
             <div>
               <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>PRODUCT</div>
               {[
-                { label: 'AEO / GEO',   path: '/aeo-geo' },
-                { label: 'Zone Matrix', path: '/aeo-geo#zone-matrix' },
-                { label: 'Pricing',     path: '/pricing' },
+                { label: 'AEO Platform',          path: '/answer-engine-optimization-tool' },
+                { label: 'AI Visibility Tracker', path: '/ai-visibility-tracker' },
+                { label: 'Pricing',               path: '/pricing' },
               ].map(l => (
                 <Link key={l.label} className="lx-foot-link" to={l.path}>{l.label}</Link>
               ))}
@@ -1204,9 +1204,11 @@ function Footer() {
             <div>
               <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>RESOURCES</div>
               {[
-                { label: 'Blog',         path: '/blog' },
-                { label: 'What is AEO?', path: '/blog/what-is-answer-engine-optimization' },
-                { label: 'AEO vs SEO',   path: '/blog/aeo-vs-seo' },
+                { label: 'Blog',                  path: '/blog' },
+                { label: 'Best AEO Tools',        path: '/blog/best-aeo-tools' },
+                { label: 'Profound Alternatives', path: '/blog/profound-alternatives' },
+                { label: 'AEO Tools in India',   path: '/blog/aeo-tools-india' },
+                { label: 'What is AEO?',          path: '/blog/what-is-answer-engine-optimization' },
               ].map(l => (
                 <Link key={l.label} className="lx-foot-link" to={l.path}>{l.label}</Link>
               ))}

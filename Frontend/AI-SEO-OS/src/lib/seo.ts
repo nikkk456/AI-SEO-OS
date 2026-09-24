@@ -28,7 +28,7 @@ export const DEFAULT_OG_IMAGE = `${SITE_URL}/Logo.png`;
 export const AUTHOR = {
   name: 'Nikhil Mishra',
   jobTitle: 'Founder',
-  url: `${SITE_URL}/about`,
+  url: `${SITE_URL}/authors/nikhil-mishra`,
   sameAs: [
     'https://www.linkedin.com/company/opsyra/',
     'https://x.com/opsyraai',

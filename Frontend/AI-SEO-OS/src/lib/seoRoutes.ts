@@ -6,10 +6,15 @@
  * a title. Adding a public route means adding it here.
  */
 import {
-  SITE_URL, absolute, breadcrumbSchema, faqSchema, softwareSchema,
+  SITE_URL, WEBSITE_ID, ORGANIZATION_ID, absolute, breadcrumbSchema, faqSchema, softwareSchema,
   organizationSchema, AUTHOR, type SeoMeta,
 } from './seo';
 import { posts } from './blog';
+import { solutions } from './solutions';
+import { authors, authorByName } from './authors';
+
+/** Stable @id for a person, referenced from every article they wrote. */
+const personId = (slug: string) => `${SITE_URL}/#person-${slug}`;
 
 const HOME_FAQS = [
   {
@@ -34,24 +39,6 @@ const HOME_FAQS = [
   },
 ];
 
-const AEO_FAQS = [
-  {
-    question: 'Do AI crawlers execute JavaScript?',
-    answer:
-      'Generally no. GPTBot, PerplexityBot and ClaudeBot fetch raw HTML and do not run client-side JavaScript. A single-page application that renders its content in the browser therefore appears completely empty to them, regardless of how good that content is. Server-rendered or prerendered HTML is a hard prerequisite for AI citation.',
-  },
-  {
-    question: 'What is the AEO Zone Matrix?',
-    answer:
-      'The Zone Matrix classifies every topic cluster on two axes — how well you cover it, and whether AI answers it without a click. Zone A is cited and should be maintained. Zone B needs unique data to defend clicks. Zone C is wasted ground. Zone D is high opportunity: AI cannot answer it well and you do not cover it yet, which is where new content pays back fastest.',
-  },
-  {
-    question: 'Does schema markup help with AI Overviews?',
-    answer:
-      'Schema does not guarantee a citation, but it materially helps extraction. FAQPage and Article markup give answer engines unambiguous question-answer boundaries and clear authorship, which reduces the work an engine has to do to quote you safely. It is a cheap, high-certainty signal compared with most AEO work.',
-  },
-];
-
 /** Static marketing and legal routes. */
 const staticRoutes: SeoMeta[] = [
   {
@@ -64,20 +51,6 @@ const staticRoutes: SeoMeta[] = [
     changefreq: 'weekly',
     priority: '1.0',
     schema: [softwareSchema, faqSchema(HOME_FAQS)],
-  },
-  {
-    path: '/aeo-geo',
-    title: 'What Is AEO & GEO? Answer Engine Optimization Explained | OPSYRA',
-    description:
-      'What AEO and GEO mean in practice: how answer engines pick sources, why JavaScript sites are invisible to them, and how the Zone Matrix guides content.',
-    keywords:
-      'what is AEO, what is GEO, answer engine optimization, generative engine optimization, AI overviews optimization, AEO zone matrix',
-    changefreq: 'monthly',
-    priority: '0.9',
-    schema: [
-      breadcrumbSchema([{ name: 'Home', path: '/' }, { name: 'AEO & GEO', path: '/aeo-geo' }]),
-      faqSchema(AEO_FAQS),
-    ],
   },
   {
     path: '/pricing',
@@ -192,11 +165,14 @@ const blogRoutes: SeoMeta[] = posts.map(post => {
     mainEntityOfPage: { '@type': 'WebPage', '@id': url },
     datePublished: post.datePublished,
     dateModified: post.dateModified,
-    author: {
-      '@type': 'Person',
-      name: post.author,
-      url: AUTHOR.url,
-    },
+    author: authorByName(post.author)
+      ? {
+          '@type': 'Person',
+          '@id': personId(authorByName(post.author)!.slug),
+          name: post.author,
+          url: absolute(`/authors/${authorByName(post.author)!.slug}`),
+        }
+      : { '@type': 'Person', name: post.author },
     publisher: { '@id': `${SITE_URL}/#organization` },
     image: `${SITE_URL}/Logo.png`,
     inLanguage: 'en',
@@ -227,7 +203,89 @@ const blogRoutes: SeoMeta[] = posts.map(post => {
   };
 });
 
-export const seoRoutes: SeoMeta[] = [...staticRoutes, ...blogRoutes];
+/**
+ * Category landing pages served at the root (/ai-visibility-tracker, …).
+ *
+ * These carry WebPage + FAQPage rather than BlogPosting: they are product pages
+ * targeting a category term, not dated editorial, and marking them as articles
+ * would misrepresent them. Priority is 0.9 — above articles, below the homepage.
+ */
+const solutionRoutes: SeoMeta[] = solutions.map(page => {
+  const url = absolute(`/${page.slug}`);
+  return {
+    path: `/${page.slug}`,
+    title: page.seoTitle ?? page.title,
+    description: page.description,
+    keywords: page.keywords.join(', '),
+    changefreq: 'monthly' as const,
+    priority: '0.9',
+    lastmod: page.dateModified,
+    schema: [
+      {
+        '@type': 'WebPage',
+        '@id': `${url}#webpage`,
+        url,
+        name: page.title,
+        description: page.description,
+        isPartOf: { '@id': WEBSITE_ID },
+        about: { '@id': `${SITE_URL}/#software` },
+        primaryImageOfPage: { '@type': 'ImageObject', url: `${SITE_URL}/Logo.png` },
+        dateModified: page.dateModified,
+        inLanguage: 'en',
+      },
+      softwareSchema,
+      breadcrumbSchema([
+        { name: 'Home', path: '/' },
+        { name: page.title, path: `/${page.slug}` },
+      ]),
+      ...(page.faqs.length ? [faqSchema(page.faqs)] : []),
+    ],
+  };
+});
+
+/**
+ * One page per author. ProfilePage + Person, with the Person given a stable
+ * @id that every article's `author` node references — so "who wrote this" is an
+ * explicit edge in the graph rather than a name string an engine has to match.
+ */
+const authorRoutes: SeoMeta[] = authors.map(author => ({
+  path: `/authors/${author.slug}`,
+  title: `${author.name} — ${author.role}, OPSYRA`,
+  description: author.short,
+  keywords: [author.name, 'OPSYRA', ...author.expertise].join(', '),
+  changefreq: 'monthly' as const,
+  priority: '0.6',
+  schema: [
+    breadcrumbSchema([
+      { name: 'Home', path: '/' },
+      { name: 'About', path: '/about' },
+      { name: author.name, path: `/authors/${author.slug}` },
+    ]),
+    {
+      '@type': 'ProfilePage',
+      '@id': `${absolute(`/authors/${author.slug}`)}#profile`,
+      url: absolute(`/authors/${author.slug}`),
+      mainEntity: { '@id': personId(author.slug) },
+      isPartOf: { '@id': WEBSITE_ID },
+    },
+    {
+      '@type': 'Person',
+      '@id': personId(author.slug),
+      name: author.name,
+      jobTitle: author.role,
+      url: absolute(`/authors/${author.slug}`),
+      worksFor: { '@id': ORGANIZATION_ID },
+      description: author.short,
+      knowsAbout: author.expertise,
+      knowsLanguage: author.languages.map(l => l.name),
+      sameAs: [author.linkedin, ...(author.sameAs ?? [])],
+    },
+  ],
+}));
+
+export const seoRoutes: SeoMeta[] = [
+  ...staticRoutes, ...solutionRoutes, ...authorRoutes, ...blogRoutes,
+];
 
 const byPath = new Map(seoRoutes.map(r => [r.path, r]));
 
