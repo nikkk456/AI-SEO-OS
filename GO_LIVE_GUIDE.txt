@@ -264,6 +264,21 @@ To check later if DNS is ready, from your laptop run:
 
       (If "origin" already exists, skip the "remote add" line.)
 
+      *** WHICH BRANCH DOES PRODUCTION RUN? -> main ***
+      Feature work lives on AEO-GEO, but the server tracks "main". Getting a
+      release onto the server is therefore TWO steps, not one:
+
+        1. push AEO-GEO (above), then open a Pull Request on GitHub and MERGE
+           it into main;
+        2. only then pull on the server (4B / PART 13).
+
+      Before you judge how far apart the branches are, FETCH first. A stale
+      origin/main makes main look dozens of commits behind when it is in fact
+      ahead, and that misreading is how you end up deploying the wrong branch:
+
+        git fetch origin
+        git diff origin/AEO-GEO..origin/main     # empty = identical content
+
 ----- 4B. ON THE SERVER (pull the code) -----
 
 4B.1  Make a folder and clone into it:
@@ -272,7 +287,7 @@ To check later if DNS is ready, from your laptop run:
       cd /opt
       git clone https://github.com/<you>/opsyra.git opsyra
       cd /opt/opsyra
-      git checkout AEO-GEO
+      git checkout main          # production runs main - see 4A.2
 
       When asked for a password, GitHub no longer accepts your account password
       for HTTPS — create a "Personal Access Token" (GitHub -> Settings ->
@@ -378,9 +393,18 @@ From now on, "the project folder" on the server means:  /opt/opsyra
      Also confirm you did NOT disturb app.cricfight.in's backend — open it in a
      browser and check it still responds.
 
-   (You do NOT need to run "alembic upgrade" — the app builds the full schema
-    itself on startup. Alembic migrations are only needed if you later make
-    schema changes and prefer migrations over auto-create.)
+   (On a FIRST install you do not need "alembic upgrade" — the app builds the
+    whole schema itself on startup. That is true here, and only here.)
+
+   *** DO NOT CARRY THIS RULE INTO LATER RELEASES — see PART 13 ***
+   Startup uses Base.metadata.create_all, which creates MISSING TABLES but
+   never ALTERs one that already exists. The moment a release adds a column to
+   an existing table, or has to backfill data, create_all does nothing — and
+   the API starts throwing 500s on every query that touches the new column.
+   That is exactly what the agency-mode release would have done: org_id on
+   websites / subscriptions / crawl_jobs, plus a per-user organization backfill
+   that exists nowhere except the migration. From that release on, this
+   database IS on Alembic — see PART 13, "Deploy a backend update".
 
 
 ###############################################################################
@@ -716,8 +740,21 @@ All from:  cd /opt/opsyra
    docker compose -f docker-compose.prod.yml logs -f api
    docker compose -f docker-compose.prod.yml logs -f worker
 
--- Restart one service (e.g. after editing .env):
+-- Restart one service:
    docker compose -f docker-compose.prod.yml restart api
+
+   *** "restart" DOES NOT RE-READ .env ***
+   Compose injects env_file values when a container is CREATED. "restart" runs
+   that same container with the same environment, so an edited .env is ignored
+   and the app keeps the OLD values — silently, with nothing in the logs to
+   tell you. After editing .env, always use:
+
+     docker compose -f docker-compose.prod.yml up -d     # expect "Recreated"
+
+   If it says "Running" rather than "Recreated", nothing was picked up.
+   Rule of thumb:   .env changed -> up -d
+                    code changed -> build + up -d
+                    restart      -> only when no config changed at all.
 
 -- Stop / start everything:
    docker compose -f docker-compose.prod.yml down
@@ -728,14 +765,55 @@ All from:  cd /opt/opsyra
    (see "Deploy an update" below.)
 
 ----- Deploy a backend update -----
+   ALWAYS pass -f docker-compose.prod.yml. The dev docker-compose.yml has no
+   "name:", so inside /opt/opsyra it resolves to the SAME Compose project
+   ("opsyra") and a bare "docker compose up -d" would replace your production
+   containers with the dev definition — source mounts, --reload, Postgres and
+   Redis published on the host. Nothing warns you when that happens.
+
    cd /opt/opsyra
-   git pull
-   docker compose -f docker-compose.prod.yml up -d --build
-   # (rebuilds the image and restarts api/worker/beat with the new code)
+
+   # 1. Back up the database first if this release touches the schema.
+   docker compose -f docker-compose.prod.yml exec postgres      pg_dump -U seo_user seo_os > /opt/opsyra-backup-$(date +%F-%H%M).sql
+
+   # 2. Get the code (production tracks main — see 4A.2).
+   git pull origin main
+
+   # 3. Build the new image but do NOT swap containers yet, so the site keeps
+   #    serving on the old code while step 4 migrates.
+   docker compose -f docker-compose.prod.yml build
+
+   # 4. Migrations. Skip only if you are certain nothing schema-related
+   #    changed; when in doubt run it, because it is a no-op when there is
+   #    nothing to apply.
+   docker compose -f docker-compose.prod.yml run --rm api alembic current
+   docker compose -f docker-compose.prod.yml run --rm api alembic upgrade <revision>
+
+   *** NEVER "alembic upgrade head" ***
+   This repo has FOUR alembic heads — three orphan single-file branches that
+   were never merged into the chain. "head" aborts with "Multiple head
+   revisions are present", and "heads" would run those orphans too. Always
+   name the revision you want: the newest migration file's "revision:" value.
+   Find it with:   ls -t alembic/versions | head -3
+
+   # 5. Swap the containers over.
+   docker compose -f docker-compose.prod.yml up -d
+   docker compose -f docker-compose.prod.yml ps
+   docker compose -f docker-compose.prod.yml logs --tail=50 api
+
+   If "alembic current" prints NOTHING, this database predates Alembic and has
+   to be stamped once before it can be upgraded. Do NOT replay the whole
+   history against a populated database. Confirm the schema really is current,
+   then stamp the revision that matches it:
+
+     docker compose -f docker-compose.prod.yml run --rm api alembic stamp <revision>
+
+   (Done once on 2026-09-24 at e9f0a1b2c3d4. You should not need it again.)
 
 ----- Deploy a frontend update -----
+   # The frontend is built ON THE SERVER (Node 20 is installed here).
    cd /opt/opsyra/Frontend/AI-SEO-OS
-   git pull            # if you only pulled at repo root, this is already done
+   git pull origin main   # skip if you already pulled at the repo root
    npm install
    npm run build
    rm -rf /var/www/opsyra/dist
@@ -843,7 +921,8 @@ Start all:    docker compose -f docker-compose.prod.yml up -d --build
 Stop all:     docker compose -f docker-compose.prod.yml down
 Status:       docker compose -f docker-compose.prod.yml ps
 Logs:         docker compose -f docker-compose.prod.yml logs -f <service>
-Backend deploy: git pull && docker compose -f docker-compose.prod.yml up -d --build
+Backend deploy: git pull origin main -> build -> alembic upgrade <rev> -> up -d
+                (full sequence in PART 13 — do not shortcut it to `up -d --build`)
 Frontend deploy: (in Frontend/AI-SEO-OS) npm install && npm run build &&
                  rm -rf /var/www/opsyra/dist && cp -r dist /var/www/opsyra/dist
 Backup DB:    docker compose -f docker-compose.prod.yml exec postgres \
