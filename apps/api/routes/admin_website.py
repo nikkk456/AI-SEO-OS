@@ -662,7 +662,8 @@ async def admin_recrawl(
         }
 
     crawl_job = CrawlJob(
-        website_id=website.id, status=CrawlStatus.PENDING, trigger="manual"
+        website_id=website.id, org_id=website.org_id,
+        status=CrawlStatus.PENDING, trigger="manual"
     )
     db.add(crawl_job)
     await db.flush()

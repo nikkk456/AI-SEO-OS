@@ -24,7 +24,7 @@ you exactly where things stand. **Update it at the end of every phase.**
 | **5** | Client folders + client portal | ✅ **DONE** | 2026-09-18 |
 | **6** | White-labelling | ✅ **DONE** | 2026-09-19 |
 | **7** | Billing — 3 agency slabs + add-ons | ✅ **DONE** | 2026-09-20 |
-| **8** | Bulk actions, Pitch Mode, queue fairness | ⬜ Not started | — |
+| **8** | Bulk actions, Pitch Mode, queue fairness | 🟡 **In progress** — 8a queue fairness ✅ | 8a: 2026-09-25 |
 | **9** | Scale hardening | ⬜ Not started | — |
 
 ### Decisions already locked (do not re-litigate)
@@ -870,6 +870,111 @@ and staggered beat scheduling are still Phase 8.
 2. Set `RAZORPAY_WEBHOOK_SECRET` — it is empty, so `/billing/webhook` rejects
    every call. Renewals, failures and add-on expiry all arrive that way, and
    until it is set the only activation path is the client callback.
+
+---
+
+### 🟡 Phase 8 — Bulk actions, Pitch Mode, queue fairness (in progress)
+
+Shipping in four slices, in this order and for this reason: **fairness first**,
+because bulk actions without it *are* the noisy-neighbour problem; **Pitch Mode
+second**, because Phase 7 already sells it (`PACKS[pitch_audits]`, ₹2,999 for
+10, and every plan card advertises a monthly allowance) and the feature does not
+exist; bulk actions third, once they are safe to run; benchmarking last.
+
+| Slice | | Status |
+|---|---|---|
+| **8a** | Queue fairness — semaphore, `bulk` lane, staggered sweeps | ✅ done 2026-09-25 |
+| **8b** | Pitch Mode — capped audit, quota, expiry, convert | ⬜ |
+| **8c** | Bulk re-crawl / export / AI-Visibility | ⬜ |
+| **8d** | Cross-client benchmarking (Agency+) | ⬜ |
+
+#### ✅ 8a — Queue fairness (done 2026-09-25)
+
+**What it delivers.** An agency's background work can no longer sit in front of
+another customer's. All three mechanisms from §11 are live.
+
+**1. The per-org semaphore** — `apps/worker/org_slots.py`. `org:{org_id}:crawl_slots`
+is a Redis **sorted set** (member = crawl_job_id, score = last heartbeat), not
+the counter §11 implies. A counter leaks: a worker killed mid-crawl never
+decrements it, and the only repair — a TTL on the counter key — would reset
+every *other* holder's slot at the same time. Scoring holders by heartbeat lets
+a dead one age out individually while live crawls keep theirs.
+
+Admission is one **Lua script**, so the stale-sweep, the count and the insert
+are a single atomic step. This is `quotas.reserve()`'s lesson applied again, and
+it was worth re-learning: see the regression note below.
+
+**2. The `bulk` lane** — a dedicated `worker-bulk` service in *both* compose
+files, consuming `bulk` and nothing else (prod `--concurrency=1`, dev 2). The
+sweeps dispatch with `queue="bulk"`; a click still dispatches to `crawl`. Same
+task, different lane, decided by the dispatcher.
+
+**3. Staggered sweeps** — `apps/worker/scheduling.py`. The nightly re-crawl
+sweep spreads over 4 hours and the weekly AI-Visibility sweep over 6, each org
+at a fixed offset.
+
+**Four deviations from §11, recorded per rule 1:**
+
+1. **`hash(org_id)` is not used.** Python salts `hash()` of a string per
+   process, so beat and worker would compute different offsets for the same org
+   and every restart would reshuffle them — "deterministic" would be false in
+   the way that is hardest to notice. Uses `blake2b` instead, pinned by a test
+   that runs the function in a **separate interpreter** and demands the same
+   answer.
+2. **The cap is enforced in the task body, not at the call sites.** Six places
+   dispatch `start_crawl_job`. A cap repeated at each is a cap the seventh
+   caller forgets; in the task it is unconditional, and it also paces work that
+   was already sitting in the broker when the cap changed.
+3. **The bulk lane carries the CRAWL, not the whole chain.** Downstream stages
+   (analysis → … → planning) still flow through their normal queues. Propagating
+   a lane through six chained tasks would mean threading it through every task
+   signature; it is unnecessary because the semaphore already paces arrivals —
+   analyses enter at the rate crawls finish, not 60 at once.
+4. **A dedicated container, not a second queue on the existing worker.** Sharing
+   the process would make the guarantee "paced", not "never delayed".
+
+**A capacity fact the plan got wrong.** §11's caps (Studio 2 / Agency 4 /
+Network 8) are larger than the whole production box can run: the prod worker is
+`--concurrency=2` on 2 vCPU / 8 GB because each crawl can launch a headless
+Chromium. The semaphore still does its job — it stops one org monopolising what
+exists — but **Network's 8 is not reachable on current hardware.** Raising it is
+a Phase 9 capacity decision, not a code change.
+
+**The concurrency test failed to fail, and that was the most useful moment.**
+The first version used a bare `ThreadPoolExecutor`; reintroducing the naive
+read-then-write `acquire()`, it **still passed** — the threads started far
+enough apart that each read saw the previous write. It was asserting nothing. A
+`threading.Barrier` plus a pre-warmed connection per thread fixed it: the same
+regression now fails with *"9 of 20 concurrent callers were admitted against a
+cap of 4"*. A test that cannot fail is worse than no test, because it is
+believed.
+
+**Two pre-existing bugs found on the way:**
+
+1. **The dev worker never imported `page_restructure`** while prod did — a task
+   that would fail as "unregistered" at dispatch and nowhere else.
+   `test_worker_include_lists_carry_every_task_module` now compares both compose
+   files against `celery_app.conf.include` and fails on any gap, which closes
+   the long-standing "new task modules must join the `-I` list" trap for good.
+2. **`crawl_jobs.org_id` was not set** by the admin re-crawl endpoint or
+   `scripts/trigger_recrawl.py`, despite the column existing precisely for this
+   scheduler. Both now set it.
+
+**Test suite: 187 passing** (+18 in `tests/test_queue_fairness.py`).
+
+**Verified live, not just in tests.** `worker-bulk` boots bound to `bulk` alone.
+Three crawls dispatched to the bulk lane against a full `agency_studio` org
+(cap 2): all three logged *"Crawl waiting for a free slot"* with jittered
+retries (67s/72s/88s), `in_flight` stayed at 2, the crawl bodies never ran, the
+jobs stayed `pending` — which the portfolio already renders as "queued" — and
+the **interactive worker logged nothing at all**, which is the whole point.
+
+**Carried into 8b.** `apps.worker.tasks.bulk` has a route in `celery_app` but no
+module and is deliberately absent from the `-I` lists until 8c creates it; the
+`exports_data` volume is mounted on the API and `worker-bulk` ready for 8c's
+zips. Pitch Mode's containment cannot be a tier branch: `chain_stage` gates on
+the ORG's tier, so a pitch site inside an `agency_pro` org would run the full
+paid pipeline — it needs a per-website stop keyed on `is_pitch`.
 
 ---
 
@@ -1812,9 +1917,11 @@ automated.
 
 ### Phase 8 — Bulk actions, Pitch Mode, queue fairness
 
-- `bulk` Celery queue + worker include list + compose command
-- Per-org crawl semaphore in Redis
-- Staggered beat scheduling by `hash(org_id)`
+*See the Progress Log for what has shipped; 8a is done.*
+
+- `bulk` Celery queue + worker include list + compose command ✅
+- Per-org crawl semaphore in Redis ✅
+- Staggered beat scheduling by `hash(org_id)` ✅ (blake2b, not `hash()` — see 8a)
 - Bulk re-crawl / bulk export / bulk AI-Visibility
 - Pitch Mode: capped audit, quota, 30-day expiry, convert-to-client
 - Cross-client benchmarking (Agency+)

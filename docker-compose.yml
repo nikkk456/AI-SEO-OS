@@ -8,6 +8,7 @@ services:
       - "8000:8000"
     volumes:
       - .:/app
+      - exports_data:/exports
     env_file:
       - .env
     depends_on:
@@ -25,11 +26,37 @@ services:
       sh -c "pip install --no-cache-dir watchdog >/dev/null 2>&1 &&
       watchmedo auto-restart --directory=/app --pattern='*.py' --recursive
       --ignore-patterns='*/.*;*/node_modules/*;*/__pycache__/*' --
-      celery -A apps.worker.celery_app worker --loglevel=info --queues=crawl,extraction,classification,analysis,authority,gaps,links,strategy --concurrency=4 -I apps.worker.tasks.crawl,apps.worker.tasks.recrawl,apps.worker.tasks.analyze,apps.worker.tasks.authority,apps.worker.tasks.gaps,apps.worker.tasks.links,apps.worker.tasks.strategy,apps.worker.tasks.planning,apps.worker.tasks.gsc_sync,apps.worker.tasks.draft_generation,apps.worker.tasks.article_performance,apps.worker.tasks.ai_visibility,apps.worker.tasks.billing_reconcile"
+      celery -A apps.worker.celery_app worker --loglevel=info --queues=crawl,extraction,classification,analysis,authority,gaps,links,strategy --concurrency=4 -I apps.worker.tasks.crawl,apps.worker.tasks.recrawl,apps.worker.tasks.analyze,apps.worker.tasks.authority,apps.worker.tasks.gaps,apps.worker.tasks.links,apps.worker.tasks.strategy,apps.worker.tasks.planning,apps.worker.tasks.gsc_sync,apps.worker.tasks.draft_generation,apps.worker.tasks.page_restructure,apps.worker.tasks.article_performance,apps.worker.tasks.ai_visibility,apps.worker.tasks.billing_reconcile"
     environment:
       - PYTHONPATH=/app
     volumes:
       - .:/app
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # The LOW-PRIORITY lane (AGENCY_MODE_BUILD_PLAN.md §11, mechanism 2).
+  # Consumes `bulk` ONLY, so nothing it runs can sit in front of work a human is
+  # watching — a 60-site bulk re-crawl and a single customer clicking "re-crawl"
+  # are in different queues served by different processes. Its own concurrency is
+  # deliberately small: each crawl can spin up a headless Chromium, and the point
+  # of this service is steady background drain, not speed.
+  worker-bulk:
+    build: .
+    command: >
+      sh -c "pip install --no-cache-dir watchdog >/dev/null 2>&1 &&
+      watchmedo auto-restart --directory=/app --pattern='*.py' --recursive
+      --ignore-patterns='*/.*;*/node_modules/*;*/__pycache__/*' --
+      celery -A apps.worker.celery_app worker --loglevel=info --hostname=bulk@%h --queues=bulk --concurrency=2 -I apps.worker.tasks.crawl,apps.worker.tasks.recrawl,apps.worker.tasks.analyze,apps.worker.tasks.authority,apps.worker.tasks.gaps,apps.worker.tasks.links,apps.worker.tasks.strategy,apps.worker.tasks.planning,apps.worker.tasks.gsc_sync,apps.worker.tasks.draft_generation,apps.worker.tasks.page_restructure,apps.worker.tasks.article_performance,apps.worker.tasks.ai_visibility,apps.worker.tasks.billing_reconcile"
+    environment:
+      - PYTHONPATH=/app
+    volumes:
+      - .:/app
+      - exports_data:/exports
     env_file:
       - .env
     depends_on:
@@ -104,3 +131,6 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  # Bulk PDF exports. Written by worker-bulk, served (and deleted) by the API,
+  # so BOTH must mount it — a zip the API cannot see is a dead download link.
+  exports_data:
