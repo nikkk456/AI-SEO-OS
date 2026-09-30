@@ -113,7 +113,7 @@ export default function SolutionPage({ slug: fixedSlug }: { slug?: string }) {
             {page.title}
           </h1>
 
-          {/* Answer-first lede — the passage an engine is most likely to lift. */}
+          {/* Answer-first lede, the passage an engine is most likely to lift. */}
           <p style={{ fontSize: 19, lineHeight: 1.7, color: T.textSecondary, margin: '0 0 30px', maxWidth: 780 }}>
             {page.lede}
           </p>

@@ -34,7 +34,7 @@ export const SHARED_CSS = `
   /* ── Shared UI classes ───────────────────────────────────────── */
   /* These three classes are used on both <button> and <a> (nav/footer links are
      real anchors so crawlers can follow them), so they must reset anchor
-     defaults — underline, inline layout and the visited colour. */
+     defaults, underline, inline layout and the visited colour. */
   .pg-nav-btn {
     background: none; border: none; color: var(--shell-text-muted); font-size: 14px;
     cursor: pointer; padding: 6px 14px; font-family: inherit; transition: color .15s;

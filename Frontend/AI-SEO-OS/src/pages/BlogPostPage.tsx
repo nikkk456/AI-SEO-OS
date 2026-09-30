@@ -113,7 +113,7 @@ export default function BlogPostPage() {
 
       <main>
         <article style={{ padding: '58px 40px 40px', maxWidth: 1160, margin: '0 auto' }}>
-          {/* Visible breadcrumb — mirrors the BreadcrumbList schema. */}
+          {/* Visible breadcrumb, mirrors the BreadcrumbList schema. */}
           <nav aria-label="Breadcrumb" style={{ fontSize: 12.5, color: T.textFaint, marginBottom: 26 }}>
             <Link to="/" className="pg-link">Home</Link>
             <span style={{ margin: '0 8px' }}>/</span>

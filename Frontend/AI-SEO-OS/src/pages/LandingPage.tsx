@@ -460,15 +460,15 @@ function ScrollChrome({ onAuth }: { onAuth: () => void }) {
 }
 
 /* ────────────────────────────────────────────────────────────────────────
-   Hero — staggered headline + live agent console + floating proof cards
+   Hero, staggered headline + live agent console + floating proof cards
    ──────────────────────────────────────────────────────────────────────── */
 const SCAN_LINES = [
   { tone: 'cmd', text: 'opsyra scan https://yoursite.com' },
-  { tone: 'ok', text: 'Crawled 312 pages — sitemap parsed, robots.txt respected' },
+  { tone: 'ok', text: 'Crawled 312 pages, sitemap parsed, robots.txt respected' },
   { tone: 'ok', text: 'Scored 11 AI-citability signals on every page' },
   { tone: 'warn', text: '41 pages are invisible to ChatGPT & Perplexity' },
   { tone: 'ok', text: 'Topic authority mapped across 4 strategic zones' },
-  { tone: 'run', text: 'Probing live answer engines — cited in 3 / 18 queries' },
+  { tone: 'run', text: 'Probing live answer engines, cited in 3 / 18 queries' },
   { tone: 'ok', text: 'Per-page fix plans + 12-week roadmap generated' },
   { tone: 'done', text: 'Strategy ready → open dashboard' },
 ] as const;
@@ -609,7 +609,7 @@ function Hero({ onAuth }: { onAuth: () => void }) {
       <div className="lx-gridbg" />
 
       <div className="lx-hero-grid" style={{ ...WRAP, padding: '0 28px 96px', display: 'grid', gridTemplateColumns: '1.02fr .98fr', gap: 64, alignItems: 'center', position: 'relative' }}>
-        {/* left — copy */}
+        {/* left, copy */}
         <div>
           <div className="lx-badge lx-mono" style={{ marginBottom: 30 }}>
             <span className="lx-badge-dot" />
@@ -625,7 +625,7 @@ function Hero({ onAuth }: { onAuth: () => void }) {
             Google ranks pages. AI engines pick answers. OPSYRA crawls your site, scores every page on
             11 citability signals, maps the gaps your competitors own, then measures whether
             <strong style={{ color: 'var(--shell-text-secondary)' }}> ChatGPT, Perplexity, and Google AI Overviews</strong> actually
-            cite you — and ships the strategy to make them.
+            cite you, and ships the strategy to make them.
           </p>
 
           <div style={{ display: 'flex', gap: 13, flexWrap: 'wrap', marginBottom: 36, animation: 'lx-rise 1s cubic-bezier(.16,1,.3,1) both .9s' }}>
@@ -647,7 +647,7 @@ function Hero({ onAuth }: { onAuth: () => void }) {
           </div>
         </div>
 
-        {/* right — console + orbits + floating proof */}
+        {/* right, console + orbits + floating proof */}
         <div style={{ position: 'relative', animation: 'lx-rise 1.1s cubic-bezier(.16,1,.3,1) both .5s' }}>
           <OrbitField />
           <div style={{ position: 'relative' }}>
@@ -716,16 +716,16 @@ function Stats() {
    ──────────────────────────────────────────────────────────────────────── */
 function ShiftSection() {
   const cards = [
-    { label: 'Google AI Overviews', dot: '#4285F4', pct: '40%', stat: 'of searches now trigger an AI Overview', desc: 'One synthesized answer replaces ten blue links. Pages that aren\'t structured for citation simply don\'t appear — no matter how well they rank.' },
+    { label: 'Google AI Overviews', dot: '#4285F4', pct: '40%', stat: 'of searches now trigger an AI Overview', desc: 'One synthesized answer replaces ten blue links. Pages that aren\'t structured for citation simply don\'t appear, no matter how well they rank.' },
     { label: 'ChatGPT + Search', dot: '#10A37F', pct: '100M+', stat: 'daily users asking buying questions', desc: 'ChatGPT cites sources directly. Without answer-first structure, FAQ schema, and author signals, your pages are invisible to the model.' },
-    { label: 'Perplexity', dot: '#20B2AA', pct: '15M+', stat: 'monthly users expecting cited answers', desc: 'Perplexity rewards factual density, clear authorship, and structured data — exactly the signals OPSYRA audits and fixes on every page.' },
+    { label: 'Perplexity', dot: '#20B2AA', pct: '15M+', stat: 'monthly users expecting cited answers', desc: 'Perplexity rewards factual density, clear authorship, and structured data, exactly the signals OPSYRA audits and fixes on every page.' },
   ];
   return (
     <section style={{ ...WRAP, position: 'relative' }}>
       <Reveal>
         <SectionTag>[01] // THE SHIFT</SectionTag>
         <H2>Search didn't die.<br />It started <span className="lx-grad-text">answering back.</span></H2>
-        <Sub>AI engines answer queries directly from your content — or your competitors'. Being indexed is no
+        <Sub>AI engines answer queries directly from your content, or your competitors'. Being indexed is no
         longer the game. Being <strong style={{ color: 'var(--shell-text-secondary)' }}>cited</strong> is.</Sub>
       </Reveal>
 
@@ -754,7 +754,7 @@ function ShiftSection() {
         }}>
           <Logo size={40} />
           <p style={{ margin: 0, fontSize: 14.5, color: 'var(--shell-text-secondary)', lineHeight: 1.75 }}>
-            <span style={{ color: 'var(--shell-green)', fontWeight: 700 }}>OPSYRA shows you exactly why AI skips your content</span> — it
+            <span style={{ color: 'var(--shell-green)', fontWeight: 700 }}>OPSYRA shows you exactly why AI skips your content</span>, it
             scores every page on citability, measures whether engines actually cite you, then generates a per-page fix plan
             covering schema, structure, authorship, and format for everything that scores under 70.
           </p>
@@ -765,13 +765,13 @@ function ShiftSection() {
 }
 
 /* ────────────────────────────────────────────────────────────────────────
-   [02] Pipeline — three connected phases
+   [02] Pipeline, three connected phases
    ──────────────────────────────────────────────────────────────────────── */
 function PipelineSection() {
   const phases = [
     {
       n: '01', title: 'Crawl', color: '#22d3ee', rgb: '34,211,238',
-      desc: 'A BFS deep crawler maps every page on your domain — content, headings, metadata, schema, publishing signals. Zero configuration.',
+      desc: 'A BFS deep crawler maps every page on your domain, content, headings, metadata, schema, publishing signals. Zero configuration.',
       items: ['500+ pages per run, robots.txt respected', 'Sitemap parsing + URL normalisation', 'Page type, funnel stage & intent detection'],
     },
     {
@@ -792,7 +792,7 @@ function PipelineSection() {
         <Reveal>
           <SectionTag>[02] // THE PIPELINE</SectionTag>
           <H2>Drop a URL.<br />The agent does the rest.</H2>
-          <Sub>Three autonomous phases run back-to-back — no setup, no integrations, no manual tagging.
+          <Sub>Three autonomous phases run back-to-back, no setup, no integrations, no manual tagging.
           Re-crawls keep everything fresh automatically.</Sub>
         </Reveal>
 
@@ -840,7 +840,7 @@ function PipelineSection() {
 }
 
 /* ────────────────────────────────────────────────────────────────────────
-   [03] Citability scoring — bars animate in on scroll
+   [03] Citability scoring, bars animate in on scroll
    ──────────────────────────────────────────────────────────────────────── */
 const SIGNALS = [
   { signal: 'Answer-first opening paragraph', pts: 15, max: 15 },
@@ -865,7 +865,7 @@ function ScoringSection() {
           <SectionTag>[03] // CITABILITY ENGINE</SectionTag>
           <H2 maxWidth={460}>11 signals decide if AI <span className="lx-grad-text">cites you or skips you.</span></H2>
           <Sub maxWidth={440}>Every crawled page gets scored on the exact signals answer engines use to pick sources.
-          Anything under 70 receives an AI-generated fix plan — with copy-paste schema included.</Sub>
+          Anything under 70 receives an AI-generated fix plan, with copy-paste schema included.</Sub>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 30 }}>
             {[
               { band: 'Highly Citable', range: '≥ 80', color: '#4ade80' },
@@ -928,7 +928,7 @@ function ZoneMatrixSection() {
     { zone: 'A', name: 'CITED', color: '#00d97e', rgb: '0,217,126', tags: ['HIGH COVERAGE', 'AI CITES YOU'], action: 'Defend and optimise citation frequency' },
     { zone: 'B', name: 'PROTECT CLICKS', color: '#fbbf24', rgb: '251,191,36', tags: ['HIGH COVERAGE', 'AI SELF-ANSWERS'], action: 'Add unique data AI cannot replicate' },
     { zone: 'C', name: 'SKIP / REBUILD', color: '#f87171', rgb: '248,113,113', tags: ['LOW COVERAGE', 'AI SELF-ANSWERS'], action: 'Consolidate thin content, pivot to gaps' },
-    { zone: 'D', name: 'OPPORTUNITY ★', color: '#a78bfa', rgb: '167,139,250', tags: ['LOW COVERAGE', 'AI CITES SOURCES'], action: 'Build fast — highest-leverage zone' },
+    { zone: 'D', name: 'OPPORTUNITY ★', color: '#a78bfa', rgb: '167,139,250', tags: ['LOW COVERAGE', 'AI CITES SOURCES'], action: 'Build fast, highest-leverage zone' },
   ];
   return (
     <section style={{ background: 'var(--lx-bg-alt)', borderTop: '1px solid var(--lx-card-border)', borderBottom: '1px solid var(--lx-card-border)', position: 'relative', overflow: 'hidden' }}>
@@ -938,7 +938,7 @@ function ZoneMatrixSection() {
           <div style={{ textAlign: 'center', marginBottom: 56 }}>
             <SectionTag>[04] // ZONE MATRIX</SectionTag>
             <H2 center maxWidth={580}>Every topic mapped to one of four strategic zones.</H2>
-            <Sub center maxWidth={500}>Coverage versus AI answerability — the matrix tells you exactly where to build, protect, and cut.</Sub>
+            <Sub center maxWidth={500}>Coverage versus AI answerability, the matrix tells you exactly where to build, protect, and cut.</Sub>
           </div>
         </Reveal>
 
@@ -980,26 +980,26 @@ function ZoneMatrixSection() {
 }
 
 /* ────────────────────────────────────────────────────────────────────────
-   [05] Capabilities — bento grid
+   [05] Capabilities, bento grid
    ──────────────────────────────────────────────────────────────────────── */
 function CapabilitiesSection() {
   const caps = [
-    { icon: '◉', title: 'Deep Crawler', desc: 'BFS traversal across 500+ pages with robots.txt compliance, sitemap parsing, and full metadata extraction — zero manual tagging.' },
+    { icon: '◉', title: 'Deep Crawler', desc: 'BFS traversal across 500+ pages with robots.txt compliance, sitemap parsing, and full metadata extraction, zero manual tagging.' },
     { icon: '▲', title: 'Authority Scorer', desc: 'Coverage × Depth model scores every topic cluster and pins it to zones A–D, so you always know where the next hour of effort pays most.', stat: { label: 'AVG AUTHORITY GAIN', val: '+34 pts', pct: 70 } },
-    { icon: '◎', title: 'Gap Detector', desc: 'Signal-validated gaps across subtopic, funnel, FAQ, entity, and cluster depth — plus AI-citation and click-worthy gaps from a strategic LLM layer.', stat: { label: 'GAP RELEVANCE', val: '91.2%', pct: 91 } },
+    { icon: '◎', title: 'Gap Detector', desc: 'Signal-validated gaps across subtopic, funnel, FAQ, entity, and cluster depth, plus AI-citation and click-worthy gaps from a strategic LLM layer.', stat: { label: 'GAP RELEVANCE', val: '91.2%', pct: 91 } },
     { icon: '⬢', title: 'AEO Audit', desc: '11-signal citability score per page with E-E-A-T audit, zero-click risk, schema detection, and JSON-LD generated for you.' },
     { icon: '◈', title: 'Keyword Engine', desc: 'Real search volume, difficulty, and CPC from DataForSEO Labs attached to every gap and every roadmap brief.', stat: { label: 'KEYWORD COVERAGE', val: '85.4%', pct: 85 } },
-    { icon: '▦', title: 'Content Roadmap', desc: '12-week publishing calendar with full AEO writer briefs — answer-first openings, FAQ blocks, schema, and author-signal requirements per piece.' },
+    { icon: '▦', title: 'Content Roadmap', desc: '12-week publishing calendar with full AEO writer briefs, answer-first openings, FAQ blocks, schema, and author-signal requirements per piece.' },
     { icon: '∞', title: 'Link Architect', desc: 'Cosine similarity over 1536-D embeddings surfaces every high-relevance internal link with anchor text and reasoning.' },
     { icon: '✦', title: 'Article Generator', desc: 'Multi-stage pipeline turns approved gaps into business-asset articles grounded in your real product facts, voice, and personas.' },
-    { icon: '◍', title: 'AI Visibility Tracker', desc: 'Probes ChatGPT Search, Perplexity, and Tavily with real buyer queries and measures whether they cite you — share of voice, brand recognition, and the domains they cite instead.', stat: { label: 'MEASURED, NOT ESTIMATED', val: 'weekly', pct: 100 } },
+    { icon: '◍', title: 'AI Visibility Tracker', desc: 'Probes ChatGPT Search, Perplexity, and Tavily with real buyer queries and measures whether they cite you, share of voice, brand recognition, and the domains they cite instead.', stat: { label: 'MEASURED, NOT ESTIMATED', val: 'weekly', pct: 100 } },
   ];
   return (
     <section style={WRAP}>
       <Reveal>
         <SectionTag>[05] // CAPABILITIES</SectionTag>
         <H2>A complete intelligence stack<br />for AI-era SEO.</H2>
-        <Sub>Nine specialised modules run automatically — across every crawl and a weekly AI-visibility sweep. No add-ons, no per-seat upsells.</Sub>
+        <Sub>Nine specialised modules run automatically, across every crawl and a weekly AI-visibility sweep. No add-ons, no per-seat upsells.</Sub>
       </Reveal>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(265px,1fr))', gap: 15, marginTop: 52 }}>
@@ -1036,7 +1036,7 @@ function CapabilitiesSection() {
 }
 
 /* ────────────────────────────────────────────────────────────────────────
-   [06] Roadmap — timeline
+   [06] Roadmap, timeline
    ──────────────────────────────────────────────────────────────────────── */
 function RoadmapSection() {
   const items = [
@@ -1099,7 +1099,7 @@ function FinalCTA({ onAuth }: { onAuth: () => void }) {
               </h2>
               <p style={{ color: 'var(--shell-text-muted)', fontSize: 16, margin: '0 auto 42px', lineHeight: 1.85, maxWidth: 520 }}>
                 Drop your URL. Citability scores, zone matrix, validated gaps, measured AI-engine citations,
-                and a 12-week keyword-backed roadmap — in minutes, not weeks.
+                and a 12-week keyword-backed roadmap, in minutes, not weeks.
               </p>
               <div style={{ display: 'flex', gap: 13, justifyContent: 'center', flexWrap: 'wrap', marginBottom: 20 }}>
                 <button className="lx-btn-primary" onClick={onAuth} style={{ padding: '17px 42px', fontSize: 16 }}>Get Started&nbsp;&nbsp;→</button>
@@ -1180,14 +1180,14 @@ function Footer() {
               <BrandWordmark size={14} />
             </div>
             <p style={{ fontSize: 12.5, color: 'var(--shell-text-muted)', margin: 0, lineHeight: 1.8 }}>
-              OPSYRA — the Optimization Platform for Search Yield, Ranking &amp; Answers. AI-driven SEO intelligence
+              OPSYRA, the Optimization Platform for Search Yield, Ranking &amp; Answers. AI-driven SEO intelligence
               for the answer-engine era, built for founders, agencies, and content teams serious about AI search.
             </p>
             <SocialLinks />
           </div>
 
           {/* Columns mirror the shared PageFooter so the homepage exposes the
-              same destinations. Every entry is a real <a href> — these used to
+              same destinations. Every entry is a real <a href>, these used to
               be <div onClick>, which meant the most-linked page on the site
               passed no crawlable links to anything. */}
           <div style={{ display: 'flex', gap: 64, flexWrap: 'wrap' }}>

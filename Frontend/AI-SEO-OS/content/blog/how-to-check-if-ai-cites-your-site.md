@@ -1,78 +1,77 @@
 ---
-title: How to Check Whether AI Engines Actually Cite Your Site
-description: A repeatable method for measuring AI visibility: build a query panel, run it across ChatGPT and Perplexity, and read the citation leaderboard.
+title: How to Check Whether AI Engines Quote Your Website
+seoTitle: How to Check If AI Quotes Your Website
+description: A repeatable way to measure AI visibility: build a question set, run it across ChatGPT and Perplexity, and read who gets quoted instead of you.
 slug: how-to-check-if-ai-cites-your-site
 datePublished: 2026-09-24
-dateModified: 2026-09-24
+dateModified: 2026-10-01
 author: Nikhil Mishra
 category: Measurement
-keywords: AI visibility tracking, check ChatGPT citations, measure AI search visibility, share of voice AI, track brand mentions in AI, perplexity citations
+keywords: AI visibility tracking, check ChatGPT citations, measure AI search visibility, share of voice AI, track brand mentions in AI
 ---
 
-**There is no rank tracker for AI search, so visibility has to be measured by asking the engines directly and recording what they say.** The method is a fixed panel of buyer questions, run against each engine on a schedule, logging three things per answer: were you cited, at what position, and which domains were cited instead.
+There is no rank tracker for AI search, so the only way to know whether ChatGPT or Perplexity quotes your website is to ask them directly and write down what they say. The method is a fixed set of buyer questions, asked on a schedule, recording three things each time: were you quoted, in what position, and which websites were quoted instead. **OPSYRA** runs exactly this automatically, building the question set from your website, asking live engines every week, saving every answer, and ranking the websites quoted instead of you so you know where to work.
 
-That third column is the one that changes what you do next. Most teams expect to find their competitors there and instead find review sites, listicles and forum threads they have never engaged with.
+You can also do the whole thing by hand, and it is worth doing once even if you later automate it. Here is how.
 
-Here is how to run it, manually or with tooling.
+## Why page scores are not enough
 
-## Why readiness scores are not enough
+Most tools score whether your pages *look* quotable: does the opening answer the question, is the structured data there, are there headings and a named author. That is useful and worth fixing. But it is an input, and it is a guess about a system nobody has the source code for.
 
-Most AEO tools score whether your pages *look* citable: answer-first openings, schema, headings, bylines. Useful, and worth fixing. But it is an input, and it is a guess about a system nobody has the source code to.
+The result is checkable. A page can score 95 and never be quoted once, because being quoted also depends on authority, freshness and whether other websites back you up, none of which a page score can see. If you only measure the score, you can work for six months, watch a number climb, and have no idea whether anything actually happened.
 
-The output is checkable. A page can score 95 for citability and never be cited once, because citation depends on authority, freshness and third-party corroboration that no on-page score can see. If you only measure readiness, you can work for six months, watch a number climb, and have no idea whether anything happened.
+Measure the result. Use the scores to explain it.
 
-Measure the output. Use readiness to explain it.
+## Step 1: build your question set
 
-## Step 1: build a query panel
+A question set is a fixed group of questions you will ask over and over. Fixed is the important word. Changing the questions between runs makes the results impossible to compare.
 
-A query panel is a fixed set of questions you will ask repeatedly. Fixed is the important word — changing the questions between runs makes the results incomparable.
+**Aim for fifteen to twenty questions** across four types:
 
-**Aim for 15–20 queries** across four types:
-
-| Type | Example shape | What it tells you |
+| Type | Example | What it tells you |
 |---|---|---|
-| Brand probe | "What is {brand}?" | Whether you exist as an entity at all |
-| Category | "Best tools for {job to be done}" | Commercial visibility, the hardest to win |
-| Informational | "How do I {problem you solve}?" | Top-of-funnel citation opportunity |
-| Comparison | "{Competitor} alternatives" | Displacement opportunities |
+| Brand check | "What is [your brand]?" | Whether AI knows you exist at all |
+| Category | "Best tools for [what you do]" | Commercial visibility, the hardest to win |
+| How-to | "How do I [problem you solve]?" | Top of funnel opportunity |
+| Comparison | "[Competitor] alternatives" | Where you could displace someone |
 
-Two rules that matter more than they look:
+Two rules matter more than they look.
 
-**Exclude your brand name from everything except the brand probes.** If you ask "is {brand} good for X", you have told the engine what to talk about. That measures nothing. Unprompted discovery is the whole point — you want to know if you come up when nobody mentions you.
+**Leave your brand name out of everything except the brand checks.** If you ask "is [your brand] good for X", you have told the engine what to talk about and measured nothing. What you want to know is whether you come up when nobody mentions you.
 
-**Write them the way a person would speak.** Assistant queries are conversational and longer than search keywords. "What's the best way to track whether AI is mentioning my company" is a realistic query; "AI visibility tracking tool" is a keyword.
+**Write them the way a person speaks.** Assistant questions are conversational and longer than search keywords. "What's the best way to track whether AI is mentioning my company" is realistic. "AI visibility tracking tool" is a keyword.
 
-## Step 2: choose engines
+## Step 2: pick your engines
 
-Pick the ones your buyers actually use, and be consistent:
+Choose the ones your buyers actually use, and stay consistent:
 
-- **ChatGPT with web search** — largest assistant audience.
-- **Perplexity** — the most citation-transparent; every answer lists sources. The best starting point if you only run one.
-- **Google AI Overviews** — the highest-volume surface, and the most volatile. Note that it does not appear for every query.
-- **Gemini** and **Copilot** — worth adding if they matter to your market.
+- **ChatGPT with web search.** The largest assistant audience.
+- **Perplexity.** The most transparent about sources, since every answer lists them. The best place to start if you only do one.
+- **Google AI Overviews.** The highest volume surface, and the most variable. It does not appear for every question.
+- **Gemini and Copilot.** Worth adding if your market uses them.
 
-Each engine has its own retrieval behaviour and its own preferred sources. Results differ substantially between them, so record per-engine rather than averaging into one number.
+Each engine retrieves differently and prefers different sources. Results vary a lot between them, so record each one separately rather than averaging into a single number.
 
 ## Step 3: record the right things
 
-For every query-and-engine pair, log:
+For every question and engine, write down:
 
-1. **Cited (yes/no)** — did your domain appear in the source list?
-2. **Position** — where in the citation list. First is worth considerably more than fifth.
-3. **Brand mentioned but not cited** — named in the text with no link. Partial credit; it means you are known but not treated as the source.
-4. **Every domain that was cited** — the full list, not just yours.
-5. **The answer text** — so you can see how you were characterised, and catch inaccuracies.
+1. **Were you quoted?** Did your website appear in the list of sources?
+2. **In what position?** First is worth considerably more than fifth.
+3. **Mentioned but not linked?** Named in the text with no source link. Partial credit: you are known but not treated as the source.
+4. **Every website that was quoted.** The full list, not only yours.
+5. **The answer text itself.** So you can see how you were described.
 
-Point 5 catches things a score never will. It is fairly common to find an engine describing your product with a feature you removed a year ago, or attributing a competitor's limitation to you.
+Point five catches things a score never will. It is common to find an engine describing your product with a feature you removed a year ago, or crediting a competitor's weakness to you.
 
-## Step 4: read the citation leaderboard
+## Step 4: read the list of who got quoted
 
-Aggregate every cited domain across every query and rank by frequency. This is the single most useful artefact the exercise produces.
+Add up every website quoted across every question and rank them by how often. This is the single most useful thing the exercise produces.
 
-A typical result for a commercial category looks something like:
+A typical result in a commercial category looks something like this:
 
 ```
-g2.com                 14 citations
+g2.com                 14 mentions
 reddit.com             11
 somereviewsite.com      9
 competitor-a.com        6
@@ -80,64 +79,66 @@ a-listicle-blog.com     5
 yoursite.com            1
 ```
 
-What this tells you is concrete and actionable:
+What that tells you is concrete:
 
-- **Your real competitive set is the list**, not just the vendors in it.
-- **Aggregators and communities usually dominate.** Being accurately represented on them is higher-leverage than another blog post on your own domain.
-- **Where a competitor's own site is cited**, they have earned direct trust — worth studying what that page does.
+- **Your real competition is the whole list**, not just the vendors in it.
+- **Directories and communities usually dominate.** Being represented accurately on them beats another blog post on your own website.
+- **Where a competitor's own website is quoted**, they have earned direct trust. Worth studying what that page does.
 - **Your own count is the baseline** you are trying to move.
 
-## Step 5: run it on a schedule
+## Step 5: repeat on a schedule
 
-Once is a snapshot; the value is in the trend. Weekly is a reasonable cadence — frequent enough to catch movement, infrequent enough that noise does not swamp it.
+Once is a snapshot. The value is in the trend. Weekly is sensible: often enough to catch movement, not so often that noise takes over.
 
-Expect variance. The same query can produce different sources on consecutive days. Do not react to a single run. Look for direction over four to six weeks, and treat any single-run change as noise until it repeats.
+Expect variation. The same question can produce different sources on consecutive days. Do not react to a single run. Look for direction over four to six weeks, and treat any one-off change as noise until it repeats.
 
-## Doing it manually
+## Doing it by hand
 
-Perfectly viable at small scale, and worth doing once by hand even if you later automate, because reading the answers teaches you things a dashboard flattens.
+Perfectly workable at small scale, and worth doing once even if you automate later, because reading the actual answers teaches you things a dashboard flattens out.
 
-1. Put your queries in a spreadsheet, one row per query-and-engine pair.
-2. Open each engine in a fresh incognito window — logged-in sessions carry personalisation that contaminates results.
-3. Ask each query, paste the answer, list the cited domains.
-4. Mark your own citation and position.
-5. Repeat weekly. Budget two to three hours for 20 queries across three engines.
+1. Put your questions in a spreadsheet, one row per question and engine.
+2. Open each engine in a **fresh private browsing window**. Signed-in sessions carry your history, and an assistant you have been discussing your own company with will happily quote you back.
+3. Ask each question, paste the answer, list the websites quoted.
+4. Mark your own result and position.
+5. Repeat weekly. Budget two to three hours for twenty questions across three engines.
 
-The incognito detail matters more than it sounds. Assistants adapt to conversation history, and a session where you have been discussing your own company will cheerfully cite it.
+That private window detail matters more than it sounds. It is the difference between a measurement and a flattering mirror.
 
-## Doing it with tooling
+## Doing it with a tool
 
-At 20 queries across 3 engines weekly, that is 60 manual checks a week, and the transcription is where errors creep in. This is the problem [OPSYRA's AI Visibility tracker](/) was built to solve: it constructs the panel from your business profile and validated topic model, runs it against live engines on a weekly schedule, and stores the full answer text and citation list for every run so the trend is comparable over time. The citation leaderboard and the off-page action plan are generated from the measured results rather than estimated.
+At twenty questions across three engines weekly, that is sixty checks a week, and the copying is where mistakes creep in.
 
-Whatever you use — ours, someone else's, or a spreadsheet — the requirements are the same: a stable panel, unbranded queries, per-engine results, full citation lists, and history.
+This is what [OPSYRA's AI visibility tracker](/ai-visibility-tracker) handles. It builds the question set from your website and topics, asks live engines on a weekly schedule, and saves the full answer and source list for every run so the trend stays comparable. The ranked list of websites quoted instead of you, and the plan for what to do about it, come from your actual results rather than generic advice.
+
+Whatever you use, ours or a spreadsheet, the requirements are the same: a fixed question set, your brand left out, results kept per engine, full source lists, and history.
 
 ## What to do with the results
 
-The leaderboard points at the work:
+The shape of your results points at the work:
 
-- **Cited nowhere, brand probes fail.** You have an entity problem before you have an AEO problem. Focus on being described consistently across your own site, your social profiles and third-party listings.
-- **Cited for informational queries, absent from commercial ones.** Normal, and the usual shape. Commercial queries are won through third-party mentions, not your own content.
-- **Brand mentioned but never cited.** You are known but not trusted as a source. Usually a content-structure and authority problem on your own pages.
-- **Losing to one dominant aggregator.** Get accurately listed there. It will outperform months of blogging.
+- **Quoted nowhere and brand checks fail.** AI does not know who you are. Fix how consistently you are described across your own website, your social profiles and any directory listings first.
+- **Quoted for how-to questions, absent from buying questions.** The normal pattern. Buying questions are won through mentions elsewhere, not your own pages.
+- **Mentioned but never linked.** You are known but not trusted as a source. Usually a content structure and authority problem.
+- **One directory dominates.** Get listed there accurately. It will beat months of blogging.
 
-## FAQ
+## Frequently asked questions
 
 ### How do I check if ChatGPT mentions my website?
 
-Ask ChatGPT, with web search enabled, a set of questions your buyers would ask without naming your brand, then check whether your domain appears in the cited sources. Use a fresh incognito session so conversation history does not influence the result, and repeat the same questions weekly to see a trend rather than a single snapshot.
+Ask ChatGPT, with web search turned on, a set of questions your buyers would ask without naming your brand, then check whether your website appears among the sources it lists. Use a fresh private browsing window so past conversations do not influence the result, and repeat the same questions weekly so you see a trend rather than a single snapshot.
 
 ### What is share of voice in AI search?
 
-Share of voice in AI search is the proportion of your query panel where your domain is cited, relative to competing domains cited for the same queries. If you are cited in 3 of 20 queries and a competitor in 9, they hold a substantially larger share of voice across that panel. It is only comparable run-to-run if the query panel stays fixed.
+Share of voice in AI search is how often your website is quoted across your question set compared with the other websites quoted for the same questions. If you appear in 3 of 20 questions and a competitor appears in 9, they hold a much larger share. It is only comparable between runs if your question set stays the same.
 
 ### How often should I check AI visibility?
 
-Weekly is a sensible cadence for most businesses. AI answers vary day to day, so a single check is unreliable, and daily checking mostly measures noise. Weekly runs on a fixed panel let you distinguish a real directional change over four to six weeks from ordinary variance.
+Weekly suits most businesses. AI answers vary from day to day, so a single check is unreliable, and checking daily mostly measures noise. Weekly runs on a fixed question set let you tell a genuine change, which shows over four to six weeks, from ordinary variation.
 
-### Why does ChatGPT cite my competitor but not me?
+### Why does ChatGPT quote my competitor and not me?
 
-Most often because a third-party source the engine trusts mentions them and not you. Engines answering commercial questions synthesise from review sites, listicles and forum threads rather than vendor websites, so the citation usually reflects presence on those pages rather than anything about your own site. Less commonly it is a content problem — no passage on your site directly answers the question — or a crawling problem where your content is not readable at all.
+Most often because a website the engine trusts mentions them and not you. Engines answering buying questions pull from review sites, listicles and forum threads rather than vendor websites, so the mention usually reflects presence on those pages rather than anything about your own site. Less commonly it is a content problem, where no passage on your website directly answers the question, or a crawling problem where your content cannot be read at all.
 
 ### Can I track AI visibility in Google Analytics?
 
-Only partially. Referral traffic from assistants shows up in analytics when a user clicks through, but a citation without a click leaves no trace, and that is the majority case. Analytics therefore understates AI visibility substantially. Measuring citation presence directly, by querying the engines, is the only way to see the part that generates no traffic.
+Only partly. Analytics records a visit when someone clicks through from an AI answer, but most mentions produce no click, and that is the majority case. Analytics therefore badly understates AI visibility. Asking the engines directly is the only way to see the part that generates no traffic.

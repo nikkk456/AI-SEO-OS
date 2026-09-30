@@ -28,11 +28,11 @@ const AUDIT_PLANS = [
   {
     id: 'audit',
     name: 'Audit',
-    tagline: 'Full diagnostic — every page scored, every gap mapped, citations tracked.',
+    tagline: 'Full diagnostic, every page scored, every gap mapped, citations tracked.',
     price: 1499,
     featured: true,
     bullets: [
-      'Site Crawl — up to 500 pages',
+      'Site Crawl, up to 500 pages',
       'Per-page Citability Score',
       'AEO, E-E-A-T & Zone Matrix',
       'Citation Gap Detection',
@@ -63,7 +63,7 @@ const SUB_TABLE: { group?: string; label?: string; values?: (string | boolean)[]
   { group: 'Core Audit' },
   { label: 'Pages crawled per site',      values: ['500',  '1,500','2,000'] },
   { label: 'Recrawl cadence',             values: ['30 days','14 days','7 days'] },
-  { label: 'Manual re-crawls per site',   values: ['—',    '1',    'Unlimited'] },
+  { label: 'Manual re-crawls per site',   values: [', ',    '1',    'Unlimited'] },
   { label: 'Citability scoring (0–100)',  values: [true,   true,   true] },
   { label: 'E-E-A-T signal audit',        values: [true,   true,   true] },
   { label: 'Zone Matrix classification',  values: [true,   true,   true] },
@@ -84,15 +84,15 @@ const SUB_TABLE: { group?: string; label?: string; values?: (string | boolean)[]
 const FAQS = [
   {
     q: 'Are taxes included in these prices?',
-    a: 'No. All prices shown are exclusive of taxes. 18% GST is added on top at checkout — you will see the exact breakdown (base price + 18% GST = total payable) and confirm it before any payment is taken.',
+    a: 'No. All prices shown are exclusive of taxes. 18% GST is added on top at checkout, you will see the exact breakdown (base price + 18% GST = total payable) and confirm it before any payment is taken.',
   },
   {
     q: 'Is there a completely free option?',
-    a: 'Yes. Signing up is always free — no credit card required. You get the Overview dashboard (executive summary, needs-attention widget, AI Citability Score overview), AI Visibility tracking, and the top 5 pages to fix. To unlock the full audit report, choose the Audit plan.',
+    a: 'Yes. Signing up is always free, no credit card required. You get the Overview dashboard (executive summary, needs-attention widget, AI Citability Score overview), AI Visibility tracking, and the top 5 pages to fix. To unlock the full audit report, choose the Audit plan.',
   },
   {
     q: 'What is the difference between the Audit plan and the Subscription Plans?',
-    a: 'The Audit plan is a monthly diagnostic tool — you pay for a full report, not ongoing access. Subscription Plans (Starter, Growth, PRO) give you continuous access to the full platform: automatic recrawls, strategy engine, content generation, and AI Visibility tracking month after month.',
+    a: 'The Audit plan is a monthly diagnostic tool, you pay for a full report, not ongoing access. Subscription Plans (Starter, Growth, PRO) give you continuous access to the full platform: automatic recrawls, strategy engine, content generation, and AI Visibility tracking month after month.',
   },
   {
     q: 'What counts as a "page crawled"?',
@@ -116,7 +116,7 @@ const FAQS = [
   },
   {
     q: 'Do you offer refunds?',
-    a: 'If you are not satisfied within the first 14 days of any paid plan, contact us and we will issue a full refund — no questions asked.',
+    a: 'If you are not satisfied within the first 14 days of any paid plan, contact us and we will issue a full refund, no questions asked.',
   },
 ];
 
@@ -448,14 +448,14 @@ export default function PricingPage() {
             </h1>
             <p style={{ fontSize: 16, color: T.textMuted, margin: '0 auto', maxWidth: 540, lineHeight: 1.85 }}>
               Start free. Run a one-time diagnostic. Or commit to a full AI SEO subscription.
-              Three tracks — built for where you are right now.
+              Three tracks, built for where you are right now.
             </p>
           </Reveal>
         </div>
       </section>
 
       {/* ══════════════════════════════════════════════════════════════════
-          FREE — always-on slim banner
+          FREE, always-on slim banner
       ══════════════════════════════════════════════════════════════════ */}
       <section style={{ padding: '0 28px 56px' }}>
         <div style={{ maxWidth: 1060, margin: '0 auto' }}>
@@ -524,8 +524,8 @@ export default function PricingPage() {
             </div>
             <p style={{ fontSize: 14, color: T.textMuted, margin: '0 auto', maxWidth: 480, lineHeight: 1.7, minHeight: 24 }}>
               {track === 'audit'
-                ? 'Run the full diagnostic — every page scored, every gap mapped, citations tracked. Pay once, export the report, act on the data.'
-                : 'The full platform, month after month — recrawl, strategy engine, content generation and AI Visibility tracking.'}
+                ? 'Run the full diagnostic, every page scored, every gap mapped, citations tracked. Pay once, export the report, act on the data.'
+                : 'The full platform, month after month, recrawl, strategy engine, content generation and AI Visibility tracking.'}
             </p>
           </Reveal>
         </div>
@@ -562,7 +562,7 @@ export default function PricingPage() {
                       <span style={{ fontSize: 13, color: T.textMuted, marginLeft: 6 }}>/mo + GST</span>
                     </div>
                     <div style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 18 }}>
-                      {inr(grossWithGst(plan.price))}/mo incl. 18% GST — <span style={{ color: T.textPrimary, fontWeight: 600 }}>no subscription required</span>
+                      {inr(grossWithGst(plan.price))}/mo incl. 18% GST, <span style={{ color: T.textPrimary, fontWeight: 600 }}>no subscription required</span>
                     </div>
 
                     <div style={{ borderTop: '1px solid var(--lx-card-border)', marginBottom: 16 }} />
@@ -629,7 +629,7 @@ export default function PricingPage() {
                           </span>
                         </div>
                         <div style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 18, minHeight: 16 }}>
-                          tailored to your requirements — let's talk
+                          tailored to your requirements, let's talk
                         </div>
                       </>
                     ) : (
@@ -680,10 +680,10 @@ export default function PricingPage() {
           </div>
         )}
 
-        {/* Tax disclaimer — all prices are exclusive of GST + charges */}
+        {/* Tax disclaimer, all prices are exclusive of GST + charges */}
         <p style={{ textAlign: 'center', fontSize: 12.5, color: T.textMuted, margin: '28px auto 0', maxWidth: 560, lineHeight: 1.65 }}>
           All prices are exclusive of taxes. <span style={{ color: T.textPrimary, fontWeight: 600 }}>18% GST</span> and any
-          applicable charges are added at checkout — you'll see the full breakdown and confirm the total before paying.
+          applicable charges are added at checkout, you'll see the full breakdown and confirm the total before paying.
         </p>
       </section>
 
@@ -691,7 +691,7 @@ export default function PricingPage() {
       <section style={{ padding: '64px 28px 88px', background: 'var(--lx-bg-alt)' }}>
         <div style={{ maxWidth: track === 'audit' ? 860 : 920, margin: '0 auto' }}>
           <Reveal dir="up">
-            <SectionTag>{track === 'audit' ? '// COMPARE — AUDIT PLANS' : '// COMPARE — SUBSCRIPTIONS'}</SectionTag>
+            <SectionTag>{track === 'audit' ? '// COMPARE, AUDIT PLANS' : '// COMPARE, SUBSCRIPTIONS'}</SectionTag>
             <h2 style={{ fontSize: 'clamp(22px,2.8vw,32px)', fontWeight: 700, letterSpacing: '-1px', margin: '0 0 36px', color: T.textStrong }}>
               {track === 'audit' ? 'Free vs. Audit' : 'Starter vs. Growth vs. PRO'}
             </h2>

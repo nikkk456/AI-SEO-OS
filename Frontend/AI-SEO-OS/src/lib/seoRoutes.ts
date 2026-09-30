@@ -20,22 +20,22 @@ const HOME_FAQS = [
   {
     question: 'What is Answer Engine Optimization (AEO)?',
     answer:
-      'Answer Engine Optimization is the practice of structuring a website so AI answer engines — Google AI Overviews, ChatGPT, Perplexity and Gemini — can extract and cite it. Where classic SEO competes for a click on a ranked link, AEO competes to be the source an AI quotes inside its answer.',
+      'Answer Engine Optimization means setting up your website so AI assistants such as ChatGPT, Perplexity, Gemini and Google AI Overviews can pull an answer from it and name you as the source. Normal SEO competes for a click on a link. AEO competes to be the website an AI quotes inside its answer.',
   },
   {
     question: 'How is AEO different from SEO?',
     answer:
-      'SEO optimises a page to rank in a list of ten blue links. AEO optimises a passage to be lifted into a generated answer. That changes the unit of optimisation from the page to the passage, and the win condition from a click to a citation. The two overlap heavily on technical fundamentals but diverge on content structure, schema and off-page authority.',
+      'SEO gets a page ranked in a list of links. AEO gets a passage quoted inside a generated answer. So the thing you optimise changes from the page to the section, and winning changes from a click to being named as a source. The two share most of the technical basics but differ on content structure, structured data and getting mentioned elsewhere.',
   },
   {
     question: 'How does OPSYRA measure AI visibility?',
     answer:
-      'OPSYRA builds a stable panel of up to 18 buyer queries for your business, runs them against live answer engines including Perplexity and ChatGPT search, and records whether your domain was actually cited, at what position, and which domains were cited instead. Nothing is estimated — every number comes from a real engine response.',
+      'OPSYRA builds a fixed set of up to 18 buyer questions for your business, asks them to live AI engines including Perplexity and ChatGPT, and records whether your website was quoted, in what position, and which websites were quoted instead. Nothing is estimated. Every number comes from a real answer an engine gave.',
   },
   {
     question: 'How much does OPSYRA cost?',
     answer:
-      'OPSYRA starts at 1,499 rupees per month for the Audit tier, which unlocks a full AEO audit of one website. Starter and Growth tiers add content gap analysis, the 12-week roadmap and article generation. Pricing is GST-inclusive and billed in Indian rupees.',
+      'OPSYRA starts at 1,499 rupees a month for a full audit of one website. Starter and Growth add missing topic analysis, the 12 week publishing plan and article generation. Prices include GST and are billed in Indian rupees.',
   },
 ];
 
@@ -43,9 +43,9 @@ const HOME_FAQS = [
 const staticRoutes: SeoMeta[] = [
   {
     path: '/',
-    title: 'OPSYRA — AI SEO & Answer Engine Optimization (AEO) Platform',
+    title: 'OPSYRA: AI SEO & Answer Engine Optimization (AEO) Platform',
     description:
-      'Audit your site for AI citability, measure whether ChatGPT and Perplexity actually cite you, and get a 12-week publishing plan to close the gap.',
+      'See how easily AI can quote each of your pages, find out whether ChatGPT and Perplexity actually name you, and get a 12 week plan to fix the gap.',
     keywords:
       'AEO platform, answer engine optimization, generative engine optimization, AI SEO tool, AI visibility tracking, ChatGPT SEO, Perplexity SEO, Google AI Overviews',
     changefreq: 'weekly',
@@ -54,7 +54,7 @@ const staticRoutes: SeoMeta[] = [
   },
   {
     path: '/pricing',
-    title: 'Pricing — AEO & AI SEO Plans from Rs 1,499/month | OPSYRA',
+    title: 'Pricing: AEO & AI SEO Plans from Rs 1,499/month | OPSYRA',
     description:
       'OPSYRA pricing in INR, GST inclusive. Audit from Rs 1,499/mo, Starter Rs 3,499, Growth Rs 8,499, plus agency plans. See what each tier unlocks.',
     keywords: 'OPSYRA pricing, AEO tool pricing, AI SEO tool cost India, answer engine optimization pricing',
@@ -66,7 +66,7 @@ const staticRoutes: SeoMeta[] = [
   },
   {
     path: '/about',
-    title: 'About OPSYRA — Who Builds It and Why',
+    title: 'About OPSYRA: Who Builds It and Why',
     description:
       'OPSYRA is an AI SEO and Answer Engine Optimization platform built by Nikhil Mishra. What the product measures, the thesis behind it, and how to get in touch.',
     keywords: 'about OPSYRA, Nikhil Mishra, OPSYRA founder, AEO platform India',
@@ -96,7 +96,7 @@ const staticRoutes: SeoMeta[] = [
     path: '/blog',
     title: 'AEO & AI Search Blog | OPSYRA',
     description:
-      'Practical writing on Answer Engine Optimization, AI Overviews, GEO and technical SEO — tested against real crawler behaviour, not speculation.',
+      'Practical writing on Answer Engine Optimization, AI Overviews, GEO and technical SEO, tested against real crawler behaviour rather than guesswork.',
     keywords: 'AEO blog, answer engine optimization guide, GEO blog, AI search optimization, AI SEO articles',
     changefreq: 'weekly',
     priority: '0.9',
@@ -115,7 +115,7 @@ const staticRoutes: SeoMeta[] = [
   },
   {
     path: '/contact',
-    title: 'Contact OPSYRA — Talk to the Team',
+    title: 'Contact OPSYRA: Talk to the Team',
     description:
       'Get in touch with OPSYRA about the platform, agency plans, or a question about your own AI search visibility. Email support@opsyra.in.',
     changefreq: 'yearly',
@@ -250,7 +250,7 @@ const solutionRoutes: SeoMeta[] = solutions.map(page => {
  */
 const authorRoutes: SeoMeta[] = authors.map(author => ({
   path: `/authors/${author.slug}`,
-  title: `${author.name} — ${author.role}, OPSYRA`,
+  title: `${author.name}, ${author.role} at OPSYRA`,
   description: author.short,
   keywords: [author.name, 'OPSYRA', ...author.expertise].join(', '),
   changefreq: 'monthly' as const,
