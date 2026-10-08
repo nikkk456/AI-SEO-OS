@@ -31,6 +31,11 @@ PRIORITY_DEPTH_BASE = 30  # + depth * 10
 # browser so its real, client-rendered content can be extracted.
 THIN_TEXT_WORD_THRESHOLD = 25
 
+# How often `on_progress` fires, in pages. Matches the crawl-slot heartbeat
+# cadence in apps/worker/org_slots.py — far more frequent than the slot TTL, so
+# a live crawl can never have its slot swept out from under it.
+_PROGRESS_EVERY = 25
+
 
 def compute_url_priority(url: str, depth: int, from_sitemap: bool = False) -> int:
     """
@@ -83,7 +88,7 @@ class CrawlOrchestrator:
     """
 
     def __init__(self, crawl_job_id: str, website_id: str, root_url: str,
-                 max_pages: int | None = None):
+                 max_pages: int | None = None, on_progress=None):
         self.crawl_job_id = crawl_job_id
         self.website_id = website_id
         self.root_url = root_url
@@ -91,6 +96,11 @@ class CrawlOrchestrator:
         # Free-tier crawls pass a smaller cap; paid crawls use the site default.
         self.max_pages = max_pages or settings.max_pages_per_site
         self.crawl_delay = settings.crawl_delay_seconds
+        # Called with the running page count every `_PROGRESS_EVERY` pages. The
+        # worker uses it to heartbeat its organization's crawl slot, which is
+        # what lets a 5,000-page crawl hold a slot for hours without the slot
+        # having to be given a TTL long enough to hide a dead worker.
+        self.on_progress = on_progress
 
         # Sync engine for Celery tasks
         self.engine = create_engine(settings.database_url_sync, pool_pre_ping=True)
@@ -422,6 +432,12 @@ class CrawlOrchestrator:
                         )
                     )
                     session.commit()
+
+            if self.on_progress is not None and crawled_count % _PROGRESS_EVERY == 0:
+                try:
+                    self.on_progress(crawled_count)
+                except Exception as exc:  # noqa: BLE001 — never lose a crawl to it
+                    logger.warning("Crawl progress callback failed", error=str(exc))
 
             # Extract internal links and add to priority queue
             for link in page_data.get("internal_links", []):

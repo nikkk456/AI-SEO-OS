@@ -15,6 +15,7 @@ Tavily) the website's query panel and stores measured citation results.
 import uuid
 
 from apps.worker.celery_app import celery_app
+from apps.worker.scheduling import VISIBILITY_WINDOW_MINUTES, stagger_seconds
 from core.config import settings
 from core.logging import get_logger
 
@@ -126,7 +127,15 @@ def run_all_ai_visibility() -> dict:
         if org_tier(org) == "free":
             skipped_free += 1
             continue
-        run_ai_visibility.delay(str(wid))
+        # Spread by organization (§11, mechanism 3). One run is ~72 paid API
+        # calls; an agency's 25 sites arriving together would burn the whole
+        # per-org daily ceiling in one minute and record the overflow as
+        # "not checked" for every site after it.
+        run_ai_visibility.apply_async(
+            args=[str(wid)],
+            countdown=stagger_seconds(org.id, VISIBILITY_WINDOW_MINUTES),
+            queue="bulk",
+        )
         triggered += 1
 
     logger.info("AI visibility weekly sweep triggered",

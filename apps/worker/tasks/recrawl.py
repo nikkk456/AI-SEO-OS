@@ -21,6 +21,7 @@ from sqlalchemy import create_engine, func as sa_func, select
 from sqlalchemy.orm import Session
 
 from apps.worker.celery_app import celery_app
+from apps.worker.scheduling import RECRAWL_WINDOW_MINUTES, stagger_seconds
 from core.config import settings
 from core.database.models import CrawlJob, CrawlStatus, Website
 from core.logging import get_logger
@@ -84,7 +85,15 @@ def enqueue_due_recrawls() -> dict:
                 )
                 db.add(crawl_job)
                 db.flush()
-                start_crawl_job.delay(str(crawl_job.id), str(website_id), root_url)
+                # Staggered by organization so one beat tick cannot enqueue an
+                # agency's whole book in the same second (§11, mechanism 3).
+                # Same org, same offset every night — its crawls stay comparable
+                # run to run.
+                start_crawl_job.apply_async(
+                    args=[str(crawl_job.id), str(website_id), root_url],
+                    countdown=stagger_seconds(org_id, RECRAWL_WINDOW_MINUTES),
+                    queue="bulk",
+                )
                 triggered += 1
             db.commit()
 

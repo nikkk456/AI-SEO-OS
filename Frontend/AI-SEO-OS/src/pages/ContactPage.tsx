@@ -22,7 +22,7 @@ const LIMITS = { name: 80, email: 160, company: 120, message: 2000 } as const;
 const MESSAGE_MIN = 10;
 
 /* ─────────────────────────────────────────────────────────────────────────
-   Styles — reuse the landing/pricing visual tokens
+   Styles, reuse the landing/pricing visual tokens
    ───────────────────────────────────────────────────────────────────────── */
 const CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap');
@@ -164,7 +164,7 @@ export default function ContactPage() {
   const [company, setCompany] = useState('');
   const [subject, setSubject] = useState(SUBJECTS[0]);
   const [message, setMessage] = useState('');
-  const [website, setWebsite] = useState(''); // honeypot — must stay empty
+  const [website, setWebsite] = useState(''); // honeypot, must stay empty
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [submitError, setSubmitError] = useState('');
@@ -240,7 +240,7 @@ export default function ContactPage() {
                 Let's talk
               </h1>
               <p style={{ fontSize: 16, color: T.textMuted, margin: '0 auto', maxWidth: 520, lineHeight: 1.8 }}>
-                Questions about plans, a demo, or need a hand getting set up? Send us a note and the team will get back to you — usually within one business day.
+                Questions about plans, a demo, or need a hand getting set up? Send us a note and the team will get back to you, usually within one business day.
               </p>
             </div>
           </Reveal>
@@ -248,12 +248,12 @@ export default function ContactPage() {
           {/* Split layout */}
           <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', alignItems: 'flex-start' }}>
 
-            {/* Left — contact details */}
+            {/* Left, contact details */}
             <Reveal dir="up" style={{ flex: '1 1 300px', maxWidth: 380 }}>
               <div className="ct-card">
                 <div style={{ fontSize: 17, fontWeight: 700, color: T.textStrong, marginBottom: 4 }}>Get in touch</div>
                 <div style={{ fontSize: 13, color: T.textMuted, lineHeight: 1.65, marginBottom: 12 }}>
-                  Prefer email? Reach us directly — we read every message.
+                  Prefer email? Reach us directly, we read every message.
                 </div>
 
                 <div className="ct-info-row">
@@ -282,7 +282,7 @@ export default function ContactPage() {
               </div>
             </Reveal>
 
-            {/* Right — form / success */}
+            {/* Right, form / success */}
             <Reveal dir="up" delay={80} style={{ flex: '1 1 460px', minWidth: 320 }}>
               <div className="ct-card">
                 {sent ? (
@@ -295,7 +295,7 @@ export default function ContactPage() {
                       <Check size={28} strokeWidth={2.5} style={{ color: T.green }} />
                     </div>
                     <div style={{ fontSize: 20, fontWeight: 800, color: T.textStrong, marginBottom: 10 }}>
-                      Thanks — your message is on its way
+                      Thanks, your message is on its way
                     </div>
                     <p style={{ fontSize: 14, color: T.textMuted, lineHeight: 1.7, maxWidth: 400, margin: '0 auto 24px' }}>
                       We've sent a confirmation to <strong style={{ color: T.textPrimary }}>{email}</strong> and our team
@@ -372,7 +372,7 @@ export default function ContactPage() {
                       {errors.message && <div className="ct-err-msg">{errors.message}</div>}
                     </div>
 
-                    {/* Honeypot — hidden from real users; bots fill it and get silently dropped. */}
+                    {/* Honeypot, hidden from real users; bots fill it and get silently dropped. */}
                     <div aria-hidden="true" style={{ position: 'absolute', left: '-9999px', width: 1, height: 1, overflow: 'hidden' }}>
                       <label htmlFor="ct-website">Website</label>
                       <input

@@ -34,7 +34,7 @@ export const SHARED_CSS = `
   /* ── Shared UI classes ───────────────────────────────────────── */
   /* These three classes are used on both <button> and <a> (nav/footer links are
      real anchors so crawlers can follow them), so they must reset anchor
-     defaults — underline, inline layout and the visited colour. */
+     defaults, underline, inline layout and the visited colour. */
   .pg-nav-btn {
     background: none; border: none; color: var(--shell-text-muted); font-size: 14px;
     cursor: pointer; padding: 6px 14px; font-family: inherit; transition: color .15s;
@@ -212,7 +212,8 @@ export function PageFooter() {
               {[
                 { label: 'Blog',                path: '/blog' },
                 { label: 'Best AEO Tools',      path: '/blog/best-aeo-tools' },
-                { label: 'Profound Alternatives', path: '/blog/profound-alternatives' },
+                { label: 'Profound Alternatives', path: '/profound-alternatives' },
+                { label: 'OPSYRA vs Profound',  path: '/opsyra-vs-profound' },
                 { label: 'AEO Tools in India',   path: '/blog/aeo-tools-india' },
                 { label: 'What is AEO?',        path: '/blog/what-is-answer-engine-optimization' },
               ].map(l => (

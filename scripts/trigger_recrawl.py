@@ -112,7 +112,8 @@ def main() -> int:
             print("\nDRY RUN — no crawl dispatched.")
             return 0
 
-        crawl_job = CrawlJob(website_id=site.id, status=CrawlStatus.PENDING, trigger="manual")
+        crawl_job = CrawlJob(website_id=site.id, org_id=site.org_id,
+                             status=CrawlStatus.PENDING, trigger="manual")
         db.add(crawl_job)
         db.flush()
         job_id = str(crawl_job.id)

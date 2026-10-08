@@ -63,7 +63,7 @@ export default function AboutPage() {
           <h2 id="why-it-exists">Why it exists</h2>
           <p>
             Search stopped being a list of ten blue links. A growing share of queries now end in a
-            generated answer — an AI Overview, a ChatGPT reply, a Perplexity summary — where a
+            generated answer, an AI Overview, a ChatGPT reply, a Perplexity summary, where a
             handful of sources are quoted and everyone else is invisible. Being ranked fifth is no
             longer a partial win; if you are not one of the cited sources, you get nothing.
           </p>
@@ -105,7 +105,7 @@ export default function AboutPage() {
           <p>
             OPSYRA is built by two co-founders.{' '}
             <Link to="/authors/nikhil-mishra"><strong>Nikhil Mishra</strong></Link> is founder and
-            CEO, and a senior software engineer working in generative AI and LLM systems — he
+            CEO, and a senior software engineer working in generative AI and LLM systems, he
             builds the measurement engine and writes the technical work here.{' '}
             <Link to="/authors/sananda-roy"><strong>Sananda Roy</strong></Link> is co-founder and
             Head of Marketing, a content strategist and published author who leads positioning
@@ -118,7 +118,7 @@ export default function AboutPage() {
             turned into a product.
           </p>
           <p>
-            We write about the results on <Link to="/blog">the blog</Link> — including the parts
+            We write about the results on <Link to="/blog">the blog</Link>, including the parts
             that did not work. If something here is wrong, we would rather hear it: reach us at{' '}
             <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> or through the{' '}
             <Link to="/contact">contact page</Link>.

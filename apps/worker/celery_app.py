@@ -69,6 +69,13 @@ celery_app.conf.update(
         "apps.worker.tasks.page_restructure.*": {"queue": "strategy"},
         "apps.worker.tasks.ai_visibility.*": {"queue": "strategy"},
         "apps.worker.tasks.billing_reconcile.*": {"queue": "strategy"},
+        # Phase 8 — the low-priority lane. Bulk multi-site actions and the
+        # scheduled portfolio sweeps run here so they can never sit in front of
+        # work a human is waiting on (AGENCY_MODE_BUILD_PLAN.md §11).
+        # Individual dispatches override the queue per call (`queue="bulk"`),
+        # which is how a SWEEP's crawl lands in the bulk lane while the same
+        # task dispatched by a click stays in `crawl`.
+        "apps.worker.tasks.bulk.*": {"queue": "bulk"},
     },
 )
 

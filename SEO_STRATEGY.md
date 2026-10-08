@@ -154,7 +154,7 @@ sudo cp deploy/nginx-opsyra.conf /etc/nginx/sites-available/opsyra.in
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-> ⚠️ **The nginx change is not optional.** Certbot rewrote the live config to add the 443 block; re-apply the new `location` rules inside the **HTTPS** server block, not just the HTTP one, or the changes only take effect on port 80.
+> ⚠️ **`deploy/nginx-opsyra.conf` is now the complete post-Certbot file** (port 80, www redirect and the HTTPS site). Copy it over the live file as-is. Do not hand-merge `location` rules into a Certbot-generated block: that drift is what left `www.opsyra.in` serving a duplicate site.
 
 ### Verify after deploy
 
@@ -179,6 +179,34 @@ curl -s -o /dev/null -w "%{http_code}\n" https://opsyra.in/nonexistent-12345
 2. Use **URL Inspection → Request Indexing** on `/`, `/about`, `/blog` and each article. This is the fastest path to initial indexation.
 3. Watch Coverage for the pages that were previously canonicalised away — they should move from "Duplicate, Google chose different canonical" to "Indexed".
 4. Set up Bing Webmaster Tools too. Bing's index feeds ChatGPT and Copilot, and it is routinely neglected.
+
+---
+
+## Indexing diagnosis — 8 October 2026
+
+Search Console reported 7 URLs as **"Discovered – currently not indexed"**, all
+with last crawl `1970-01-01` (Google has never fetched them): `/pricing`,
+`/contact`, `/opsyra-vs-profound`, `/profound-alternatives`,
+`/blog/best-aeo-tools`, `/authors/nikhil-mishra`, `/authors/sananda-roy`.
+
+The pages themselves were fine: HTTP 200, self-canonical, `index,follow`, 5–22k
+characters of prerendered text, ~200 ms TTFB. What was wrong was how the site
+pointed at them:
+
+| Defect | Effect | Fix |
+|---|---|---|
+| Footer linked `/blog/profound-alternatives` (a 404) from **every page** after the 25 Sep move to the root | A sitewide broken link, the first thing a crawler hits on each page | Footers corrected; nginx 301s the old URL |
+| `/opsyra-vs-profound` and `/profound-alternatives` had **zero** internal links | Known to Google only via the sitemap, the weakest priority signal | Footer links, a "keep exploring" block on every solution page, contextual links from the two Profound write-ups |
+| `https://www.opsyra.in` served the whole site with 200 | A second copy of every URL competing for the same crawl budget | 301 to the apex |
+| `/pricing/` and `/pricing/index.html` returned 200 | Two more copies of every page | 301 to the clean URL |
+| Nothing checked links at build time | The 404 shipped silently | `prerender.mjs` now **fails the build** on any broken internal link or orphan route |
+
+`/pricing` and `/contact` have been "discovered" since July, when the site was a
+SPA returning one homepage-canonical shell for every URL. Google rates a new,
+unlinked domain on what it has seen, and it saw duplicates. That reputation
+recovers only through re-crawling clean pages and through external links.
+**The code fixes remove the blockers. They do not force a crawl.** Requesting
+indexing in Search Console and the Phase 2 off-page work are what do that.
 
 ---
 
