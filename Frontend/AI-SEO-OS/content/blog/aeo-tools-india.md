@@ -84,6 +84,8 @@ The most established international platform. Deep crawler analytics, wide engine
 
 **Price:** $99 starter, $399 growth.
 
+The full head to head is in [OPSYRA vs Profound](/opsyra-vs-profound), and the other options are compared in [Profound alternatives](/profound-alternatives).
+
 ### 4. Peec AI
 
 **Best for:** in-house marketing teams wanting a straightforward dashboard.

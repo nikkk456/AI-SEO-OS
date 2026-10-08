@@ -85,6 +85,8 @@ for (const marker of ['<!--app-head-->', '<!--app-html-->']) {
 let rendered = 0;
 const failures = [];
 const warnings = [];
+/** path → rendered body, kept for the internal-link check in 3d. */
+const bodies = new Map();
 
 /**
  * Cheap guards against the regressions that are invisible until traffic drops:
@@ -115,6 +117,7 @@ for (const meta of seoRoutes) {
     const outDir = meta.path === '/' ? dist : join(dist, meta.path);
     mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, 'index.html'), html, 'utf-8');
+    bodies.set(meta.path, body);
 
     const textLength = body.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().length;
     const notes = lint(meta, textLength);
@@ -170,6 +173,59 @@ for (const meta of seoRoutes) {
     .replace('<!--app-html-->', '');
   writeFileSync(join(dist, 'app.html'), html, 'utf-8');
   console.log('[prerender] app.html written (noindex shell for app routes)');
+}
+
+/* ── 3d. Internal link check ─────────────────────────────────────────────── */
+/**
+ * Fails the build on two defects that Search Console only reports weeks later:
+ *
+ *   broken  — an internal href with no page behind it. The footer linked
+ *             /blog/profound-alternatives for a fortnight after the page moved
+ *             to the root: a 404 on every page of the site.
+ *   orphan  — a public route that no other page links to. Both comparison
+ *             pages were orphans; Google found them only through the sitemap
+ *             and left them "Discovered – currently not indexed", never crawled.
+ *
+ * APP_ROUTES must match the app-route location in deploy/nginx-opsyra.conf.
+ */
+{
+  const APP_ROUTES = /^\/(dashboard|auth|agency|admin|invite|gsc)(\/|$)/;
+  const routePaths = new Set(seoRoutes.map(r => r.path));
+  const inbound = new Map(seoRoutes.map(r => [r.path, new Set()]));
+  const broken = [];
+
+  const normalise = (href) => {
+    let p = href.replace(/^https?:\/\/(www\.)?opsyra\.in/i, '');
+    if (!p.startsWith('/') || p.startsWith('//')) return null;   // external
+    p = p.split(/[?#]/)[0] || '/';
+    return p.length > 1 ? p.replace(/\/+$/, '') : p;
+  };
+
+  for (const [from, body] of bodies) {
+    for (const [, href] of body.matchAll(/href="([^"]+)"/g)) {
+      const to = normalise(href);
+      if (to === null) continue;
+      if (routePaths.has(to)) {
+        if (to !== from) inbound.get(to).add(from);
+      } else if (!APP_ROUTES.test(to) && !existsSync(join(dist, to))) {
+        broken.push(`${from} → ${href}`);
+      }
+    }
+  }
+
+  const orphans = [...inbound]
+    .filter(([path, sources]) => path !== '/' && sources.size === 0)
+    .filter(([path]) => !seoRoutes.find(r => r.path === path).noindex)
+    .map(([path]) => path);
+
+  for (const b of broken) failures.push({ path: b, err: 'broken internal link' });
+  for (const o of orphans) failures.push({ path: o, err: 'orphan: no page links here' });
+
+  console.log(
+    `[prerender] internal links — ${broken.length} broken, ${orphans.length} orphan route(s)`,
+  );
+  for (const b of broken) console.error(`[prerender]   BROKEN ${b}`);
+  for (const o of orphans) console.error(`[prerender]   ORPHAN ${o}`);
 }
 
 /* ── 4. sitemap.xml ──────────────────────────────────────────────────────── */

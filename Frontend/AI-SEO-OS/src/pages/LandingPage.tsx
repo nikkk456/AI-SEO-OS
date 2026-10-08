@@ -1206,7 +1206,8 @@ function Footer() {
               {[
                 { label: 'Blog',                  path: '/blog' },
                 { label: 'Best AEO Tools',        path: '/blog/best-aeo-tools' },
-                { label: 'Profound Alternatives', path: '/blog/profound-alternatives' },
+                { label: 'Profound Alternatives', path: '/profound-alternatives' },
+                { label: 'OPSYRA vs Profound',    path: '/opsyra-vs-profound' },
                 { label: 'AEO Tools in India',   path: '/blog/aeo-tools-india' },
                 { label: 'What is AEO?',          path: '/blog/what-is-answer-engine-optimization' },
               ].map(l => (

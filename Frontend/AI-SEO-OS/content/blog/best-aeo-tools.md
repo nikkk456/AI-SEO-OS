@@ -85,6 +85,8 @@ The most established name in this space and the one you will see in most roundup
 
 **Price:** $99 starter, $399 growth, enterprise on request.
 
+For a side by side on scope, pricing and where each one wins, see [OPSYRA vs Profound](/opsyra-vs-profound). If Profound is the tool you are moving away from, [the Profound alternatives guide](/profound-alternatives) is organised by why people switch.
+
 ### 3. Peec AI
 
 **Best for:** in-house marketing teams who want a clean dashboard.

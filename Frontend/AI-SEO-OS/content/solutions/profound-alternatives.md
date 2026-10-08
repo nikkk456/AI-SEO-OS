@@ -31,7 +31,7 @@ It **scores every page** out of 100 across eleven things that decide whether an 
 
 It **finds the topics you are missing**, sorting your market into four groups including the most valuable one: topics where AI has no good source yet. It **shows which websites get quoted instead of you**, which is usually review sites and forums rather than the competitors you expected. It **turns that into a twelve week plan** with real search data, and it **writes the articles** using your actual features and tone. Then it **checks whether it worked**, weekly.
 
-Against Profound specifically: comparable citation measurement, plus the page level detail and the content workflow Profound leaves to you. Agency client workspaces come on a standard plan.
+Against Profound specifically: comparable citation measurement, plus the page level detail and the content workflow Profound leaves to you. Agency client workspaces come on a standard plan. The full breakdown is in [OPSYRA vs Profound](/opsyra-vs-profound).
 
 **Where Profound still wins:** crawler analytics depth, SOC 2 and SSO, and brand maturity. If procurement requires certifications, that is a real difference and we will not talk you out of it.
 

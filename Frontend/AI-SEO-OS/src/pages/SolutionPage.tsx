@@ -18,7 +18,7 @@ import { Link, useParams } from 'react-router-dom';
 import { shellTheme as T } from '../components/shell';
 import { SHARED_CSS, PageNav, PageFooter } from './_shared';
 import { Seo } from '../components/Seo';
-import { getSolution } from '../lib/solutions';
+import { getSolution, solutions } from '../lib/solutions';
 import { seoFor } from '../lib/seoRoutes';
 
 const SOLUTION_CSS = `
@@ -91,6 +91,8 @@ export default function SolutionPage({ slug: fixedSlug }: { slug?: string }) {
     );
   }
 
+  const related = solutions.filter(s => s.slug !== page.slug);
+
   return (
     <div style={{ background: T.bg, color: T.textPrimary, minHeight: '100vh', fontFamily: "'Space Grotesk', system-ui, sans-serif" }}>
       <style>{SHARED_CSS}{SOLUTION_CSS}</style>
@@ -159,6 +161,34 @@ export default function SolutionPage({ slug: fixedSlug }: { slug?: string }) {
             </Link>
           </aside>
         </section>
+
+        {/* ── Related ──────────────────────────────────────────────
+            Every landing page links to every other one. Without this the
+            comparison pages were reachable only from a footer link that
+            pointed at the wrong URL, so Google discovered them through the
+            sitemap alone and never prioritised a crawl. */}
+        {related.length > 0 && (
+          <section style={{ padding: '20px 40px 80px', maxWidth: 1160, margin: '0 auto' }}>
+            <div style={{ fontFamily: 'monospace', fontSize: 11, color: T.green, letterSpacing: '2px', marginBottom: 20 }}>
+              // KEEP EXPLORING
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))', gap: 20 }}>
+              {related.map(r => (
+                <Link key={r.slug} to={`/${r.slug}`} className="pg-alt-card" style={{ display: 'block', textDecoration: 'none' }}>
+                  <div style={{ fontFamily: 'monospace', fontSize: 10, color: T.green, letterSpacing: '1.4px', marginBottom: 10 }}>
+                    {r.eyebrow.replace(/^\/\/\s*/, '')}
+                  </div>
+                  <h3 style={{ fontSize: 17, fontWeight: 700, lineHeight: 1.35, margin: '0 0 9px', color: 'var(--shell-text-strong)', letterSpacing: '-.4px' }}>
+                    {r.title}
+                  </h3>
+                  <p style={{ fontSize: 13.5, lineHeight: 1.7, color: T.textSecondary, margin: 0 }}>
+                    {r.description}
+                  </p>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
       </main>
 
       <PageFooter />

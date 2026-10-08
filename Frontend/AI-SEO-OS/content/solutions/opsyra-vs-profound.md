@@ -47,6 +47,8 @@ Worth saying plainly, because a comparison that only flatters us is not worth re
 
 **Maturity.** More customers, more reviews, more presence in industry roundups. If an easy internal sell matters to you, that is a real advantage.
 
+If you are weighing more than these two, [Profound alternatives](/profound-alternatives) compares the rest of the category.
+
 ## Where OPSYRA is the better choice
 
 **It closes the loop.** For most teams the bottleneck is not knowing that AI ignores them. It is the distance between a dashboard and a published page. OPSYRA covers that distance.
