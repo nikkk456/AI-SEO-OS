@@ -1,11 +1,11 @@
 ---
 title: AI Visibility Tracker
 seoTitle: AI Visibility Tracker | OPSYRA
-description: Track whether ChatGPT and Perplexity actually quote your website. See who gets cited instead of you, and what to do about it.
+description: Track whether ChatGPT, Gemini and Perplexity actually quote your website. See who gets cited instead of you, and what to do about it.
 slug: ai-visibility-tracker
-eyebrow: // AI VISIBILITY
+eyebrow: AI visibility
 lede: OPSYRA is an AI visibility tracker that asks real buyer questions to live AI engines every week and records whether your website was quoted, where it appeared, and which websites were quoted instead of you. Every number comes from an actual answer an engine gave, not an estimate. It then tells you what to change and writes the content to close the gap.
-dateModified: 2026-10-01
+dateModified: 2026-10-09
 keywords: AI visibility tracker, track ChatGPT citations, AI search visibility, monitor AI mentions, share of voice AI, perplexity citation tracking
 ---
 
@@ -73,7 +73,7 @@ It takes thirty seconds to check and [here is the test](/blog/javascript-sites-i
 
 Create an account, add your website, and OPSYRA runs your first visibility check alongside a full page by page audit. You will see how often you are quoted, your share against competitors, and the list of websites quoted instead of you.
 
-Paid plans start at ₹1,499 a month with GST included. See [pricing](/pricing), or read [how the measurement works](/blog/how-to-check-if-ai-cites-your-site) if you would rather try it by hand first.
+Paid plans start at ₹1,499 a month, plus GST. See [pricing](/pricing), or read [how the measurement works](/blog/how-to-check-if-ai-cites-your-site) if you would rather try it by hand first.
 
 ## Frequently asked questions
 

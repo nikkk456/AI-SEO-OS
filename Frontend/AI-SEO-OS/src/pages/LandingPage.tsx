@@ -1,1244 +1,1106 @@
 /**
- * LandingPage — fully animated marketing home for OPSYRA.
+ * LandingPage: the OPSYRA homepage.
  *
- * Design language: "AI command center". Aurora gradient field + engineering
- * grid, glassmorphism panels, scroll-triggered reveals, count-up metrics,
- * live agent console, animated pipeline, spotlight cards, conic-border CTA.
+ * Written for a visitor who has never heard the word "AEO": what OPSYRA does,
+ * what it costs, why it is the strongest choice in its category, and how it
+ * compares on price, in plain English.
  *
- * Theming: every color routes through CSS variables that flip with the
- * `data-theme` attribute on <html> (see ThemeContext + shell/theme.ts), so
- * dark AND light mode are first-class. Animations are transform/opacity
- * only and respect prefers-reduced-motion.
+ * Visual rules for this page: light and minimal, two colours only (ink and the
+ * brand green, plus white), no gradients, hairline borders, one typeface.
+ * The page is always light: its tokens are scoped to .hp instead of following
+ * the global data-theme, the same way most marketing sites sit apart from the
+ * app's dark mode.
+ *
+ * Copy rules shared with the rest of the public site: capability first and
+ * price as support, OPSYRA named in the opening paragraph, no em dashes, no
+ * jargon. Competitor facts match content/blog/best-aeo-tools.md, and every
+ * OPSYRA price is read from lib/plans.ts (exclusive of GST, as checkout is).
+ *
+ * Rendering notes:
+ *  - The page is prerendered (entry-ssg) and then mounted fresh, not hydrated.
+ *    So nothing here hides content until JavaScript runs: scroll reveals are
+ *    CSS scroll-driven animations (browsers without support just show the
+ *    content), and the few scripted animations start from their finished state.
+ *  - The FAQ renders HOME_FAQS, the same array seoRoutes emits as FAQPage JSON-LD.
  */
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ThemeToggle } from '../components/shell';
-import { BrandLogo } from '../components/BrandLogo';
-import { BrandWordmark } from '../components/BrandWordmark';
-import { Reveal, CountUp, useInView, REVEAL_CSS } from '../lib/anim';
+import { ArrowRight, ArrowUpRight, Building2, Check, Globe, Plus, X } from 'lucide-react';
 import { Seo } from '../components/Seo';
+import { SiteNav } from '../components/SiteNav';
+import { SiteFooter } from '../components/SiteFooter';
+import { SITE_FONTS_IMPORT, FONT_SANS } from '../components/siteFonts';
+import { HeroDemo } from './home/HeroDemo';
+import { HOME_FAQS } from '../lib/homeFaqs';
+import { PLAN_TIERS } from '../lib/plans';
+import { FREE_COPY, PLAN_COPY } from '../lib/planCopy';
+
+/* ────────────────────────────────────────────────────────────────────────
+   Data
+   ──────────────────────────────────────────────────────────────────────── */
+const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+const tier = (id: string) => PLAN_TIERS.find(t => t.id === id) ?? PLAN_TIERS[0];
+const AUDIT = tier('audit');
+const STARTER = tier('starter');
+const GROWTH = tier('pro');
+
+/** CSS custom properties in an inline style. */
+const cssVars = (vars: Record<string, string | number>) => vars as CSSProperties;
+
+const ASSISTANTS = ['ChatGPT', 'Gemini', 'Perplexity', 'Google AI Overviews', 'Microsoft Copilot'];
+
+const ASKS = [
+  'Which CRM is best for a small team?',
+  'Which accounting software handles GST?',
+  'Top digital marketing agencies in Bengaluru',
+  'Best skincare for oily skin under ₹1,000?',
+];
+
+const STEPS = [
+  {
+    title: 'Add your website',
+    text: 'Type your website address. OPSYRA reads every page the way an AI assistant does and works out the questions your buyers ask.',
+  },
+  {
+    title: 'We ask the AI for you',
+    text: 'Every week, up to 18 real buyer questions go to ChatGPT, Gemini and Perplexity. We record who gets recommended, with your brand name left out so a mention really counts.',
+  },
+  {
+    title: 'You get fixes and new content',
+    text: 'Plain-English fixes for every page, the articles you are missing written for you, and a weekly check that shows what changed.',
+  },
+];
+
+type Mark = 'yes' | 'part' | 'no';
+type Cell = Mark | { mark: Mark; note: string } | string;
+const TOOLS = ['OPSYRA', 'Profound', 'Peec AI', 'Scrunch AI', 'AthenaHQ', 'Otterly.AI'];
+const COMPARE_ROWS: { label: string; cells: Cell[] }[] = [
+  { label: 'Checks if AI mentions you', cells: ['yes', 'yes', 'yes', 'yes', 'yes', 'yes'] },
+  { label: 'Scores every page on your site', cells: [{ mark: 'yes', note: '11 checks' }, 'part', 'no', 'yes', 'part', 'no'] },
+  { label: 'Tells you what to write next', cells: [{ mark: 'yes', note: '12-week plan' }, 'no', 'no', 'no', 'no', 'no'] },
+  { label: 'Writes the content for you', cells: ['yes', 'yes', 'no', 'no', 'yes', 'no'] },
+  { label: 'Agency client workspaces', cells: [{ mark: 'yes', note: 'Standard plans' }, 'Enterprise only', 'part', 'Enterprise only', 'no', 'Enterprise only'] },
+  { label: 'Pay in rupees, by UPI', cells: ['yes', 'no', 'no', 'no', 'no', 'no'] },
+  { label: 'Starting price', cells: [`${inr(AUDIT.monthly)}/mo`, '$99/mo, ChatGPT only', '$95/mo', '$250/mo', 'Free, then $295/mo', '$29/mo'] },
+];
+
+/** Dollar list prices of the plans that do comparable work, at about ₹88 to the dollar. */
+const USD_INR = 88;
+const PRICE_BARS = [
+  { tool: 'Profound', plan: '3 AI assistants', usd: 399 },
+  { tool: 'AthenaHQ', plan: 'First paid plan', usd: 295 },
+  { tool: 'Scrunch AI', plan: 'Base plan', usd: 250 },
+];
+const PRICE_MAX = PRICE_BARS[0].usd * USD_INR;
+const roundK = (n: number) => `₹${(Math.round(n / 1000) * 1000).toLocaleString('en-IN')}`;
+const NUMBER_WORDS: Record<number, string> = { 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'six' };
+
+// Plan descriptions come from lib/planCopy, shared with /pricing and the signup picker.
+const copyFor = (id: string) => PLAN_COPY[id as keyof typeof PLAN_COPY];
+const PLANS = [
+  {
+    name: 'Free', for: FREE_COPY.for, price: '₹0', per: '', sub: 'No card needed',
+    ticks: FREE_COPY.ticks, cta: 'Start free', to: '/auth?plan=free', pick: false,
+  },
+  {
+    // Audit renews monthly until cancelled (Razorpay subscription), so never "one-time".
+    name: AUDIT.name, for: copyFor('audit')?.for ?? AUDIT.tagline, price: inr(AUDIT.monthly), per: '/month', sub: 'Billed monthly, cancel any time',
+    ticks: copyFor('audit')?.ticks ?? AUDIT.bullets, cta: 'Get the audit', to: '/auth?plan=audit&billing=monthly', pick: false,
+  },
+  {
+    name: STARTER.name, for: copyFor('starter')?.for ?? STARTER.tagline, price: inr(STARTER.monthly), per: '/month', sub: `or ${inr(STARTER.annual)}/month, billed yearly`,
+    ticks: copyFor('starter')?.ticks ?? STARTER.bullets, cta: 'Choose Starter', to: '/auth?plan=starter&billing=monthly', pick: false,
+  },
+  {
+    name: GROWTH.name, for: copyFor('pro')?.for ?? GROWTH.tagline, price: inr(GROWTH.monthly), per: '/month', sub: `or ${inr(GROWTH.annual)}/month, billed yearly`,
+    ticks: copyFor('pro')?.ticks ?? GROWTH.bullets, cta: 'Choose Growth', to: '/auth?plan=pro&billing=monthly', pick: true,
+  },
+];
+
+const AUDIENCES = [
+  { title: 'Founders and owners', text: 'Find out whether AI recommends you, and get a short list of what to do next.' },
+  { title: 'Marketing teams', text: 'Treat AI answers like a channel. Track mentions every week and show the progress.' },
+  { title: 'Agencies', text: 'Run AI visibility for every client from one place, with your logo on every report.' },
+  { title: 'Content writers', text: 'Know what to write and in what order, with real search numbers behind every piece.' },
+];
 
 /* ────────────────────────────────────────────────────────────────────────
    Stylesheet
    ──────────────────────────────────────────────────────────────────────── */
 const CSS = `
-  @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+  ${SITE_FONTS_IMPORT}
 
+  .hp {
+    --bg: #f7f7f5;
+    --card: #ffffff;
+    --soft: #f0f1ee;
+    --line: #e4e5e1;
+    --line-2: #d3d5d0;
+    --ink: #0d0f0e;
+    --ink-2: #3f4542;
+    --ink-3: #6b716e;
+    --ink-4: #a1a6a3;
+    --green: #15803d;
+    --green-tint: rgba(21,128,61,.07);
+    --green-line: rgba(21,128,61,.4);
+    background: var(--bg); color: var(--ink-2);
+    font-family: ${FONT_SANS}; font-size: 16px; line-height: 1.6;
+    min-height: 100vh; overflow-x: clip; -webkit-font-smoothing: antialiased;
+  }
   html { scroll-behavior: smooth; }
+  .hp ::selection { background: rgba(21,128,61,.18); }
+  .hp a:focus-visible, .hp button:focus-visible, .hp summary:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; border-radius: 8px; }
+  .hp-sr { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .hp-wrap { max-width: 1200px; margin: 0 auto; padding: 0 24px; }
 
-  /* ── Theme tokens ────────────────────────────────────────────────── */
-  :root {
-    --lx-bg:            #050608;
-    --lx-bg-alt:        #08090c;
-    --lx-grid:          rgba(255,255,255,.035);
-    --lx-grid-strong:   rgba(255,255,255,.06);
-    --lx-glow-a:        rgba(0,217,126,.17);
-    --lx-glow-b:        rgba(34,211,238,.11);
-    --lx-glow-c:        rgba(167,139,250,.13);
-    --lx-card-bg:       rgba(255,255,255,.025);
-    --lx-card-border:   rgba(255,255,255,.08);
-    --lx-card-border-h: rgba(0,217,126,.45);
-    --lx-card-shadow:   0 24px 60px rgba(0,0,0,.45);
-    --lx-glass:         rgba(10,12,15,.62);
-    --lx-nav-bg:        rgba(8,9,12,.55);
-    --lx-nav-bg-solid:  rgba(8,9,12,.82);
-    --lx-spot:          rgba(0,217,126,.09);
-    --lx-chip-bg:       rgba(255,255,255,.04);
-    --lx-grad:          linear-gradient(100deg, #00d97e 0%, #22d3ee 50%, #a78bfa 100%);
-    --lx-term-bg:       rgba(7,9,11,.88);
-    --lx-term-border:   rgba(255,255,255,.09);
-    --lx-term-chrome:   rgba(255,255,255,.03);
-    --lx-term-dim:      rgba(255,255,255,.28);
-    --lx-term-text:     rgba(255,255,255,.72);
-    --lx-green-tint:    rgba(0,217,126,.08);
-    --lx-green-border:  rgba(0,217,126,.25);
-    --lx-btn-glow:      0 0 0 1px rgba(0,217,126,.4), 0 8px 32px rgba(0,217,126,.35);
-    --lx-btn-glow-h:    0 0 0 1px rgba(0,217,126,.6), 0 12px 48px rgba(0,217,126,.5);
-    --lx-float-shadow:  0 20px 50px rgba(0,0,0,.55);
-    --lx-noise-op:      .5;
+  /* ── Sections ──────────────────────────────────────────────────── */
+  .hp-sec { padding: 112px 0; scroll-margin-top: 72px; }
+  .hp-sec.is-white { background: var(--card); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .hp-head { max-width: 700px; margin-bottom: 56px; }
+  .hp-head.is-center { margin-left: auto; margin-right: auto; text-align: center; }
+  .hp-label {
+    display: inline-flex; align-items: center; gap: 9px; margin: 0 0 18px;
+    font-size: 12.5px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3);
   }
-  :root[data-theme="light"] {
-    --lx-bg:            #f7f9fc;
-    --lx-bg-alt:        #eef2f8;
-    --lx-grid:          rgba(15,23,42,.05);
-    --lx-grid-strong:   rgba(15,23,42,.08);
-    --lx-glow-a:        rgba(16,185,129,.16);
-    --lx-glow-b:        rgba(14,165,233,.12);
-    --lx-glow-c:        rgba(139,92,246,.10);
-    --lx-card-bg:       rgba(255,255,255,.8);
-    --lx-card-border:   rgba(15,23,42,.09);
-    --lx-card-border-h: rgba(21,128,61,.5);
-    --lx-card-shadow:   0 16px 44px rgba(15,23,42,.08);
-    --lx-glass:         rgba(255,255,255,.7);
-    --lx-nav-bg:        rgba(255,255,255,.55);
-    --lx-nav-bg-solid:  rgba(255,255,255,.85);
-    --lx-spot:          rgba(16,185,129,.08);
-    --lx-chip-bg:       rgba(15,23,42,.04);
-    --lx-grad:          linear-gradient(100deg, #059669 0%, #0891b2 50%, #7c3aed 100%);
-    --lx-term-bg:       rgba(255,255,255,.92);
-    --lx-term-border:   rgba(15,23,42,.1);
-    --lx-term-chrome:   rgba(15,23,42,.03);
-    --lx-term-dim:      rgba(15,23,42,.38);
-    --lx-term-text:     rgba(15,23,42,.78);
-    --lx-green-tint:    rgba(21,128,61,.07);
-    --lx-green-border:  rgba(21,128,61,.3);
-    --lx-btn-glow:      0 0 0 1px rgba(21,128,61,.35), 0 8px 28px rgba(21,128,61,.3);
-    --lx-btn-glow-h:    0 0 0 1px rgba(21,128,61,.55), 0 12px 40px rgba(21,128,61,.4);
-    --lx-float-shadow:  0 20px 50px rgba(15,23,42,.14);
-    --lx-noise-op:      .25;
+  .hp-label::before { content: ''; width: 7px; height: 7px; border-radius: 2px; background: var(--green); }
+  .hp-h2 {
+    margin: 0 0 16px; color: var(--ink); text-wrap: balance;
+    font-size: clamp(29px, 3.1vw, 40px); font-weight: 600; line-height: 1.14; letter-spacing: -.028em;
   }
-  :root[data-theme="light"] .lx-btn-primary { color: #fff; }
+  .hp-p { margin: 0; font-size: 17px; line-height: 1.65; color: var(--ink-2); text-wrap: pretty; }
 
-  .lx-root {
-    background: var(--lx-bg);
-    color: var(--shell-text-primary);
-    font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-    overflow-x: hidden;
-    min-height: 100vh;
+  /* ── Buttons ───────────────────────────────────────────────────── */
+  .hp-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    height: 48px; padding: 0 20px; border-radius: 10px; border: 1px solid transparent; cursor: pointer;
+    font-family: inherit; font-size: 15.5px; font-weight: 600; text-decoration: none; white-space: nowrap;
+    transition: background .15s, border-color .15s, color .15s;
   }
-  .lx-mono { font-family: 'JetBrains Mono', 'Courier New', monospace; }
+  .hp-btn svg { transition: transform .15s; }
+  .hp-btn:hover svg { transform: translateX(2px); }
+  .hp-btn-dark { background: var(--ink); color: #fff; }
+  .hp-btn-dark:hover { background: #262a28; }
+  .hp-btn-line { background: var(--card); color: var(--ink); border-color: var(--line-2); }
+  .hp-btn-line:hover { border-color: var(--ink); }
+  .hp-link { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 4px; }
+  .hp-link:hover { text-decoration-color: var(--ink); }
 
-  ${REVEAL_CSS}
+  /* ── Hero ──────────────────────────────────────────────────────── */
+  .hp-hero { padding: 84px 0 104px; text-align: center; }
+  .hp-pill {
+    display: inline-flex; align-items: center; gap: 9px; margin-bottom: 28px; padding: 7px 14px;
+    border-radius: 999px; background: var(--card); border: 1px solid var(--line);
+    font-size: 14px; font-weight: 500; color: var(--ink-2); text-decoration: none; transition: border-color .15s;
+  }
+  .hp-pill:hover { border-color: var(--line-2); color: var(--ink); }
+  .hp-pill-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+  .hp-pill svg { color: var(--ink-3); }
+  .hp-h1 {
+    max-width: 780px; margin: 0 auto 20px; color: var(--ink); text-wrap: balance;
+    font-size: clamp(38px, 4.6vw, 58px); font-weight: 600; line-height: 1.07; letter-spacing: -.035em;
+  }
+  .hp-hero-sub { max-width: 640px; margin: 0 auto 34px; font-size: clamp(17px, 1.4vw, 19px); line-height: 1.6; color: var(--ink-2); text-wrap: balance; }
+  .hp-hero-sub strong { color: var(--ink); font-weight: 600; }
+  .hp-url {
+    display: flex; align-items: center; gap: 8px; max-width: 540px; margin: 0 auto; padding: 6px;
+    border-radius: 14px; background: var(--card); border: 1px solid var(--line-2);
+    box-shadow: 0 1px 2px rgba(13,15,14,.04); transition: border-color .15s, box-shadow .15s;
+  }
+  .hp-url:focus-within { border-color: var(--ink); box-shadow: 0 0 0 3px rgba(13,15,14,.08); }
+  .hp-url-ic { margin-left: 10px; color: var(--ink-4); flex-shrink: 0; }
+  .hp-url input { flex: 1; min-width: 0; height: 46px; border: 0; outline: 0; background: transparent; font: inherit; font-size: 16px; color: var(--ink); }
+  .hp-url input::placeholder { color: var(--ink-4); }
+  .hp-url .hp-btn { height: 46px; }
+  .hp-note { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 14px; margin: 18px 0 0; font-size: 14px; color: var(--ink-3); }
+  .hp-note i { width: 3px; height: 3px; border-radius: 50%; background: var(--ink-4); }
+  .hp-hero-demo { margin-top: 72px; }
 
-  /* ── Keyframes ───────────────────────────────────────────────────── */
-  @keyframes lx-rise      { from { opacity:0; transform: translateY(40px); filter: blur(8px); } to { opacity:1; transform:none; filter:blur(0); } }
-  @keyframes lx-fade      { from { opacity:0; } to { opacity:1; } }
-  @keyframes lx-drift-a   { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(70px,-50px) scale(1.18); } }
-  @keyframes lx-drift-b   { 0%,100% { transform: translate(0,0) scale(1.1); } 50% { transform: translate(-60px,40px) scale(.95); } }
-  @keyframes lx-drift-c   { 0%,100% { transform: translate(0,0) scale(.95); } 50% { transform: translate(40px,60px) scale(1.12); } }
-  @keyframes lx-grad-move { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } }
-  @keyframes lx-float     { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-12px); } }
-  @keyframes lx-float-r   { 0%,100% { transform: translateY(-6px) rotate(-1deg); } 50% { transform: translateY(8px) rotate(1deg); } }
-  @keyframes lx-pulse     { 0%,100% { opacity:1; } 50% { opacity:.3; } }
-  @keyframes lx-ping      { 0% { transform: scale(1); opacity:.7; } 100% { transform: scale(2.6); opacity:0; } }
-  @keyframes lx-blink     { 0%,49% { opacity:1; } 50%,100% { opacity:0; } }
-  @keyframes lx-scroll    { to { transform: translateX(-50%); } }
-  @keyframes lx-spin      { to { transform: rotate(360deg); } }
-  @keyframes lx-orbit     { to { transform: rotate(360deg); } }
-  @keyframes lx-orbit-rev { to { transform: rotate(-360deg); } }
-  @keyframes lx-scanline  { 0% { top: 8%; opacity:0; } 12% { opacity:.8; } 88% { opacity:.8; } 100% { top: 92%; opacity:0; } }
-  @keyframes lx-beam      { 0% { left: -18%; } 100% { left: 118%; } }
-  @keyframes lx-beam-v    { 0% { top: -20%; } 100% { top: 120%; } }
-  @keyframes lx-ring-in   { from { stroke-dashoffset: 215; } }
-  @keyframes lx-shimmer   { 0% { transform: translateX(-150%) skewX(-18deg); } 100% { transform: translateX(280%) skewX(-18deg); } }
+  /* ── Assistants strip ──────────────────────────────────────────── */
+  .hp-strip { background: var(--card); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .hp-strip-in { display: flex; align-items: center; justify-content: space-between; gap: 18px 40px; flex-wrap: wrap; padding-top: 26px; padding-bottom: 26px; }
+  .hp-strip-label { font-size: 12.5px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3); }
+  .hp-strip ul { display: flex; flex-wrap: wrap; gap: 10px 36px; margin: 0; padding: 0; list-style: none; }
+  .hp-strip li { font-size: 17px; font-weight: 600; color: var(--ink-2); letter-spacing: -.01em; }
 
-  /* ── Background machinery ────────────────────────────────────────── */
-  .lx-orb { position:absolute; border-radius:50%; filter: blur(95px); pointer-events:none; will-change: transform; }
-  .lx-orb-a { background: var(--lx-glow-a); animation: lx-drift-a 16s ease-in-out infinite; }
-  .lx-orb-b { background: var(--lx-glow-b); animation: lx-drift-b 21s ease-in-out infinite; }
-  .lx-orb-c { background: var(--lx-glow-c); animation: lx-drift-c 26s ease-in-out infinite; }
+  /* ── Why it matters ────────────────────────────────────────────── */
+  .hp-why { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 72px; align-items: center; }
+  .hp-asks { display: flex; flex-wrap: wrap; gap: 8px; margin: 28px 0 0; padding: 0; list-style: none; }
+  .hp-asks li { padding: 8px 13px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); font-size: 14px; color: var(--ink-2); }
+  .hp-mini-stack { display: flex; flex-direction: column; gap: 16px; }
+  .hp-mini { padding: 22px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+  .hp-mini-top { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; font-size: 15px; font-weight: 600; color: var(--ink); }
+  .hp-tag { padding: 3px 9px; border-radius: 6px; border: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--ink-3); }
+  .hp-tag.is-ink { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .hp-serp { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .hp-serp li { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 8px; font-size: 13px; color: var(--ink-3); }
+  .hp-serp b { width: 14px; font-weight: 600; color: var(--ink-4); }
+  .hp-serp span { flex: 1; height: 7px; border-radius: 4px; background: var(--soft); }
+  .hp-serp li.is-you { background: var(--soft); color: var(--ink); font-weight: 600; }
+  .hp-serp li.is-you span { background: var(--line-2); }
+  .hp-ans-lines { display: flex; flex-direction: column; gap: 7px; margin-bottom: 14px; }
+  .hp-ans-lines i { display: block; height: 7px; border-radius: 4px; background: var(--soft); }
+  .hp-ans-src { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-3); }
+  .hp-ans-src span { padding: 3px 9px; border-radius: 6px; border: 1px solid var(--line); color: var(--ink-2); font-weight: 500; }
+  .hp-mini-cap { display: flex; align-items: center; gap: 8px; margin: 16px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 14px; color: var(--ink-2); }
+  .hp-mini-cap svg { color: var(--ink-3); flex-shrink: 0; }
 
-  .lx-gridbg {
-    position:absolute; inset:0; pointer-events:none;
-    background-image:
-      linear-gradient(var(--lx-grid) 1px, transparent 1px),
-      linear-gradient(90deg, var(--lx-grid) 1px, transparent 1px);
-    background-size: 56px 56px;
-    -webkit-mask-image: radial-gradient(ellipse 90% 80% at 50% 20%, #000 30%, transparent 75%);
-            mask-image: radial-gradient(ellipse 90% 80% at 50% 20%, #000 30%, transparent 75%);
-  }
+  /* ── How it works (dark band) ──────────────────────────────────── */
+  .hp-dark { background: #0d0f0e; color: #a7ada9; }
+  .hp-dark .hp-label { color: #8b918d; }
+  .hp-dark .hp-label::before { background: #00d97e; }
+  .hp-dark .hp-h2 { color: #f4f5f3; }
+  .hp-dark .hp-p { color: #a7ada9; }
+  .hp-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; border-top: 1px solid #222624; }
+  .hp-step { padding: 36px 32px 8px; border-left: 1px solid #222624; }
+  .hp-step:first-child { padding-left: 0; border-left: 0; }
+  .hp-step-n { display: block; margin-bottom: 22px; font-size: 44px; font-weight: 500; line-height: 1; letter-spacing: -.03em; color: #3d4340; font-variant-numeric: tabular-nums; }
+  .hp-step h3 { margin: 0 0 10px; font-size: 19px; font-weight: 600; letter-spacing: -.01em; color: #f4f5f3; }
+  .hp-step p { margin: 0; font-size: 15.5px; line-height: 1.65; color: #a7ada9; }
 
-  /* ── Scroll progress ─────────────────────────────────────────────── */
-  .lx-progress {
-    position: fixed; top:0; left:0; right:0; height:2px; z-index:300;
-    background: var(--lx-grad); transform-origin: 0 50%;
-  }
+  /* ── Features ──────────────────────────────────────────────────── */
+  .hp-feat { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 80px; align-items: center; padding: 72px 0; border-top: 1px solid var(--line); }
+  .hp-feat:last-child { padding-bottom: 0; }
+  .hp-feat.is-flip .hp-feat-copy { order: 2; }
+  .hp-feat-num { display: flex; align-items: baseline; gap: 12px; margin-bottom: 18px; font-size: 12.5px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3); }
+  .hp-feat-num span { font-size: 40px; font-weight: 500; letter-spacing: -.03em; line-height: 1; color: var(--line-2); }
+  .hp-feat h3 { margin: 0 0 14px; font-size: clamp(25px, 2.5vw, 32px); font-weight: 600; line-height: 1.15; letter-spacing: -.025em; color: var(--ink); text-wrap: balance; }
+  .hp-feat-copy > p { margin: 0 0 22px; max-width: 500px; font-size: 16.5px; line-height: 1.65; color: var(--ink-2); }
+  .hp-ticks { display: flex; flex-direction: column; gap: 11px; margin: 0; padding: 0; list-style: none; }
+  .hp-ticks li { display: flex; align-items: flex-start; gap: 11px; font-size: 15.5px; color: var(--ink); }
+  .hp-ticks svg { flex-shrink: 0; margin-top: 4px; color: var(--green); }
+  .hp-feat-copy > .hp-aside { margin: 24px 0 0; max-width: 500px; padding: 14px 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-size: 14.5px; color: var(--ink-2); }
+  .hp-aside a { margin-left: 4px; }
 
-  /* ── Nav ─────────────────────────────────────────────────────────── */
-  .lx-nav {
-    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
-    width: min(1180px, calc(100% - 28px));
-    display:flex; align-items:center; justify-content:space-between;
-    padding: 0 18px 0 20px; height: 58px; border-radius: 16px; z-index: 200;
-    background: var(--lx-nav-bg);
-    border: 1px solid var(--lx-card-border);
-    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-    transition: background .3s, box-shadow .3s, border-color .3s;
-    animation: lx-fade .8s ease both;
-  }
-  .lx-nav.scrolled { background: var(--lx-nav-bg-solid); box-shadow: 0 12px 40px rgba(0,0,0,.18); }
-  .lx-nav-btn {
-    background:none; border:none; color: var(--shell-text-muted); font-size:13.5px; font-weight:500;
-    cursor:pointer; padding: 7px 13px; font-family:inherit; border-radius:9px;
-    transition: color .18s, background .18s;
-    /* Now applied to <a> as well as <button>: nav items are real links so
-       crawlers can follow them off the homepage. */
-    text-decoration:none; display:inline-block; line-height:1.5; white-space:nowrap;
-  }
-  .lx-nav-btn:hover { color: var(--shell-text-strong); background: var(--lx-chip-bg); }
+  .hp-mock { overflow: hidden; border-radius: 16px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(13,15,14,.04), 0 24px 48px -36px rgba(13,15,14,.22); }
+  .hp-mock-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 20px; border-bottom: 1px solid var(--line); }
+  .hp-mock-head strong { font-size: 15px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hp-mock-head em { flex-shrink: 0; font-style: normal; font-size: 11.5px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-4); }
+  .hp-mock-body { padding: 20px; }
 
-  /* ── Buttons ─────────────────────────────────────────────────────── */
-  .lx-btn-primary {
-    position:relative; overflow:hidden;
-    background: var(--shell-green); color:#03130b; font-weight:700; border:none;
-    cursor:pointer; font-family:inherit; border-radius:12px;
-    box-shadow: var(--lx-btn-glow);
-    transition: transform .2s cubic-bezier(.16,1,.3,1), box-shadow .25s;
-  }
-  .lx-btn-primary:hover { transform: translateY(-2px); box-shadow: var(--lx-btn-glow-h); }
-  .lx-btn-primary:active { transform: translateY(0); }
-  .lx-btn-primary::after {
-    content:''; position:absolute; top:0; bottom:0; width:42%;
-    background: linear-gradient(90deg, transparent, rgba(255,255,255,.5), transparent);
-    transform: translateX(-150%) skewX(-18deg);
-  }
-  .lx-btn-primary:hover::after { animation: lx-shimmer .9s ease; }
+  .hp-vis-num { display: flex; align-items: baseline; gap: 8px; }
+  .hp-vis-num b { font-size: 44px; font-weight: 600; letter-spacing: -.04em; line-height: 1; color: var(--ink); }
+  .hp-vis-num span { font-size: 17px; color: var(--ink-3); }
+  .hp-vis-num small { margin-left: auto; padding: 4px 9px; border-radius: 6px; background: var(--green-tint); color: var(--green); font-size: 12.5px; font-weight: 600; }
+  .hp-vis-cap { margin: 6px 0 14px; font-size: 13.5px; color: var(--ink-3); }
+  .hp-chart { display: block; width: 100%; height: auto; margin-bottom: 8px; overflow: visible; }
+  .hp-chart-line { transition: stroke-dashoffset 1.6s cubic-bezier(.3,.7,.2,1); }
+  .is-off .hp-chart-line { stroke-dashoffset: 1; }
+  .hp-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) 54px; align-items: center; gap: 14px; padding: 11px 0; border-top: 1px solid var(--line); font-size: 14px; color: var(--ink); }
+  .hp-row > span:last-child { text-align: right; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .hp-bar { height: 6px; border-radius: 99px; background: var(--soft); overflow: hidden; }
+  .hp-bar i { display: block; height: 100%; width: var(--w); border-radius: 99px; background: var(--ink); transition: width 1.1s cubic-bezier(.3,.7,.2,1) var(--d, 0ms); }
+  .is-off .hp-bar i { width: 0; }
 
-  .lx-btn-ghost {
-    background: var(--lx-chip-bg); color: var(--shell-text-secondary); font-weight:600;
-    border: 1px solid var(--lx-card-border); cursor:pointer; font-family:inherit; border-radius:12px;
-    backdrop-filter: blur(8px);
-    transition: color .18s, border-color .18s, transform .2s, background .18s;
-  }
-  .lx-btn-ghost:hover { color: var(--shell-text-strong); border-color: var(--lx-card-border-h); transform: translateY(-2px); }
+  .hp-src { display: grid; grid-template-columns: 22px minmax(0, 1fr) minmax(0, .9fr) 26px; align-items: center; gap: 12px; padding: 10px 8px; border-radius: 10px; font-size: 14px; }
+  .hp-src + .hp-src { margin-top: 2px; }
+  .hp-src > b { font-size: 12.5px; font-weight: 600; color: var(--ink-4); }
+  .hp-src-name { min-width: 0; display: flex; align-items: center; gap: 8px; }
+  .hp-src-name strong { font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hp-src-name em { flex-shrink: 0; font-style: normal; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; padding: 2px 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--ink-3); }
+  .hp-src > span:last-child { text-align: right; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .hp-src.is-you { background: var(--green-tint); }
+  .hp-src.is-you strong, .hp-src.is-you > span:last-child { color: var(--green); }
+  .hp-src.is-you em { border-color: var(--green-line); color: var(--green); }
+  .hp-src.is-you .hp-bar i { background: var(--green); }
+  .hp-next { margin-top: 14px; padding: 13px 14px; border-radius: 10px; background: var(--soft); font-size: 14px; color: var(--ink-2); }
+  .hp-next b { color: var(--ink); font-weight: 600; }
 
-  /* ── Hero ────────────────────────────────────────────────────────── */
-  .lx-hero-word { display:inline-block; opacity:0; animation: lx-rise 1s cubic-bezier(.16,1,.3,1) forwards; }
-  .lx-grad-text {
-    background: var(--lx-grad); background-size: 200% auto;
-    -webkit-background-clip: text; background-clip: text;
-    color: transparent; -webkit-text-fill-color: transparent;
-    animation: lx-grad-move 7s linear infinite;
-  }
-  .lx-badge {
-    display:inline-flex; align-items:center; gap:9px;
-    background: var(--lx-green-tint); border:1px solid var(--lx-green-border);
-    border-radius: 999px; padding: 7px 16px;
-    font-size: 11px; font-weight:700; color: var(--shell-green); letter-spacing:1.6px;
-    animation: lx-rise .9s cubic-bezier(.16,1,.3,1) both;
-  }
-  .lx-badge-dot { position:relative; width:7px; height:7px; border-radius:50%; background: var(--shell-green); }
-  .lx-badge-dot::after {
-    content:''; position:absolute; inset:0; border-radius:50%;
-    background: var(--shell-green); animation: lx-ping 1.8s cubic-bezier(0,0,.2,1) infinite;
-  }
-  .lx-chip {
-    display:inline-flex; align-items:center; gap:7px;
-    padding: 6px 13px; border-radius:999px; font-size:12px; font-weight:600;
-    background: var(--lx-chip-bg); border:1px solid var(--lx-card-border);
-    color: var(--shell-text-muted); transition: border-color .2s, color .2s, transform .2s;
-  }
-  .lx-chip:hover { border-color: var(--lx-card-border-h); color: var(--shell-text-secondary); transform: translateY(-2px); }
+  .hp-score { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
+  .hp-score b { font-size: 44px; font-weight: 600; letter-spacing: -.04em; line-height: 1; color: var(--ink); }
+  .hp-score b small { font-size: 17px; font-weight: 500; letter-spacing: 0; color: var(--ink-3); }
+  .hp-score .hp-tag { margin-left: auto; }
+  .hp-score + .hp-bar { margin-bottom: 14px; }
+  .hp-check { display: flex; align-items: center; gap: 11px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14.5px; color: var(--ink); }
+  .hp-check span { width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+  .hp-check.is-ok span { background: var(--green); color: #fff; }
+  .hp-check.is-bad span { border: 1.5px solid var(--ink-4); color: var(--ink-3); }
+  .hp-fix { margin-top: 12px; padding: 14px; border-radius: 10px; background: var(--soft); }
+  .hp-fix-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; font-size: 12px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+  .hp-fix-top em { font-style: normal; letter-spacing: 0; text-transform: none; font-size: 13px; color: var(--green); }
+  .hp-fix p { margin: 0; font-size: 14.5px; line-height: 1.55; color: var(--ink); }
 
-  /* ── Console / terminal ──────────────────────────────────────────── */
-  .lx-console {
-    position:relative; border-radius: 18px; overflow:hidden;
-    background: var(--lx-term-bg); border: 1px solid var(--lx-term-border);
-    backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
-    box-shadow: var(--lx-card-shadow);
-  }
-  .lx-console::after {
-    content:''; position:absolute; left:0; right:0; height:60px; pointer-events:none;
-    background: linear-gradient(180deg, transparent, var(--lx-glow-a), transparent);
-    opacity:.5; animation: lx-scanline 7s ease-in-out infinite;
-  }
-  .lx-float-card {
-    position:absolute; border-radius:16px; padding: 14px 18px;
-    background: var(--lx-glass); border:1px solid var(--lx-card-border);
-    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-    box-shadow: var(--lx-float-shadow); z-index: 3;
-  }
-  .lx-ring-anim { animation: lx-ring-in 1.8s cubic-bezier(.16,1,.3,1) both .6s; }
+  .hp-plan-row { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .hp-plan-row:first-child { border-top: 0; padding-top: 0; }
+  .hp-plan-row > b { font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
+  .hp-plan-row strong { display: block; font-size: 14.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hp-plan-row small { font-size: 12.5px; color: var(--ink-3); }
+  .hp-state { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; border: 1px solid var(--line); color: var(--ink-3); }
+  .hp-state.is-done { border-color: transparent; background: var(--green-tint); color: var(--green); }
+  .hp-state.is-doing { border-color: var(--ink); color: var(--ink); }
+  .hp-voice { margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: var(--soft); font-size: 13.5px; color: var(--ink-2); }
 
-  .lx-orbit-field { position:absolute; inset:0; pointer-events:none; display:flex; align-items:center; justify-content:center; }
-  .lx-orbit-ring { position:absolute; border-radius:50%; border:1px dashed var(--lx-grid-strong); }
-  .lx-orbit-spin { position:absolute; inset:0; animation: lx-orbit linear infinite; }
-  .lx-orbit-node {
-    position:absolute; width:30px; height:30px; border-radius:10px;
-    background: var(--lx-glass); border:1px solid var(--lx-card-border);
-    display:flex; align-items:center; justify-content:center;
-    backdrop-filter: blur(8px); box-shadow: var(--lx-float-shadow);
-  }
+  /* ── Compare ───────────────────────────────────────────────────── */
+  .hp-cmp { overflow: hidden; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+  .hp-cmp-scroll { overflow-x: auto; }
+  .hp-table { width: 100%; min-width: 880px; border-collapse: collapse; }
+  .hp-table th, .hp-table td { padding: 16px 14px; text-align: center; vertical-align: middle; border-bottom: 1px solid var(--line); font-size: 14.5px; color: var(--ink-2); }
+  .hp-table thead th { padding-top: 20px; padding-bottom: 16px; font-size: 14.5px; font-weight: 600; color: var(--ink); }
+  .hp-table thead th:first-child, .hp-table tbody th { position: sticky; left: 0; z-index: 1; text-align: left; background: var(--card); }
+  .hp-table thead th:first-child { font-size: 12.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); font-weight: 600; }
+  .hp-table tbody th { min-width: 230px; font-weight: 500; color: var(--ink); }
+  .hp-table tr:last-child > * { border-bottom: 0; }
+  .hp-table .is-us { background: var(--green-tint); }
+  .hp-table thead .is-us { color: var(--green); }
+  .hp-yes { color: var(--green); display: inline-flex; }
+  .hp-no { color: var(--ink-4); display: inline-flex; }
+  .hp-part { font-size: 13.5px; color: var(--ink-3); }
+  .hp-cell-note { display: block; margin-top: 3px; font-size: 12px; font-weight: 600; color: var(--green); }
+  .hp-cell-text { font-size: 13.5px; color: var(--ink-3); }
+  .hp-table tbody tr:last-child .hp-cell-text { font-size: 14px; font-weight: 600; color: var(--ink); }
+  .hp-table tbody tr:last-child .is-us .hp-cell-text { color: var(--green); }
+  .hp-cmp-note { margin: 16px 0 0; font-size: 13.5px; color: var(--ink-3); }
 
-  /* ── Marquee ─────────────────────────────────────────────────────── */
-  .lx-marquee {
-    overflow:hidden; padding: 22px 0; border-top:1px solid var(--lx-card-border); border-bottom:1px solid var(--lx-card-border);
-    -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
-            mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
-  }
-  .lx-marquee-track { display:flex; gap: 56px; width:max-content; animation: lx-scroll 36s linear infinite; }
-  .lx-marquee:hover .lx-marquee-track { animation-play-state: paused; }
+  .hp-price { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 72px; align-items: start; margin-top: 96px; }
+  .hp-price h3 { margin: 0 0 20px; font-size: clamp(25px, 2.5vw, 32px); font-weight: 600; line-height: 1.15; letter-spacing: -.025em; color: var(--ink); text-wrap: balance; }
+  .hp-save { margin-bottom: 20px; padding: 20px 22px; border-radius: 14px; background: var(--bg); border: 1px solid var(--line); }
+  .hp-save b { display: block; font-size: 44px; font-weight: 600; letter-spacing: -.04em; line-height: 1.05; color: var(--green); }
+  .hp-save span { display: block; margin-top: 6px; font-size: 15px; color: var(--ink-2); }
+  .hp-price-copy > p { margin: 0 0 20px; font-size: 16.5px; line-height: 1.65; color: var(--ink-2); }
+  .hp-price-copy > .hp-honest { margin: 26px 0 0; padding-top: 20px; border-top: 1px solid var(--line); font-size: 14.5px; color: var(--ink-3); }
+  .hp-honest strong { color: var(--ink); font-weight: 600; }
+  .hp-bars { padding: 24px; border-radius: 16px; background: var(--bg); border: 1px solid var(--line); }
+  .hp-pb { margin-bottom: 20px; }
+  .hp-pb-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+  .hp-pb-name { font-size: 15px; font-weight: 600; color: var(--ink); }
+  .hp-pb-name small { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--ink-3); }
+  .hp-pb-price { font-size: 15px; font-weight: 600; color: var(--ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .hp-pb-price small { margin-left: 6px; font-size: 13px; font-weight: 400; color: var(--ink-3); }
+  .hp-pb .hp-bar { height: 10px; background: var(--card); border: 1px solid var(--line); }
+  .hp-pb .hp-bar i { background: var(--ink-4); }
+  .hp-pb.is-us { margin: 24px 0 0; padding-top: 20px; border-top: 1px solid var(--line); }
+  .hp-pb.is-us .hp-pb-name { color: var(--green); }
+  .hp-pb.is-us .hp-bar i { background: var(--green); }
+  .hp-pb-foot { margin: 18px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--ink-3); }
 
-  /* ── Cards / spotlight ───────────────────────────────────────────── */
-  .lx-card {
-    position:relative; border-radius:18px; padding: 28px;
-    background: var(--lx-card-bg); border: 1px solid var(--lx-card-border);
-    backdrop-filter: blur(10px); overflow:hidden;
-    transition: transform .35s cubic-bezier(.16,1,.3,1), border-color .3s, box-shadow .35s;
-  }
-  .lx-card:hover { transform: translateY(-5px); border-color: var(--lx-card-border-h); box-shadow: var(--lx-card-shadow); }
-  .lx-card::before {
-    content:''; position:absolute; inset:0; pointer-events:none; opacity:0; transition: opacity .35s;
-    background: radial-gradient(420px circle at var(--mx,50%) var(--my,50%), var(--lx-spot), transparent 42%);
-  }
-  .lx-card:hover::before { opacity:1; }
+  /* ── Pricing ───────────────────────────────────────────────────── */
+  .hp-plans { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
+  .hp-plan { position: relative; display: flex; flex-direction: column; padding: 26px 22px 22px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+  .hp-plan.is-pick { border: 1.5px solid var(--ink); }
+  .hp-plan-badge { position: absolute; top: -11px; left: 20px; padding: 3px 10px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 12px; font-weight: 600; }
+  .hp-plan-name { font-size: 18px; font-weight: 600; color: var(--ink); }
+  .hp-plan-for { margin: 2px 0 20px; min-height: 44px; font-size: 14px; line-height: 1.5; color: var(--ink-3); }
+  .hp-plan-price { font-size: 36px; font-weight: 600; line-height: 1; letter-spacing: -.035em; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .hp-plan-price small { margin-left: 4px; font-size: 13.5px; font-weight: 400; letter-spacing: 0; color: var(--ink-3); }
+  .hp-plan-sub { margin: 8px 0 20px; min-height: 20px; font-size: 13px; color: var(--ink-3); }
+  .hp-plan ul { flex: 1; display: flex; flex-direction: column; gap: 10px; margin: 0 0 24px; padding: 18px 0 0; list-style: none; border-top: 1px solid var(--line); }
+  .hp-plan li { display: flex; align-items: flex-start; gap: 9px; font-size: 14.5px; line-height: 1.45; color: var(--ink); }
+  .hp-plan li svg { flex-shrink: 0; margin-top: 3px; color: var(--green); }
+  .hp-plan .hp-btn { width: 100%; height: 44px; font-size: 15px; }
+  .hp-agency { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px 32px; margin-top: 14px; padding: 22px 24px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+  .hp-agency-l { display: flex; align-items: center; gap: 16px; }
+  .hp-agency-ic { width: 44px; height: 44px; border-radius: 11px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: var(--soft); color: var(--ink); }
+  .hp-agency strong { display: block; font-size: 16.5px; font-weight: 600; color: var(--ink); }
+  .hp-agency p { margin: 2px 0 0; font-size: 15px; color: var(--ink-2); max-width: 640px; }
+  .hp-price-note { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 18px; margin: 20px 0 0; font-size: 14px; color: var(--ink-3); }
 
-  /* ── Pipeline ────────────────────────────────────────────────────── */
-  .lx-pipe-line { position:relative; height:2px; background: var(--lx-grid-strong); overflow:hidden; border-radius:2px; }
-  .lx-pipe-line::before {
-    content:''; position:absolute; top:0; bottom:0; width:18%; border-radius:2px;
-    background: linear-gradient(90deg, transparent, var(--shell-green), transparent);
-    animation: lx-beam 2.8s linear infinite;
-  }
-  .lx-pipe-line-v { position:relative; width:2px; background: var(--lx-grid-strong); overflow:hidden; border-radius:2px; }
-  .lx-pipe-line-v::before {
-    content:''; position:absolute; left:0; right:0; height:22%; border-radius:2px;
-    background: linear-gradient(180deg, transparent, var(--shell-green), transparent);
-    animation: lx-beam-v 2.4s linear infinite;
-  }
+  /* ── Who it is for ─────────────────────────────────────────────── */
+  .hp-aud { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-radius: 16px; background: var(--card); border: 1px solid var(--line); overflow: hidden; }
+  .hp-aud li { padding: 26px 24px 28px; border-left: 1px solid var(--line); list-style: none; }
+  .hp-aud li:first-child { border-left: 0; }
+  .hp-aud b { display: block; margin-bottom: 18px; font-size: 13px; font-weight: 600; color: var(--ink-4); font-variant-numeric: tabular-nums; }
+  .hp-aud h3 { margin: 0 0 8px; font-size: 17px; font-weight: 600; color: var(--ink); }
+  .hp-aud p { margin: 0; font-size: 15px; line-height: 1.6; color: var(--ink-2); }
 
-  /* ── Score bars ──────────────────────────────────────────────────── */
-  .lx-bar { height:4px; border-radius:3px; background: var(--lx-grid-strong); overflow:hidden; }
-  .lx-bar-fill { height:100%; border-radius:3px; width:0; transition: width 1.3s cubic-bezier(.16,1,.3,1); transition-delay: var(--bar-delay, 0ms); }
-  .lx-in .lx-bar-fill { width: var(--bar-w); }
-
-  /* ── Timeline ────────────────────────────────────────────────────── */
-  .lx-tl-dot {
-    position:absolute; left:-5px; top:26px; width:11px; height:11px; border-radius:50%;
-    background: var(--lx-bg); border:2px solid var(--shell-green); z-index:1;
+  /* ── FAQ ───────────────────────────────────────────────────────── */
+  .hp-faq { max-width: 780px; margin: 0 auto; }
+  .hp-faq .hp-head { margin-bottom: 36px; }
+  .hp-faq-list { border-top: 1px solid var(--line); }
+  .hp-faq-item { border-bottom: 1px solid var(--line); }
+  .hp-faq-item summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 2px; cursor: pointer; }
+  .hp-faq-item summary::-webkit-details-marker { display: none; }
+  .hp-faq-q { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.4; color: var(--ink); }
+  .hp-faq-ic { flex-shrink: 0; color: var(--ink-3); transition: transform .25s ease, color .2s; }
+  .hp-faq-item summary:hover .hp-faq-ic { color: var(--ink); }
+  .hp-faq-item[open] .hp-faq-ic { transform: rotate(45deg); color: var(--ink); }
+  .hp-faq-a { margin: 0; padding: 0 44px 22px 2px; font-size: 16px; line-height: 1.7; color: var(--ink-2); }
+  @supports selector(::details-content) {
+    .hp-faq-list { interpolate-size: allow-keywords; }
+    .hp-faq-item::details-content { height: 0; overflow: clip; transition: height .3s ease, content-visibility .3s allow-discrete; }
+    .hp-faq-item[open]::details-content { height: auto; }
   }
 
-  /* ── Conic spinning border ───────────────────────────────────────── */
-  .lx-border-spin { position:relative; border-radius:26px; padding:1.5px; overflow:hidden; }
-  .lx-border-spin::before {
-    content:''; position:absolute; inset:-160%;
-    background: conic-gradient(from 0deg, transparent 0deg 260deg, #00d97e 300deg, #22d3ee 330deg, transparent 360deg);
-    animation: lx-spin 5.5s linear infinite;
-  }
-  :root[data-theme="light"] .lx-border-spin::before {
-    background: conic-gradient(from 0deg, transparent 0deg 260deg, #059669 300deg, #0891b2 330deg, transparent 360deg);
-  }
-  .lx-border-spin-inner {
-    position:relative; border-radius:24.5px; overflow:hidden;
-    background: var(--lx-bg-alt);
-  }
+  /* ── Final call to action (dark band) ──────────────────────────── */
+  .hp-final { padding: 112px 0; text-align: center; }
+  .hp-final .hp-h2 { max-width: 720px; margin-left: auto; margin-right: auto; font-size: clamp(30px, 3.6vw, 46px); }
+  .hp-final .hp-p { max-width: 560px; margin: 0 auto 32px; }
+  .hp-final .hp-url { background: #151816; border-color: #2c312e; box-shadow: none; }
+  .hp-final .hp-url:focus-within { border-color: #6f7672; box-shadow: 0 0 0 3px rgba(255,255,255,.08); }
+  .hp-final .hp-url input { color: #f4f5f3; }
+  .hp-final .hp-url input::placeholder, .hp-final .hp-url-ic { color: #6f7672; }
+  .hp-final .hp-btn-dark { background: #fff; color: #0d0f0e; }
+  .hp-final .hp-btn-dark:hover { background: #e9ebe8; }
+  .hp-final-alt { margin: 18px 0 0; font-size: 14px; color: #8b918d; }
+  .hp-final-alt a { color: #f4f5f3; text-decoration: underline; text-decoration-color: #4a504d; text-underline-offset: 4px; }
+  .hp-final-alt a:hover { text-decoration-color: #f4f5f3; }
 
-  /* ── Misc ────────────────────────────────────────────────────────── */
-  .lx-pulse { animation: lx-pulse 1.9s ease-in-out infinite; }
-  .lx-blink { animation: lx-blink .65s step-end infinite; }
-  .lx-float-slow { animation: lx-float 7s ease-in-out infinite; }
-  .lx-float-alt  { animation: lx-float-r 9s ease-in-out infinite; }
-  .lx-foot-link {
-    font-size:13px; color: var(--shell-text-muted); margin-bottom:11px; cursor:pointer;
-    transition: color .18s, transform .18s;
-    text-decoration:none; display:block;
-  }
-  .lx-foot-link:hover { color: var(--shell-green); transform: translateX(3px); }
-  .lx-social-row { display:flex; gap:10px; margin-top:18px; flex-wrap:wrap; }
-  .lx-social {
-    width:36px; height:36px; border-radius:10px; display:flex; align-items:center; justify-content:center;
-    color: var(--shell-text-muted); border:1px solid var(--lx-card-border); background: var(--lx-card-bg);
-    transition: color .18s, border-color .18s, transform .18s, background .18s;
-  }
-  .lx-social:hover { color: var(--shell-green); border-color: var(--shell-green); transform: translateY(-2px); }
-  .lx-social svg { width:17px; height:17px; }
-
-  @media (prefers-reduced-motion: reduce) {
-    .lx-orb, .lx-console::after, .lx-marquee-track, .lx-pipe-line::before, .lx-pipe-line-v::before,
-    .lx-border-spin::before, .lx-orbit-spin, .lx-float-slow, .lx-float-alt, .lx-badge-dot::after { animation: none !important; }
-    .lx-hero-word, .lx-badge { animation: none !important; opacity:1 !important; }
-  }
-
-  @media (max-width: 960px) {
-    .lx-hero-grid { grid-template-columns: 1fr !important; gap: 56px !important; }
-    .lx-nav-links { display: none !important; }
-    .lx-float-card { display:none; }
-  }
-
-  @media (max-width: 640px) {
-    .lx-nav {
-      top: 10px; width: calc(100% - 20px);
-      padding: 0 12px; height: 54px; border-radius: 14px;
+  /* ── Motion: gentle, CSS only ──────────────────────────────────── */
+  @keyframes hp-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+  @supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+      .hp-rv { animation: hp-rise linear both; animation-timeline: view(); animation-range: entry 0% entry 30%; }
     }
-    .lx-nav-actions { gap: 7px; }
-    .lx-nav-signin { display: none !important; }
-    .lx-nav-cta { padding: 9px 16px !important; font-size: 13px !important; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .hp-bar i, .hp-chart-line, .hp-btn svg { transition: none !important; }
   }
 
-  @media (max-width: 380px) {
-    .lx-nav { padding: 0 10px; }
-    .lx-nav-actions { gap: 5px; }
-    .lx-nav-cta { padding: 8px 13px !important; font-size: 12.5px !important; }
+  /* ── Responsive ────────────────────────────────────────────────── */
+  @media (max-width: 1080px) {
+    .hp-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .hp-aud { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .hp-aud li:nth-child(3) { border-left: 0; }
+    .hp-aud li:nth-child(n+3) { border-top: 1px solid var(--line); }
+    .hp-feat, .hp-why, .hp-price { gap: 48px; }
+  }
+  @media (max-width: 900px) {
+    .hp-sec, .hp-final { padding: 88px 0; }
+    .hp-why, .hp-feat, .hp-price { grid-template-columns: 1fr; }
+    .hp-feat.is-flip .hp-feat-copy { order: 0; }
+    .hp-feat { padding: 56px 0; }
+    .hp-steps { grid-template-columns: 1fr; }
+    .hp-step, .hp-step:first-child { padding: 28px 0; border-left: 0; border-bottom: 1px solid #222624; }
+    .hp-step-n { margin-bottom: 14px; font-size: 36px; }
+    .hp-price { margin-top: 72px; }
+    .hp-strip-in { justify-content: center; text-align: center; }
+    .hp-strip ul { justify-content: center; gap: 8px 24px; }
+  }
+  @media (max-width: 640px) {
+    .hp-wrap { padding: 0 16px; }
+    .hp-hero { padding: 56px 0 80px; }
+    .hp-hero-demo { margin-top: 52px; }
+    .hp-url { flex-wrap: wrap; }
+    .hp-url-ic { display: none; }
+    .hp-url input { flex-basis: 100%; padding: 0 12px; }
+    .hp-url .hp-btn { flex: 1 1 100%; }
+    .hp-plans, .hp-aud { grid-template-columns: 1fr; }
+    .hp-aud li, .hp-aud li:nth-child(3) { border-left: 0; }
+    .hp-aud li:nth-child(n+2) { border-top: 1px solid var(--line); }
+    .hp-note i { display: none; }
+    .hp-row { grid-template-columns: 82px minmax(0, 1fr) 60px; gap: 10px; }
+    .hp-plan-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .hp-plan-row > b { display: none; }
+    .hp-table { min-width: 760px; }
+    .hp-table th, .hp-table td { padding: 13px 10px; font-size: 13.5px; }
+    .hp-table tbody th { min-width: 148px; }
+    .hp-pb-top { flex-direction: column; align-items: flex-start; gap: 2px; }
+    .hp-src { grid-template-columns: 18px minmax(0, 1.3fr) minmax(0, 1fr) 24px; gap: 8px; padding: 10px 4px; }
+    .hp-src-name em { display: none; }
+    .hp-mock-body { padding: 16px; }
+    .hp-faq-a { padding-right: 8px; }
+    .hp-strip li { font-size: 15.5px; }
   }
 `;
 
 /* ────────────────────────────────────────────────────────────────────────
    Helpers
    ──────────────────────────────────────────────────────────────────────── */
-const WRAP: CSSProperties = { maxWidth: 1180, margin: '0 auto', padding: '104px 28px' };
 
-/** mouse-tracking spotlight for .lx-card */
-function trackSpot(e: React.MouseEvent<HTMLDivElement>) {
-  const r = e.currentTarget.getBoundingClientRect();
-  e.currentTarget.style.setProperty('--mx', `${e.clientX - r.left}px`);
-  e.currentTarget.style.setProperty('--my', `${e.clientY - r.top}px`);
+/**
+ * Plays a mock's bars and line when it scrolls into view. Server render and
+ * first paint get the finished state (on = true); only a mock that is still
+ * below the fold when the observer first reports is reset, so the reset is
+ * never visible and nothing on screen ever jumps backwards.
+ */
+function usePlayOnView<T extends Element>(threshold = 0.3) {
+  const ref = useRef<T | null>(null);
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    let first = true;
+    const io = new IntersectionObserver(([entry]) => {
+      if (first) {
+        first = false;
+        if (entry.intersectionRatio > 0) { io.disconnect(); return; }
+        setOn(false);
+        return;
+      }
+      if (entry.intersectionRatio >= threshold) { setOn(true); io.disconnect(); }
+    }, { threshold: [0, threshold] });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [threshold]);
+  return { ref, on };
 }
 
-function SectionTag({ children }: { children: string }) {
+function Label({ children }: { children: ReactNode }) {
+  return <p className="hp-label">{children}</p>;
+}
+
+/**
+ * The "enter your website" form. A real GET form to /auth, so it still works
+ * from the prerendered HTML before the app has loaded; once it has, submit is
+ * handled client side.
+ */
+function UrlForm({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+  const navigate = useNavigate();
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const site = value.trim();
+    navigate(site ? `/auth?plan=free&url=${encodeURIComponent(site)}` : '/auth?plan=free');
+  };
   return (
-    <div className="lx-mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--shell-green)', letterSpacing: 2.5, marginBottom: 18 }}>
-      <span style={{ width: 22, height: 1, background: 'var(--shell-green)', opacity: .6 }} />
-      {children}
+    <form className="hp-url" action="/auth" method="get" onSubmit={submit}>
+      <input type="hidden" name="plan" value="free" />
+      <label htmlFor={id} className="hp-sr">Your website address</label>
+      <Globe size={18} className="hp-url-ic" aria-hidden="true" />
+      <input
+        id={id}
+        name="url"
+        type="text"
+        inputMode="url"
+        autoComplete="url"
+        autoCapitalize="none"
+        spellCheck={false}
+        placeholder="yourwebsite.com"
+        value={value}
+        onChange={e => onChange(e.target.value)}
+      />
+      <button type="submit" className="hp-btn hp-btn-dark">
+        Check my website <ArrowRight size={16} strokeWidth={2.2} />
+      </button>
+    </form>
+  );
+}
+
+function MockHead({ title }: { title: string }) {
+  return (
+    <div className="hp-mock-head">
+      <strong>{title}</strong>
+      <em>Example</em>
     </div>
   );
 }
 
-function H2({ children, center, maxWidth = 640 }: { children: ReactNode; center?: boolean; maxWidth?: number }) {
+/* ────────────────────────────────────────────────────────────────────────
+   Hero
+   ──────────────────────────────────────────────────────────────────────── */
+function Hero() {
+  const [site, setSite] = useState('');
   return (
-    <h2 style={{
-      fontSize: 'clamp(28px,3.6vw,46px)', fontWeight: 700, letterSpacing: '-1.4px', lineHeight: 1.1,
-      margin: center ? '0 auto 16px' : '0 0 16px', maxWidth, color: 'var(--shell-text-strong)',
-      textAlign: center ? 'center' : 'left',
-    }}>
-      {children}
-    </h2>
+    <section className="hp-hero">
+      <div className="hp-wrap">
+        <Link to="/blog/what-is-answer-engine-optimization" className="hp-pill">
+          <span className="hp-pill-dot" aria-hidden="true" />
+          Answer Engine Optimization, made simple
+          <ArrowRight size={14} />
+        </Link>
+        <h1 className="hp-h1">Get your business recommended by AI</h1>
+        <p className="hp-hero-sub">
+          Your customers now ask ChatGPT, Gemini and Perplexity what to buy. <strong>OPSYRA</strong> checks
+          whether they recommend you, shows you why not, and fixes it.
+        </p>
+        <UrlForm id="hero-site" value={site} onChange={setSite} />
+        <p className="hp-note">
+          <span>Free audit, no card needed</span><i aria-hidden="true" />
+          <span>Plans from {inr(AUDIT.monthly)}/month</span><i aria-hidden="true" />
+          <span>Built in India</span>
+        </p>
+        <div className="hp-hero-demo">
+          <HeroDemo brandInput={site} />
+        </div>
+      </div>
+    </section>
   );
 }
 
-function Sub({ children, center, maxWidth = 560 }: { children: ReactNode; center?: boolean; maxWidth?: number }) {
+function AssistantStrip() {
   return (
-    <p style={{
-      fontSize: 15.5, color: 'var(--shell-text-muted)', lineHeight: 1.85,
-      margin: center ? '0 auto' : 0, maxWidth, textAlign: center ? 'center' : 'left',
-    }}>
-      {children}
-    </p>
+    <div className="hp-strip">
+      <div className="hp-wrap hp-strip-in">
+        <span className="hp-strip-label">Get found on the AI assistants your customers use</span>
+        <ul>{ASSISTANTS.map(a => <li key={a}>{a}</li>)}</ul>
+      </div>
+    </div>
   );
-}
-
-function Logo({ size = 30 }: { size?: number }) {
-  return <BrandLogo size={size} />;
 }
 
 /* ────────────────────────────────────────────────────────────────────────
-   Scroll progress + Nav
+   Why it matters
    ──────────────────────────────────────────────────────────────────────── */
-// Nav destinations are <Link>s now, so the page no longer passes navigate
-// callbacks down; only the auth CTAs still need one.
-function ScrollChrome({ onAuth }: { onAuth: () => void }) {
-  const [progress, setProgress] = useState(0);
-  const [scrolled, setScrolled] = useState(false);
+function WhyItMatters() {
+  return (
+    <section className="hp-sec" id="why-it-matters">
+      <div className="hp-wrap hp-why">
+        <div className="hp-rv">
+          <Label>Why it matters</Label>
+          <h2 className="hp-h2">Your customers stopped scrolling. Now they ask AI.</h2>
+          <p className="hp-p">
+            People ask AI assistants which product to choose, who to hire and which brand to trust. The answer
+            names a few businesses. Those businesses get the customer, and everyone else is invisible.
+          </p>
+          <ul className="hp-asks">{ASKS.map(q => <li key={q}>{q}</li>)}</ul>
+        </div>
 
-  useEffect(() => {
-    const onScroll = () => {
-      const h = document.documentElement;
-      const max = h.scrollHeight - h.clientHeight;
-      setProgress(max > 0 ? h.scrollTop / max : 0);
-      setScrolled(h.scrollTop > 24);
-    };
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
+        <div className="hp-mini-stack hp-rv" aria-hidden="true">
+          <div className="hp-mini">
+            <div className="hp-mini-top"><span className="hp-tag">Before</span>A page of ten links</div>
+            <ol className="hp-serp">
+              <li><b>1</b><span />competitor-a.com</li>
+              <li><b>2</b><span />g2.com</li>
+              <li><b>3</b><span />competitor-b.com</li>
+              <li className="is-you"><b>4</b><span />yourbrand.com</li>
+            </ol>
+            <p className="hp-mini-cap"><Check size={16} strokeWidth={2.4} />Rank fourth and you still got the click.</p>
+          </div>
+          <div className="hp-mini">
+            <div className="hp-mini-top"><span className="hp-tag is-ink">Now</span>One answer from AI</div>
+            <div className="hp-ans-lines"><i style={{ width: '94%' }} /><i style={{ width: '86%' }} /><i style={{ width: '58%' }} /></div>
+            <div className="hp-ans-src">Sources <span>g2.com</span><span>reddit.com</span><span>competitor-a.com</span></div>
+            <p className="hp-mini-cap"><X size={16} strokeWidth={2.4} />yourbrand.com is not named, so it is not seen.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
 
-  const toRoadmap = () => document.getElementById('roadmap')?.scrollIntoView({ behavior: 'smooth' });
+/* ────────────────────────────────────────────────────────────────────────
+   How it works
+   ──────────────────────────────────────────────────────────────────────── */
+function HowItWorks() {
+  return (
+    <section className="hp-sec hp-dark" id="how-it-works">
+      <div className="hp-wrap">
+        <div className="hp-head hp-rv">
+          <Label>How it works</Label>
+          <h2 className="hp-h2">From your website to AI answers, in three steps</h2>
+          <p className="hp-p">No code, nothing to install and no SEO jargon. If you can type your website address, you can use OPSYRA.</p>
+        </div>
+        <ol className="hp-steps">
+          {STEPS.map((s, i) => (
+            <li key={s.title} className="hp-step hp-rv">
+              <span className="hp-step-n">0{i + 1}</span>
+              <h3>{s.title}</h3>
+              <p>{s.text}</p>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
+  );
+}
 
+/* ────────────────────────────────────────────────────────────────────────
+   What you get: four features, each with a product mock
+   ──────────────────────────────────────────────────────────────────────── */
+const WEEKS = [2, 3, 3, 5, 6, 8, 9, 11];
+const CHART_XY = WEEKS.map((w, i) => [(i / (WEEKS.length - 1)) * 452 + 4, 92 - (w / 12) * 80] as const);
+const CHART_POINTS = CHART_XY.map(([x, y]) => `${x},${y}`).join(' ');
+const [LAST_X, LAST_Y] = CHART_XY[CHART_XY.length - 1];
+
+function MockVisibility() {
+  const { ref, on } = usePlayOnView<HTMLDivElement>();
+  const rows = [{ name: 'ChatGPT', n: 7 }, { name: 'Gemini', n: 5 }, { name: 'Perplexity', n: 6 }];
+  return (
+    <div ref={ref} className={`hp-mock${on ? '' : ' is-off'}`}>
+      <MockHead title="Questions that mention you" />
+      <div className="hp-mock-body">
+        <div className="hp-vis-num"><b>11</b><span>of 18</span><small>Up from 2</small></div>
+        <p className="hp-vis-cap">Buyer questions where AI named you, over the last 8 weeks</p>
+        <svg className="hp-chart" viewBox="0 0 460 100" aria-hidden="true">
+          {[12, 52, 92].map(y => <line key={y} x1="0" x2="460" y1={y} y2={y} stroke="var(--line)" strokeWidth="1" />)}
+          {/* pathLength=1 makes the draw-in independent of the rendered width. */}
+          <polyline className="hp-chart-line" points={CHART_POINTS} fill="none" stroke="var(--ink)" strokeWidth="2"
+            strokeLinejoin="round" strokeLinecap="round" pathLength={1} strokeDasharray="1" strokeDashoffset="0" />
+          <circle cx={LAST_X} cy={LAST_Y} r="4.5" fill="var(--green)" />
+        </svg>
+        {rows.map((r, i) => (
+          <div key={r.name} className="hp-row">
+            <span>{r.name}</span>
+            <span className="hp-bar"><i style={cssVars({ '--w': `${(r.n / 18) * 100}%`, '--d': `${200 + i * 120}ms` })} /></span>
+            <span>{r.n} of 18</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function MockSources() {
+  const { ref, on } = usePlayOnView<HTMLDivElement>();
+  const rows = [
+    { d: 'g2.com', t: 'Reviews', n: 14 },
+    { d: 'reddit.com', t: 'Forum', n: 11 },
+    { d: 'competitor-a.com', t: 'Rival', n: 9 },
+    { d: 'youtube.com', t: 'Video', n: 6 },
+    { d: 'yourbrand.com', t: 'You', n: 3, you: true },
+  ];
+  return (
+    <div ref={ref} className={`hp-mock${on ? '' : ' is-off'}`}>
+      <MockHead title="Websites AI quotes in your category" />
+      <div className="hp-mock-body">
+        {rows.map((r, i) => (
+          <div key={r.d} className={`hp-src${r.you ? ' is-you' : ''}`}>
+            <b>{i + 1}</b>
+            <span className="hp-src-name"><strong>{r.d}</strong><em>{r.t}</em></span>
+            <span className="hp-bar"><i style={cssVars({ '--w': `${(r.n / 14) * 100}%`, '--d': `${i * 100}ms` })} /></span>
+            <span>{r.n}</span>
+          </div>
+        ))}
+        <p className="hp-next"><b>Next step:</b> get listed on g2.com. It appears in 14 answers you are missing from.</p>
+      </div>
+    </div>
+  );
+}
+
+function MockAudit() {
+  const { ref, on } = usePlayOnView<HTMLDivElement>();
+  return (
+    <div ref={ref} className={`hp-mock${on ? '' : ' is-off'}`}>
+      <MockHead title="yourbrand.com/pricing" />
+      <div className="hp-mock-body">
+        <div className="hp-score"><b>54<small> / 100</small></b><span className="hp-tag">Needs work</span></div>
+        <div className="hp-bar"><i style={cssVars({ '--w': '54%', '--d': '150ms' })} /></div>
+        <div className="hp-check is-ok"><span><Check size={12} strokeWidth={3} /></span>A real person is named as the author</div>
+        <div className="hp-check is-ok"><span><Check size={12} strokeWidth={3} /></span>Updated in the last 12 months</div>
+        <div className="hp-check is-bad"><span><X size={11} strokeWidth={3} /></span>The first lines do not answer the question</div>
+        <div className="hp-check is-bad"><span><X size={11} strokeWidth={3} /></span>No FAQ section for AI to quote</div>
+        <div className="hp-fix">
+          <div className="hp-fix-top">Suggested fix <em>+15 points</em></div>
+          <p>Start the page with a one-line answer, such as: “Plans start at ₹999 a month, with a 14-day free trial.”</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MockPlan() {
+  const rows = [
+    { w: 'Week 1', t: 'How to choose a CRM for a small team', f: 'Guide', s: '2,400', st: 'done' },
+    { w: 'Week 2', t: 'CRM or spreadsheet: when to switch', f: 'Comparison', s: '880', st: 'doing' },
+    { w: 'Week 3', t: 'CRM pricing in India, explained', f: 'FAQ', s: '1,300', st: 'todo' },
+    { w: 'Week 4', t: '10 questions to ask before you buy', f: 'Checklist', s: '590', st: 'todo' },
+  ] as const;
+  return (
+    <div className="hp-mock">
+      <MockHead title="Your 12-week content plan" />
+      <div className="hp-mock-body">
+        {rows.map(r => (
+          <div key={r.w} className="hp-plan-row">
+            <b>{r.w}</b>
+            <span><strong>{r.t}</strong><small>{r.f}, {r.s} searches a month</small></span>
+            {r.st === 'done' && <span className="hp-state is-done"><Check size={12} strokeWidth={3} />Written</span>}
+            {r.st === 'doing' && <span className="hp-state is-doing">Writing</span>}
+            {r.st === 'todo' && <span className="hp-state">Planned</span>}
+          </div>
+        ))}
+        <p className="hp-voice">Written in your brand voice, using your real product facts.</p>
+      </div>
+    </div>
+  );
+}
+
+const FEATURES: { label: string; title: string; text: string; ticks: string[]; mock: ReactNode; aside?: ReactNode }[] = [
+  {
+    label: 'Measure',
+    title: 'See if AI recommends you',
+    text: 'Every week, OPSYRA asks ChatGPT, Gemini and Perplexity the questions your buyers ask and records whether your business comes up. Every number comes from a real answer, never an estimate.',
+    ticks: ['Up to 18 buyer questions, checked every week', 'Your brand name is left out, so a mention really counts', 'Read the full answers, word for word'],
+    mock: <MockVisibility />,
+  },
+  {
+    label: 'Understand',
+    title: 'Find out who AI recommends instead',
+    text: 'AI builds its answers from a small set of websites. OPSYRA ranks the ones it quotes in your category, so you know exactly where you need to show up. Usually it is review sites and forums, not only your competitors.',
+    ticks: ['Every website AI quotes, ranked by how often', 'A clear list of places to get mentioned', 'An action plan built from your real results'],
+    mock: <MockSources />,
+  },
+  {
+    label: 'Fix',
+    title: 'Know exactly what to fix on every page',
+    text: 'Every page gets a score out of 100 for how easily AI can quote it. Anything under 70 comes with a plain-English fix and an example you can copy.',
+    ticks: ['11 simple checks, like a direct answer at the top', 'Fixes ranked by how many points they win back', 'First, a check that AI can actually read your website'],
+    mock: <MockAudit />,
+    aside: (
+      <p className="hp-aside">
+        We failed that last check on our own website. Now every audit runs it first.
+        <Link to="/blog/javascript-sites-invisible-to-ai-crawlers" className="hp-link">Take the 30-second test</Link>
+      </p>
+    ),
+  },
+  {
+    label: 'Grow',
+    title: 'Get the missing content written for you',
+    text: 'OPSYRA finds the questions in your market that nobody answers well yet, turns them into a 12-week plan with real search numbers, and writes the articles in your brand’s voice.',
+    ticks: ['Topics where AI has no good source yet, found first', 'Monthly search numbers for every piece', 'Articles based on your real product facts'],
+    mock: <MockPlan />,
+  },
+];
+
+function Features() {
+  return (
+    <section className="hp-sec" id="features">
+      <div className="hp-wrap">
+        <div className="hp-head hp-rv">
+          <Label>What you get</Label>
+          <h2 className="hp-h2">Everything you need to show up in AI answers</h2>
+          <p className="hp-p">See where you stand, understand why, and fix it, all in one place.</p>
+        </div>
+        {FEATURES.map((f, i) => (
+          <article key={f.title} className={`hp-feat${i % 2 ? ' is-flip' : ''}`}>
+            <div className="hp-feat-copy hp-rv">
+              <div className="hp-feat-num"><span>0{i + 1}</span>{f.label}</div>
+              <h3>{f.title}</h3>
+              <p>{f.text}</p>
+              <ul className="hp-ticks">
+                {f.ticks.map(t => <li key={t}><Check size={16} strokeWidth={2.6} />{t}</li>)}
+              </ul>
+              {f.aside}
+            </div>
+            <div className="hp-rv" aria-hidden="true">{f.mock}</div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/* ────────────────────────────────────────────────────────────────────────
+   Compare: capabilities, then price
+   ──────────────────────────────────────────────────────────────────────── */
+function MarkCell({ cell }: { cell: Cell }) {
+  if (typeof cell === 'string' && cell !== 'yes' && cell !== 'part' && cell !== 'no') {
+    return <span className="hp-cell-text">{cell}</span>;
+  }
+  const mark = typeof cell === 'string' ? cell : cell.mark;
+  const note = typeof cell === 'string' ? null : cell.note;
   return (
     <>
-      <div className="lx-progress" style={{ transform: `scaleX(${progress})` }} />
-      <nav className={`lx-nav${scrolled ? ' scrolled' : ''}`}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
-          <Logo size={30} />
-          <BrandWordmark size={16} />
-        </div>
-        <div className="lx-nav-links" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          <Link className="lx-nav-btn" to="/answer-engine-optimization-tool">Platform</Link>
-          <Link className="lx-nav-btn" to="/blog">Blog</Link>
-          <a className="lx-nav-btn" href="/#roadmap" onClick={e => { e.preventDefault(); toRoadmap(); }}>Roadmap</a>
-          <Link className="lx-nav-btn" to="/pricing">Pricing</Link>
-          <Link className="lx-nav-btn" to="/about">About</Link>
-          <Link className="lx-nav-btn" to="/contact">Contact</Link>
-        </div>
-        <div className="lx-nav-actions" style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-          <ThemeToggle />
-          <button className="lx-btn-ghost lx-nav-signin" onClick={onAuth} style={{ padding: '8px 16px', fontSize: 13 }}>Sign In</button>
-          <button className="lx-btn-primary lx-nav-cta" onClick={onAuth} style={{ padding: '9px 18px', fontSize: 13 }}>Get Started</button>
-        </div>
-      </nav>
+      {mark === 'yes' && <span className="hp-yes" role="img" aria-label="Yes"><Check size={18} strokeWidth={2.6} /></span>}
+      {mark === 'no' && <span className="hp-no" role="img" aria-label="No"><X size={16} strokeWidth={2.2} /></span>}
+      {mark === 'part' && <span className="hp-part">Partly</span>}
+      {note && <span className="hp-cell-note">{note}</span>}
     </>
   );
 }
 
-/* ────────────────────────────────────────────────────────────────────────
-   Hero, staggered headline + live agent console + floating proof cards
-   ──────────────────────────────────────────────────────────────────────── */
-const SCAN_LINES = [
-  { tone: 'cmd', text: 'opsyra scan https://yoursite.com' },
-  { tone: 'ok', text: 'Crawled 312 pages, sitemap parsed, robots.txt respected' },
-  { tone: 'ok', text: 'Scored 11 AI-citability signals on every page' },
-  { tone: 'warn', text: '41 pages are invisible to ChatGPT & Perplexity' },
-  { tone: 'ok', text: 'Topic authority mapped across 4 strategic zones' },
-  { tone: 'run', text: 'Probing live answer engines, cited in 3 / 18 queries' },
-  { tone: 'ok', text: 'Per-page fix plans + 12-week roadmap generated' },
-  { tone: 'done', text: 'Strategy ready → open dashboard' },
-] as const;
-
-const TONE_STYLE: Record<string, { mark: string; color: string }> = {
-  cmd:  { mark: '$',  color: 'var(--shell-green)' },
-  ok:   { mark: '✓',  color: '#34d399' },
-  warn: { mark: '!',  color: '#fbbf24' },
-  run:  { mark: '»',  color: '#22d3ee' },
-  done: { mark: '★',  color: '#a78bfa' },
-};
-
-function AgentConsole() {
-  const [shown, setShown] = useState(0);
-
-  useEffect(() => {
-    const t = setTimeout(
-      () => setShown(s => (s >= SCAN_LINES.length ? 0 : s + 1)),
-      shown === 0 ? 900 : shown >= SCAN_LINES.length ? 4200 : 720,
-    );
-    return () => clearTimeout(t);
-  }, [shown]);
-
+function PriceBars() {
+  const { ref, on } = usePlayOnView<HTMLDivElement>(0.4);
   return (
-    <div className="lx-console">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 18px', background: 'var(--lx-term-chrome)', borderBottom: '1px solid var(--lx-term-border)' }}>
-        <div style={{ display: 'flex', gap: 7 }}>
-          {['#ff5f57', '#febc2e', '#28c840'].map(c => <span key={c} style={{ width: 11, height: 11, borderRadius: '50%', background: c, opacity: .85 }} />)}
-        </div>
-        <span className="lx-mono" style={{ fontSize: 10.5, color: 'var(--lx-term-dim)', letterSpacing: 2 }}>OPSYRA_AGENT // LIVE</span>
-        <span className="lx-mono lx-pulse" style={{ fontSize: 10, color: 'var(--shell-green)', display: 'flex', alignItems: 'center', gap: 5 }}>
-          <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--shell-green)' }} />REC
-        </span>
-      </div>
-      <div className="lx-mono" style={{ padding: '20px 22px 24px', fontSize: 12.5, minHeight: 268, lineHeight: 2.05 }}>
-        {SCAN_LINES.slice(0, shown).map((l, i) => {
-          const s = TONE_STYLE[l.tone];
-          return (
-            <div key={i} style={{ display: 'flex', gap: 12, animation: 'lx-rise .45s cubic-bezier(.16,1,.3,1) both' }}>
-              <span style={{ color: s.color, fontWeight: 700, width: 12, flexShrink: 0 }}>{s.mark}</span>
-              <span style={{ color: l.tone === 'cmd' ? 'var(--shell-text-strong)' : 'var(--lx-term-text)', fontWeight: l.tone === 'cmd' ? 700 : 400 }}>
-                {l.text}
-              </span>
-            </div>
-          );
-        })}
-        <span className="lx-blink" style={{ color: 'var(--shell-green)' }}>▍</span>
-      </div>
-    </div>
-  );
-}
-
-function ScoreRingCard() {
-  return (
-    <div className="lx-float-card lx-float-slow" style={{ top: -34, right: -26, display: 'flex', alignItems: 'center', gap: 13 }}>
-      <svg width="58" height="58" viewBox="0 0 80 80">
-        <circle cx="40" cy="40" r="34" fill="none" stroke="var(--lx-grid-strong)" strokeWidth="7" />
-        <circle
-          className="lx-ring-anim"
-          cx="40" cy="40" r="34" fill="none" stroke="var(--shell-green)" strokeWidth="7" strokeLinecap="round"
-          strokeDasharray="214" strokeDashoffset={214 * (1 - 0.82)} transform="rotate(-90 40 40)"
-          style={{ filter: 'drop-shadow(0 0 6px var(--lx-glow-a))' }}
-        />
-        <text x="40" y="46" textAnchor="middle" fontSize="20" fontWeight="800" fill="var(--shell-text-strong)" fontFamily="'Space Grotesk',sans-serif">82</text>
-      </svg>
-      <div>
-        <div className="lx-mono" style={{ fontSize: 9.5, letterSpacing: 1.8, color: 'var(--shell-text-faint)', marginBottom: 4 }}>AEO SCORE</div>
-        <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--shell-text-strong)' }}>Highly Citable</div>
-        <div style={{ fontSize: 11, color: '#34d399', fontWeight: 600 }}>▲ +27 this month</div>
-      </div>
-    </div>
-  );
-}
-
-function CitedToast() {
-  return (
-    <div className="lx-float-card lx-float-alt" style={{ bottom: -30, left: -30, display: 'flex', alignItems: 'center', gap: 11 }}>
-      <div style={{
-        width: 34, height: 34, borderRadius: 10, flexShrink: 0,
-        background: 'var(--lx-green-tint)', border: '1px solid var(--lx-green-border)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-      }}>
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-          <path d="M3 8.5l3.5 3.5L13 5" stroke="var(--shell-green)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </div>
-      <div>
-        <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--shell-text-strong)' }}>Cited in Perplexity</div>
-        <div className="lx-mono" style={{ fontSize: 10, color: 'var(--shell-text-faint)', marginTop: 2 }}>/blog/best-practices · just now</div>
-      </div>
-    </div>
-  );
-}
-
-function OrbitField() {
-  const engines = [
-    { label: 'GPT', ring: 0, dur: 26, start: 0 },
-    { label: 'PPLX', ring: 0, dur: 26, start: 180 },
-    { label: 'GEM', ring: 1, dur: 38, start: 90 },
-    { label: 'AIO', ring: 1, dur: 38, start: 270 },
-  ];
-  const ringSize = [430, 560];
-  return (
-    <div className="lx-orbit-field" aria-hidden>
-      {ringSize.map(s => <div key={s} className="lx-orbit-ring" style={{ width: s, height: s }} />)}
-      {engines.map(e => (
-        <div key={e.label} style={{ position: 'absolute', width: ringSize[e.ring], height: ringSize[e.ring] }}>
-          <div className="lx-orbit-spin" style={{ animationDuration: `${e.dur}s`, transform: `rotate(${e.start}deg)` }}>
-            <div className="lx-orbit-node" style={{ top: -15, left: '50%', marginLeft: -15 }}>
-              <span className="lx-mono" style={{ fontSize: 7.5, fontWeight: 700, color: 'var(--shell-green)', letterSpacing: .5 }}>{e.label}</span>
-            </div>
+    <div ref={ref} className={`hp-bars${on ? '' : ' is-off'}`}>
+      {PRICE_BARS.map((b, i) => (
+        <div key={b.tool} className="hp-pb">
+          <div className="hp-pb-top">
+            <span className="hp-pb-name">{b.tool}<small>{b.plan}</small></span>
+            <span className="hp-pb-price">${b.usd}/mo<small>about {roundK(b.usd * USD_INR)}</small></span>
           </div>
+          <div className="hp-bar"><i style={cssVars({ '--w': `${((b.usd * USD_INR) / PRICE_MAX) * 100}%`, '--d': `${i * 120}ms` })} /></div>
         </div>
       ))}
-    </div>
-  );
-}
-
-function Hero({ onAuth }: { onAuth: () => void }) {
-  const line1 = 'Your brand,'.split(' ');
-  const line2 = 'in AI answers.'.split(' ');
-  let w = 0;
-  const word = (text: string, grad = false) => {
-    w += 1;
-    return (
-      <span key={`${text}-${w}`} className="lx-hero-word" style={{ animationDelay: `${120 + w * 90}ms`, marginRight: '0.26em' }}>
-        {grad ? <span className="lx-grad-text">{text}</span> : text}
-      </span>
-    );
-  };
-
-  return (
-    <section style={{ position: 'relative', paddingTop: 158, overflow: 'hidden' }}>
-      {/* background field */}
-      <div className="lx-orb lx-orb-a" style={{ width: 560, height: 560, top: -180, left: -140 }} />
-      <div className="lx-orb lx-orb-b" style={{ width: 480, height: 480, top: 60, right: -160 }} />
-      <div className="lx-orb lx-orb-c" style={{ width: 420, height: 420, bottom: -200, left: '38%' }} />
-      <div className="lx-gridbg" />
-
-      <div className="lx-hero-grid" style={{ ...WRAP, padding: '0 28px 96px', display: 'grid', gridTemplateColumns: '1.02fr .98fr', gap: 64, alignItems: 'center', position: 'relative' }}>
-        {/* left, copy */}
-        <div>
-          <div className="lx-badge lx-mono" style={{ marginBottom: 30 }}>
-            <span className="lx-badge-dot" />
-            AEO + GEO · ANSWER ENGINE OPTIMIZATION
-          </div>
-
-          <h1 style={{ fontSize: 'clamp(42px,5vw,68px)', fontWeight: 700, lineHeight: 1.04, letterSpacing: '-2.6px', margin: '0 0 26px', color: 'var(--shell-text-strong)' }}>
-            <span style={{ display: 'block' }}>{line1.map(t => word(t))}</span>
-            <span style={{ display: 'block' }}>{line2.map(t => word(t, true))}</span>
-          </h1>
-
-          <p style={{ fontSize: 16.5, color: 'var(--shell-text-muted)', lineHeight: 1.9, maxWidth: 470, margin: '0 0 38px', animation: 'lx-rise 1s cubic-bezier(.16,1,.3,1) both .75s' }}>
-            Google ranks pages. AI engines pick answers. OPSYRA crawls your site, scores every page on
-            11 citability signals, maps the gaps your competitors own, then measures whether
-            <strong style={{ color: 'var(--shell-text-secondary)' }}> ChatGPT, Perplexity, and Google AI Overviews</strong> actually
-            cite you, and ships the strategy to make them.
-          </p>
-
-          <div style={{ display: 'flex', gap: 13, flexWrap: 'wrap', marginBottom: 36, animation: 'lx-rise 1s cubic-bezier(.16,1,.3,1) both .9s' }}>
-            <button className="lx-btn-primary" onClick={onAuth} style={{ padding: '15px 32px', fontSize: 15 }}>
-              Get Started&nbsp;&nbsp;→
-            </button>
-            <button className="lx-btn-ghost" onClick={() => document.getElementById('pipeline')?.scrollIntoView({ behavior: 'smooth' })} style={{ padding: '15px 26px', fontSize: 15 }}>
-              See how it works
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', gap: 9, flexWrap: 'wrap', animation: 'lx-fade 1.4s ease both 1.2s' }}>
-            {['ChatGPT', 'Perplexity', 'Gemini', 'AI Overviews', 'Copilot'].map(e => (
-              <span key={e} className="lx-chip">
-                <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--shell-green)' }} />
-                {e}
-              </span>
-            ))}
-          </div>
+      <div className="hp-pb is-us">
+        <div className="hp-pb-top">
+          <span className="hp-pb-name">OPSYRA Growth<small>3 AI assistants, page fixes, 20 articles</small></span>
+          <span className="hp-pb-price">{inr(GROWTH.monthly)}/mo<small>+ GST</small></span>
         </div>
-
-        {/* right, console + orbits + floating proof */}
-        <div style={{ position: 'relative', animation: 'lx-rise 1.1s cubic-bezier(.16,1,.3,1) both .5s' }}>
-          <OrbitField />
-          <div style={{ position: 'relative' }}>
-            <AgentConsole />
-            <ScoreRingCard />
-            <CitedToast />
-          </div>
-        </div>
+        <div className="hp-bar"><i style={cssVars({ '--w': `${(GROWTH.monthly / PRICE_MAX) * 100}%`, '--d': '400ms' })} /></div>
       </div>
-    </section>
-  );
-}
-
-/* ────────────────────────────────────────────────────────────────────────
-   Marquee + animated stats
-   ──────────────────────────────────────────────────────────────────────── */
-function Marquee() {
-  const items = [
-    'ANSWER-FIRST STRUCTURE', 'FAQ SCHEMA', 'E-E-A-T SIGNALS', 'ZONE MATRIX', 'CITATION GAPS',
-    'PGVECTOR EMBEDDINGS', 'TOPICAL AUTHORITY', 'ZERO-CLICK RISK', 'KEYWORD INTELLIGENCE',
-    '12-WEEK ROADMAP', 'INTERNAL LINK GRAPH', 'ENTITY COVERAGE',
-    'AI VISIBILITY TRACKING', 'SHARE OF VOICE', 'CITATION LEADERBOARD',
-  ];
-  const row = [...items, ...items];
-  return (
-    <div className="lx-marquee">
-      <div className="lx-marquee-track">
-        {row.map((t, i) => (
-          <span key={i} className="lx-mono" style={{ fontSize: 11.5, letterSpacing: 2.4, color: 'var(--shell-text-faint)', display: 'flex', alignItems: 'center', gap: 56, whiteSpace: 'nowrap' }}>
-            {t}
-            <span style={{ color: 'var(--shell-green)', fontSize: 9 }}>◆</span>
-          </span>
-        ))}
-      </div>
+      <p className="hp-pb-foot">
+        Published monthly list prices, converted at about ₹{USD_INR} to the dollar, before GST and card fees.
+        Monitoring-only tools such as Otterly.AI ($29) and Peec AI ($95) cost less, but they do not check your
+        pages, plan your content or write it.
+      </p>
     </div>
   );
 }
 
-function Stats() {
-  const stats = [
-    { to: 500, suffix: '+', label: 'Pages crawled per run' },
-    { to: 11, suffix: '', label: 'AI citability signals scored' },
-    { to: 4, suffix: '', label: 'Strategic AEO zones mapped' },
-    { to: 12, suffix: 'wk', label: 'Keyword-backed content roadmap' },
-  ];
+function Compare() {
+  const times = Math.round(PRICE_MAX / GROWTH.monthly);
+  // Rounded DOWN to the thousand: the dollar figure is already an estimate.
+  const saved = Math.floor((PRICE_MAX - GROWTH.monthly) / 1000) * 1000;
   return (
-    <div style={{ background: 'var(--lx-bg-alt)', borderBottom: '1px solid var(--lx-card-border)' }}>
-      <div style={{ maxWidth: 1180, margin: '0 auto', padding: '0 28px', display: 'flex', flexWrap: 'wrap' }}>
-        {stats.map((s, i) => (
-          <Reveal key={s.label} delay={i * 120} style={{ flex: 1, minWidth: 180 }}>
-            <div style={{ padding: '38px 26px', borderRight: i < stats.length - 1 ? '1px solid var(--lx-card-border)' : 'none' }}>
-              <div style={{ fontSize: 40, fontWeight: 700, letterSpacing: '-2px', color: 'var(--shell-text-strong)', marginBottom: 6 }}>
-                <CountUp to={s.to} suffix={s.suffix} />
-              </div>
-              <div className="lx-mono" style={{ fontSize: 11, letterSpacing: 1, color: 'var(--shell-text-muted)' }}>{s.label.toUpperCase()}</div>
-            </div>
-          </Reveal>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/* ────────────────────────────────────────────────────────────────────────
-   [01] The shift
-   ──────────────────────────────────────────────────────────────────────── */
-function ShiftSection() {
-  const cards = [
-    { label: 'Google AI Overviews', dot: '#4285F4', pct: '40%', stat: 'of searches now trigger an AI Overview', desc: 'One synthesized answer replaces ten blue links. Pages that aren\'t structured for citation simply don\'t appear, no matter how well they rank.' },
-    { label: 'ChatGPT + Search', dot: '#10A37F', pct: '100M+', stat: 'daily users asking buying questions', desc: 'ChatGPT cites sources directly. Without answer-first structure, FAQ schema, and author signals, your pages are invisible to the model.' },
-    { label: 'Perplexity', dot: '#20B2AA', pct: '15M+', stat: 'monthly users expecting cited answers', desc: 'Perplexity rewards factual density, clear authorship, and structured data, exactly the signals OPSYRA audits and fixes on every page.' },
-  ];
-  return (
-    <section style={{ ...WRAP, position: 'relative' }}>
-      <Reveal>
-        <SectionTag>[01] // THE SHIFT</SectionTag>
-        <H2>Search didn't die.<br />It started <span className="lx-grad-text">answering back.</span></H2>
-        <Sub>AI engines answer queries directly from your content, or your competitors'. Being indexed is no
-        longer the game. Being <strong style={{ color: 'var(--shell-text-secondary)' }}>cited</strong> is.</Sub>
-      </Reveal>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(290px,1fr))', gap: 16, margin: '52px 0 40px' }}>
-        {cards.map((c, i) => (
-          <Reveal key={c.label} delay={i * 140}>
-            <div className="lx-card" onMouseMove={trackSpot} style={{ height: '100%', boxSizing: 'border-box' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 16 }}>
-                <span style={{ width: 9, height: 9, borderRadius: '50%', background: c.dot, boxShadow: `0 0 10px ${c.dot}` }} />
-                <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--shell-text-secondary)' }}>{c.label}</span>
-              </div>
-              <p style={{ fontSize: 13.5, color: 'var(--shell-text-muted)', lineHeight: 1.8, margin: '0 0 22px' }}>{c.desc}</p>
-              <div style={{ borderTop: '1px solid var(--lx-card-border)', paddingTop: 18 }}>
-                <div style={{ fontSize: 30, fontWeight: 700, letterSpacing: '-1.2px', color: 'var(--shell-text-strong)', marginBottom: 4 }}>{c.pct}</div>
-                <div className="lx-mono" style={{ fontSize: 10.5, color: 'var(--shell-text-faint)', letterSpacing: .6 }}>{c.stat.toUpperCase()}</div>
-              </div>
-            </div>
-          </Reveal>
-        ))}
-      </div>
-
-      <Reveal delay={120}>
-        <div style={{
-          background: 'var(--lx-green-tint)', border: '1px solid var(--lx-green-border)', borderRadius: 16,
-          padding: '22px 26px', display: 'flex', alignItems: 'center', gap: 18,
-        }}>
-          <Logo size={40} />
-          <p style={{ margin: 0, fontSize: 14.5, color: 'var(--shell-text-secondary)', lineHeight: 1.75 }}>
-            <span style={{ color: 'var(--shell-green)', fontWeight: 700 }}>OPSYRA shows you exactly why AI skips your content</span>, it
-            scores every page on citability, measures whether engines actually cite you, then generates a per-page fix plan
-            covering schema, structure, authorship, and format for everything that scores under 70.
+    <section className="hp-sec is-white" id="compare">
+      <div className="hp-wrap">
+        <div className="hp-head hp-rv">
+          <Label>Why OPSYRA</Label>
+          <h2 className="hp-h2">Other tools only watch. OPSYRA does the work.</h2>
+          <p className="hp-p">
+            Most AI visibility tools give you a dashboard that says you are invisible, and leave the rest to you.
+            OPSYRA finds the problem, fixes it, writes the content and proves it worked.
           </p>
         </div>
-      </Reveal>
-    </section>
-  );
-}
 
-/* ────────────────────────────────────────────────────────────────────────
-   [02] Pipeline, three connected phases
-   ──────────────────────────────────────────────────────────────────────── */
-function PipelineSection() {
-  const phases = [
-    {
-      n: '01', title: 'Crawl', color: '#22d3ee', rgb: '34,211,238',
-      desc: 'A BFS deep crawler maps every page on your domain, content, headings, metadata, schema, publishing signals. Zero configuration.',
-      items: ['500+ pages per run, robots.txt respected', 'Sitemap parsing + URL normalisation', 'Page type, funnel stage & intent detection'],
-    },
-    {
-      n: '02', title: 'Analyse', color: '#00d97e', rgb: '0,217,126',
-      desc: 'Every page is scored on 11 AI-citability signals, E-E-A-T audited, and embedded into a 1536-dimension vector space.',
-      items: ['Citability score 0–100 per page', 'E-E-A-T audit + zero-click risk rating', 'Business intelligence profile via a premium-tier LLM'],
-    },
-    {
-      n: '03', title: 'Strategize', color: '#a78bfa', rgb: '167,139,250',
-      desc: 'Authority scoring, zone classification, and live web research compile into a 12-week keyword-backed content roadmap.',
-      items: ['AEO Zone Matrix + topical authority', 'Signal-validated content gap detection', '12-week roadmap with writer briefs'],
-    },
-  ];
-  return (
-    <section id="pipeline" style={{ background: 'var(--lx-bg-alt)', borderTop: '1px solid var(--lx-card-border)', borderBottom: '1px solid var(--lx-card-border)', position: 'relative', overflow: 'hidden' }}>
-      <div className="lx-orb lx-orb-b" style={{ width: 460, height: 460, top: -200, right: '20%', opacity: .6 }} />
-      <div style={WRAP}>
-        <Reveal>
-          <SectionTag>[02] // THE PIPELINE</SectionTag>
-          <H2>Drop a URL.<br />The agent does the rest.</H2>
-          <Sub>Three autonomous phases run back-to-back, no setup, no integrations, no manual tagging.
-          Re-crawls keep everything fresh automatically.</Sub>
-        </Reveal>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))', gap: 0, marginTop: 60, alignItems: 'stretch' }}>
-          {phases.map((p, i) => (
-            <div key={p.n} style={{ display: 'flex', flexDirection: 'column' }}>
-              {/* connector row */}
-              <div style={{ display: 'flex', alignItems: 'center', marginBottom: 26 }}>
-                <Reveal delay={i * 200} dir="scale">
-                  <div style={{
-                    width: 52, height: 52, borderRadius: 15, flexShrink: 0,
-                    background: `rgba(${p.rgb},.1)`, border: `1px solid rgba(${p.rgb},.35)`,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    boxShadow: `0 0 24px rgba(${p.rgb},.18)`,
-                  }}>
-                    <span className="lx-mono" style={{ fontSize: 15, fontWeight: 700, color: p.color }}>{p.n}</span>
-                  </div>
-                </Reveal>
-                {i < phases.length - 1 && <div className="lx-pipe-line" style={{ flex: 1, margin: '0 14px' }} />}
-                {i === phases.length - 1 && <div style={{ flex: 1 }} />}
-              </div>
-
-              <Reveal delay={i * 200 + 120} style={{ flex: 1, display: 'flex' }}>
-                <div className="lx-card" onMouseMove={trackSpot} style={{ marginRight: i < phases.length - 1 ? 18 : 0, flex: 1, boxSizing: 'border-box' }}>
-                  <h3 style={{ fontSize: 21, fontWeight: 700, margin: '0 0 12px', letterSpacing: '-.5px', color: 'var(--shell-text-strong)' }}>{p.title}</h3>
-                  <p style={{ fontSize: 13.5, color: 'var(--shell-text-muted)', lineHeight: 1.8, margin: '0 0 20px' }}>{p.desc}</p>
-                  <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {p.items.map(item => (
-                      <li key={item} style={{ display: 'flex', alignItems: 'flex-start', gap: 9, fontSize: 12.5, color: 'var(--shell-text-secondary)' }}>
-                        <svg width="13" height="13" viewBox="0 0 12 12" fill="none" style={{ marginTop: 2, flexShrink: 0 }}>
-                          <path d="M2 6l3 3 5-5" stroke={p.color} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                        {item}
-                      </li>
+        <div className="hp-cmp hp-rv">
+          <div className="hp-cmp-scroll">
+            <table className="hp-table">
+              <caption className="hp-sr">What OPSYRA does compared with other AEO tools</caption>
+              <thead>
+                <tr>
+                  <th scope="col">What you get</th>
+                  {TOOLS.map((t, i) => <th key={t} scope="col" className={i === 0 ? 'is-us' : undefined}>{t}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {COMPARE_ROWS.map(row => (
+                  <tr key={row.label}>
+                    <th scope="row">{row.label}</th>
+                    {row.cells.map((c, i) => (
+                      <td key={TOOLS[i]} className={i === 0 ? 'is-us' : undefined}><MarkCell cell={c} /></td>
                     ))}
-                  </ul>
-                </div>
-              </Reveal>
-            </div>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/* ────────────────────────────────────────────────────────────────────────
-   [03] Citability scoring, bars animate in on scroll
-   ──────────────────────────────────────────────────────────────────────── */
-const SIGNALS = [
-  { signal: 'Answer-first opening paragraph', pts: 15, max: 15 },
-  { signal: 'FAQ schema markup', pts: 15, max: 15 },
-  { signal: 'Article / HowTo schema', pts: 8, max: 10 },
-  { signal: 'Question-style headings', pts: 9, max: 10 },
-  { signal: 'Citable block structure', pts: 8, max: 10 },
-  { signal: 'Author byline present', pts: 10, max: 10 },
-  { signal: 'Original data or statistics', pts: 7, max: 10 },
-  { signal: 'Word count in optimal range', pts: 5, max: 5 },
-  { signal: 'Authority outbound links', pts: 3, max: 5 },
-  { signal: 'Freshness (< 12 months)', pts: 0, max: 5 },
-  { signal: 'Meta description quality', pts: 2, max: 5 },
-];
-
-function ScoringSection() {
-  const { ref, inView } = useInView<HTMLDivElement>(0.3);
-  return (
-    <section style={{ ...WRAP, position: 'relative' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(330px,1fr))', gap: 64, alignItems: 'center' }}>
-        <Reveal dir="left">
-          <SectionTag>[03] // CITABILITY ENGINE</SectionTag>
-          <H2 maxWidth={460}>11 signals decide if AI <span className="lx-grad-text">cites you or skips you.</span></H2>
-          <Sub maxWidth={440}>Every crawled page gets scored on the exact signals answer engines use to pick sources.
-          Anything under 70 receives an AI-generated fix plan, with copy-paste schema included.</Sub>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 30 }}>
-            {[
-              { band: 'Highly Citable', range: '≥ 80', color: '#4ade80' },
-              { band: 'Partially Citable', range: '55–79', color: '#fbbf24' },
-              { band: 'Needs Work', range: '30–54', color: '#fb923c' },
-              { band: 'Not AI-Ready', range: '< 30', color: '#f87171' },
-            ].map((b, i) => (
-              <Reveal key={b.band} delay={i * 110}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-                  <span style={{ width: 9, height: 9, borderRadius: '50%', background: b.color, boxShadow: `0 0 8px ${b.color}66`, flexShrink: 0 }} />
-                  <span style={{ fontSize: 13.5, color: 'var(--shell-text-secondary)', flex: 1, fontWeight: 600 }}>{b.band}</span>
-                  <span className="lx-mono" style={{ fontSize: 11, color: 'var(--shell-text-faint)' }}>{b.range}</span>
-                </div>
-              </Reveal>
-            ))}
-          </div>
-        </Reveal>
-
-        <Reveal dir="right" delay={150}>
-          <div ref={ref} className={`lx-card${inView ? ' lx-in' : ''}`} style={{ padding: 0, cursor: 'default' }} onMouseMove={trackSpot}>
-            <div style={{ padding: '16px 22px', borderBottom: '1px solid var(--lx-card-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-              <span className="lx-mono" style={{ fontSize: 11.5, color: 'var(--shell-text-faint)' }}>yoursite.com/blog/best-practices</span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                <span style={{ fontSize: 24, fontWeight: 800, color: 'var(--shell-green)' }}>{inView ? <CountUp to={82} duration={1400} /> : 0}</span>
-                <span className="lx-mono" style={{ fontSize: 9.5, padding: '4px 9px', background: 'rgba(74,222,128,.1)', border: '1px solid rgba(74,222,128,.3)', borderRadius: 6, color: '#4ade80', fontWeight: 700, letterSpacing: .8 }}>HIGHLY CITABLE</span>
-              </div>
-            </div>
-            <div style={{ padding: '10px 22px 18px' }}>
-              {SIGNALS.map((s, i) => (
-                <div key={s.signal} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: i < SIGNALS.length - 1 ? '1px solid var(--lx-card-border)' : 'none' }}>
-                  <span style={{ flex: 1, fontSize: 12, color: 'var(--shell-text-muted)' }}>{s.signal}</span>
-                  <div className="lx-bar" style={{ width: 86, flexShrink: 0 }}>
-                    <div
-                      className="lx-bar-fill"
-                      style={{
-                        ['--bar-w' as string]: `${(s.pts / s.max) * 100}%`,
-                        ['--bar-delay' as string]: `${i * 90}ms`,
-                        background: s.pts === s.max ? 'var(--shell-green)' : s.pts >= s.max * .6 ? '#fbbf24' : '#f87171',
-                      } as CSSProperties}
-                    />
-                  </div>
-                  <span className="lx-mono" style={{ fontSize: 11, color: s.pts === s.max ? 'var(--shell-green)' : 'var(--shell-text-faint)', width: 36, textAlign: 'right', flexShrink: 0 }}>
-                    {s.pts}/{s.max}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </Reveal>
-      </div>
-    </section>
-  );
-}
-
-/* ────────────────────────────────────────────────────────────────────────
-   [04] Zone matrix
-   ──────────────────────────────────────────────────────────────────────── */
-function ZoneMatrixSection() {
-  const zones = [
-    { zone: 'A', name: 'CITED', color: '#00d97e', rgb: '0,217,126', tags: ['HIGH COVERAGE', 'AI CITES YOU'], action: 'Defend and optimise citation frequency' },
-    { zone: 'B', name: 'PROTECT CLICKS', color: '#fbbf24', rgb: '251,191,36', tags: ['HIGH COVERAGE', 'AI SELF-ANSWERS'], action: 'Add unique data AI cannot replicate' },
-    { zone: 'C', name: 'SKIP / REBUILD', color: '#f87171', rgb: '248,113,113', tags: ['LOW COVERAGE', 'AI SELF-ANSWERS'], action: 'Consolidate thin content, pivot to gaps' },
-    { zone: 'D', name: 'OPPORTUNITY ★', color: '#a78bfa', rgb: '167,139,250', tags: ['LOW COVERAGE', 'AI CITES SOURCES'], action: 'Build fast, highest-leverage zone' },
-  ];
-  return (
-    <section style={{ background: 'var(--lx-bg-alt)', borderTop: '1px solid var(--lx-card-border)', borderBottom: '1px solid var(--lx-card-border)', position: 'relative', overflow: 'hidden' }}>
-      <div className="lx-orb lx-orb-c" style={{ width: 500, height: 500, bottom: -260, left: -160, opacity: .7 }} />
-      <div style={WRAP}>
-        <Reveal>
-          <div style={{ textAlign: 'center', marginBottom: 56 }}>
-            <SectionTag>[04] // ZONE MATRIX</SectionTag>
-            <H2 center maxWidth={580}>Every topic mapped to one of four strategic zones.</H2>
-            <Sub center maxWidth={500}>Coverage versus AI answerability, the matrix tells you exactly where to build, protect, and cut.</Sub>
-          </div>
-        </Reveal>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(290px,1fr))', gap: 14, maxWidth: 880, margin: '0 auto' }}>
-          {zones.map((z, i) => (
-            <Reveal key={z.zone} delay={i * 130} dir={i % 2 === 0 ? 'left' : 'right'}>
-              <div className="lx-card" onMouseMove={trackSpot} style={{ height: '100%', boxSizing: 'border-box' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-                  <div style={{
-                    width: 40, height: 40, borderRadius: 12,
-                    background: `rgba(${z.rgb},.12)`, border: `1.5px solid rgba(${z.rgb},.4)`,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    boxShadow: `0 0 18px rgba(${z.rgb},.18)`,
-                  }}>
-                    <span style={{ fontSize: 17, fontWeight: 800, color: z.color }}>{z.zone}</span>
-                  </div>
-                  <span className="lx-mono" style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--shell-text-secondary)', letterSpacing: 1 }}>{z.name}</span>
-                </div>
-                <div style={{ display: 'flex', gap: 7, marginBottom: 16, flexWrap: 'wrap' }}>
-                  {z.tags.map(t => (
-                    <span key={t} className="lx-mono" style={{ fontSize: 9.5, padding: '3px 9px', borderRadius: 5, background: 'var(--lx-chip-bg)', color: 'var(--shell-text-muted)', border: '1px solid var(--lx-card-border)', letterSpacing: .6 }}>
-                      {t}
-                    </span>
-                  ))}
-                </div>
-                <div className="lx-mono" style={{ fontSize: 11.5, color: z.color, display: 'flex', alignItems: 'center', gap: 7 }}>
-                  <svg width="11" height="11" viewBox="0 0 10 10" fill="none">
-                    <path d="M2 5h6M5 2l3 3-3 3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                  {z.action}
-                </div>
-              </div>
-            </Reveal>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/* ────────────────────────────────────────────────────────────────────────
-   [05] Capabilities, bento grid
-   ──────────────────────────────────────────────────────────────────────── */
-function CapabilitiesSection() {
-  const caps = [
-    { icon: '◉', title: 'Deep Crawler', desc: 'BFS traversal across 500+ pages with robots.txt compliance, sitemap parsing, and full metadata extraction, zero manual tagging.' },
-    { icon: '▲', title: 'Authority Scorer', desc: 'Coverage × Depth model scores every topic cluster and pins it to zones A–D, so you always know where the next hour of effort pays most.', stat: { label: 'AVG AUTHORITY GAIN', val: '+34 pts', pct: 70 } },
-    { icon: '◎', title: 'Gap Detector', desc: 'Signal-validated gaps across subtopic, funnel, FAQ, entity, and cluster depth, plus AI-citation and click-worthy gaps from a strategic LLM layer.', stat: { label: 'GAP RELEVANCE', val: '91.2%', pct: 91 } },
-    { icon: '⬢', title: 'AEO Audit', desc: '11-signal citability score per page with E-E-A-T audit, zero-click risk, schema detection, and JSON-LD generated for you.' },
-    { icon: '◈', title: 'Keyword Engine', desc: 'Real search volume, difficulty, and CPC from DataForSEO Labs attached to every gap and every roadmap brief.', stat: { label: 'KEYWORD COVERAGE', val: '85.4%', pct: 85 } },
-    { icon: '▦', title: 'Content Roadmap', desc: '12-week publishing calendar with full AEO writer briefs, answer-first openings, FAQ blocks, schema, and author-signal requirements per piece.' },
-    { icon: '∞', title: 'Link Architect', desc: 'Cosine similarity over 1536-D embeddings surfaces every high-relevance internal link with anchor text and reasoning.' },
-    { icon: '✦', title: 'Article Generator', desc: 'Multi-stage pipeline turns approved gaps into business-asset articles grounded in your real product facts, voice, and personas.' },
-    { icon: '◍', title: 'AI Visibility Tracker', desc: 'Probes ChatGPT Search, Perplexity, and Tavily with real buyer queries and measures whether they cite you, share of voice, brand recognition, and the domains they cite instead.', stat: { label: 'MEASURED, NOT ESTIMATED', val: 'weekly', pct: 100 } },
-  ];
-  return (
-    <section style={WRAP}>
-      <Reveal>
-        <SectionTag>[05] // CAPABILITIES</SectionTag>
-        <H2>A complete intelligence stack<br />for AI-era SEO.</H2>
-        <Sub>Nine specialised modules run automatically, across every crawl and a weekly AI-visibility sweep. No add-ons, no per-seat upsells.</Sub>
-      </Reveal>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(265px,1fr))', gap: 15, marginTop: 52 }}>
-        {caps.map((c, i) => (
-          <Reveal key={c.title} delay={(i % 4) * 110}>
-            <div className="lx-card" onMouseMove={trackSpot} style={{ height: '100%', boxSizing: 'border-box' }}>
-              <div style={{
-                width: 42, height: 42, borderRadius: 12, marginBottom: 16,
-                background: 'var(--lx-green-tint)', border: '1px solid var(--lx-green-border)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: 18, color: 'var(--shell-green)',
-              }}>
-                {c.icon}
-              </div>
-              <h3 style={{ fontSize: 15.5, fontWeight: 700, margin: '0 0 9px', color: 'var(--shell-text-strong)' }}>{c.title}</h3>
-              <p style={{ fontSize: 13, color: 'var(--shell-text-muted)', lineHeight: 1.78, margin: c.stat ? '0 0 18px' : 0 }}>{c.desc}</p>
-              {c.stat && (
-                <div style={{ borderTop: '1px solid var(--lx-card-border)', paddingTop: 14 }}>
-                  <div className="lx-mono" style={{ fontSize: 9.5, color: 'var(--shell-text-faint)', letterSpacing: 1.6, marginBottom: 9 }}>{c.stat.label}</div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-                    <div className="lx-bar" style={{ flex: 1 }}>
-                      <div className="lx-bar-fill" style={{ ['--bar-w' as string]: `${c.stat.pct}%`, background: 'var(--shell-green)', width: `${c.stat.pct}%` } as CSSProperties} />
-                    </div>
-                    <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--shell-green)', flexShrink: 0 }}>{c.stat.val}</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          </Reveal>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-/* ────────────────────────────────────────────────────────────────────────
-   [06] Roadmap, timeline
-   ──────────────────────────────────────────────────────────────────────── */
-function RoadmapSection() {
-  const items = [
-    { q: 'Q3 2026', t: 'Competitor Intelligence', d: 'Auto-crawl top competitors and surface every keyword gap and content-depth difference side by side.' },
-    { q: 'Q3 2026', t: 'Search Console Overlay', d: 'Connect GSC to overlay real impressions and CTR on every gap and recommendation.' },
-    { q: 'Q4 2026', t: 'SERP & Citation Tracking', d: 'Weekly position + AI citation tracking for every target keyword, with drop alerts.' },
-    { q: 'Q4 2026', t: 'Content Refresh Engine', d: 'Auto-detect stale pages and regenerate briefs to recover lost rankings before they cost you.' },
-    { q: 'Q1 2027', t: 'Agency Mode', d: 'Multi-client workspaces with white-label branding and consolidated pipeline status.' },
-    { q: 'Q1 2027', t: 'CMS Integrations', d: 'One-click publish to WordPress, Webflow, Ghost, and Contentful straight from the roadmap.' },
-  ];
-  return (
-    <section id="roadmap" style={{ background: 'var(--lx-bg-alt)', borderTop: '1px solid var(--lx-card-border)', position: 'relative', overflow: 'hidden' }}>
-      <div className="lx-orb lx-orb-a" style={{ width: 420, height: 420, top: -180, right: -120, opacity: .55 }} />
-      <div style={WRAP}>
-        <Reveal>
-          <SectionTag>[06] // ROADMAP</SectionTag>
-          <H2>What ships next.</H2>
-          <Sub>The platform is in active development across three release windows.</Sub>
-        </Reveal>
-
-        <div style={{ marginTop: 56, position: 'relative', paddingLeft: 28 }}>
-          <div className="lx-pipe-line-v" style={{ position: 'absolute', left: 0, top: 8, bottom: 8 }} />
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: 16 }}>
-            {items.map((r, i) => (
-              <Reveal key={r.t} delay={i * 100}>
-                <div className="lx-card" onMouseMove={trackSpot} style={{ position: 'relative', height: '100%', boxSizing: 'border-box', padding: 24 }}>
-                  <div className="lx-mono" style={{ fontSize: 10, color: 'var(--shell-green)', letterSpacing: 1.4, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 7 }}>
-                    <span style={{ width: 7, height: 7, borderRadius: '50%', border: '1.5px solid var(--shell-green)' }} />
-                    {r.q}
-                  </div>
-                  <h3 style={{ fontSize: 14.5, fontWeight: 700, margin: '0 0 8px', color: 'var(--shell-text-secondary)' }}>{r.t}</h3>
-                  <p style={{ fontSize: 12.5, color: 'var(--shell-text-muted)', lineHeight: 1.74, margin: 0 }}>{r.d}</p>
-                </div>
-              </Reveal>
-            ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
-      </div>
-    </section>
-  );
-}
+        <p className="hp-cmp-note">
+          From each tool’s published features and prices when we wrote our comparison. Prices change, so check before
+          you buy. Read the <Link to="/blog/best-aeo-tools" className="hp-link">full roundup</Link> or{' '}
+          <Link to="/opsyra-vs-profound" className="hp-link">OPSYRA vs Profound</Link>.
+        </p>
 
-/* ────────────────────────────────────────────────────────────────────────
-   [07] Final CTA + footer
-   ──────────────────────────────────────────────────────────────────────── */
-function FinalCTA({ onAuth }: { onAuth: () => void }) {
-  const navigate = useNavigate();
-  return (
-    <section style={{ padding: '120px 28px', position: 'relative', overflow: 'hidden' }}>
-      <div className="lx-orb lx-orb-a" style={{ width: 600, height: 600, top: '50%', left: '50%', transform: 'translate(-50%,-50%)', opacity: .8 }} />
-      <div className="lx-gridbg" />
-      <Reveal dir="scale">
-        <div className="lx-border-spin" style={{ maxWidth: 860, margin: '0 auto' }}>
-          <div className="lx-border-spin-inner" style={{ padding: '76px 40px', textAlign: 'center' }}>
-            <div className="lx-gridbg" style={{ opacity: .7 }} />
-            <div style={{ position: 'relative' }}>
-              <SectionTag>[07] // INITIALIZE</SectionTag>
-              <h2 style={{ fontSize: 'clamp(32px,4.6vw,58px)', fontWeight: 700, letterSpacing: '-2.2px', margin: '0 0 18px', lineHeight: 1.05, color: 'var(--shell-text-strong)' }}>
-                Start getting cited<br /><span className="lx-grad-text">in AI search today.</span>
-              </h2>
-              <p style={{ color: 'var(--shell-text-muted)', fontSize: 16, margin: '0 auto 42px', lineHeight: 1.85, maxWidth: 520 }}>
-                Drop your URL. Citability scores, zone matrix, validated gaps, measured AI-engine citations,
-                and a 12-week keyword-backed roadmap, in minutes, not weeks.
-              </p>
-              <div style={{ display: 'flex', gap: 13, justifyContent: 'center', flexWrap: 'wrap', marginBottom: 20 }}>
-                <button className="lx-btn-primary" onClick={onAuth} style={{ padding: '17px 42px', fontSize: 16 }}>Get Started&nbsp;&nbsp;→</button>
-                <button className="lx-btn-ghost" onClick={onAuth} style={{ padding: '17px 30px', fontSize: 16 }}>Sign In</button>
-                <button className="lx-btn-ghost" onClick={() => navigate('/pricing')} style={{ padding: '17px 30px', fontSize: 16 }}>View Pricing</button>
-              </div>
-              <p className="lx-mono" style={{ fontSize: 11, color: 'var(--shell-text-faint)', margin: 0, letterSpacing: 1 }}>
-                FULL ACCESS FROM DAY ONE · CANCEL ANYTIME
-              </p>
+        <div className="hp-price">
+          <div className="hp-price-copy hp-rv">
+            <h3>More of the work done, for a fraction of the price</h3>
+            <div className="hp-save">
+              <b>{inr(saved)} less</b>
+              <span>every month than Profound’s plan for three AI assistants</span>
             </div>
-          </div>
-        </div>
-      </Reveal>
-    </section>
-  );
-}
-
-/* Social links — brand icons rendered as inline SVG (no icon dep needed here) */
-const SOCIALS: { label: string; href: string; icon: ReactNode }[] = [
-  {
-    label: 'LinkedIn',
-    href: 'https://www.linkedin.com/company/opsyra/',
-    icon: (
-      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <path d="M20.45 20.45h-3.56v-5.57c0-1.33-.02-3.04-1.85-3.04-1.85 0-2.14 1.45-2.14 2.94v5.67H9.34V9h3.42v1.56h.05c.48-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.45v6.29zM5.34 7.43a2.07 2.07 0 1 1 0-4.14 2.07 2.07 0 0 1 0 4.14zM7.12 20.45H3.56V9h3.56v11.45zM22.22 0H1.77C.79 0 0 .77 0 1.73v20.54C0 23.23.79 24 1.77 24h20.45c.98 0 1.78-.77 1.78-1.73V1.73C24 .77 23.2 0 22.22 0z" />
-      </svg>
-    ),
-  },
-  {
-    label: 'X (Twitter)',
-    href: 'https://x.com/opsyraai',
-    icon: (
-      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <path d="M18.9 1.15h3.68l-8.04 9.19L24 22.85h-7.41l-5.8-7.58-6.64 7.58H.46l8.6-9.83L0 1.15h7.6l5.24 6.93 6.06-6.93zm-1.29 19.5h2.04L6.48 3.24H4.29l13.32 17.41z" />
-      </svg>
-    ),
-  },
-  {
-    label: 'Instagram',
-    href: 'https://www.instagram.com/opsyra.in',
-    icon: (
-      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <path d="M12 2.16c3.2 0 3.58.01 4.85.07 1.17.05 1.8.25 2.23.41.56.22.96.48 1.38.9.42.42.68.82.9 1.38.16.42.36 1.06.41 2.23.06 1.27.07 1.65.07 4.85s-.01 3.58-.07 4.85c-.05 1.17-.25 1.8-.41 2.23-.22.56-.48.96-.9 1.38-.42.42-.82.68-1.38.9-.42.16-1.06.36-2.23.41-1.27.06-1.65.07-4.85.07s-3.58-.01-4.85-.07c-1.17-.05-1.8-.25-2.23-.41a3.72 3.72 0 0 1-1.38-.9 3.72 3.72 0 0 1-.9-1.38c-.16-.42-.36-1.06-.41-2.23C2.17 15.58 2.16 15.2 2.16 12s.01-3.58.07-4.85c.05-1.17.25-1.8.41-2.23.22-.56.48-.96.9-1.38.42-.42.82-.68 1.38-.9.42-.16 1.06-.36 2.23-.41C8.42 2.17 8.8 2.16 12 2.16zm0 1.95c-3.15 0-3.52.01-4.76.07-1.15.05-1.77.24-2.19.41-.55.21-.94.47-1.35.88-.41.41-.67.8-.88 1.35-.16.42-.36 1.04-.41 2.19-.06 1.24-.07 1.61-.07 4.76s.01 3.52.07 4.76c.05 1.15.25 1.77.41 2.19.21.55.47.94.88 1.35.41.41.8.67 1.35.88.42.16 1.04.36 2.19.41 1.24.06 1.61.07 4.76.07s3.52-.01 4.76-.07c1.15-.05 1.77-.25 2.19-.41.55-.21.94-.47 1.35-.88.41-.41.67-.8.88-1.35.16-.42.36-1.04.41-2.19.06-1.24.07-1.61.07-4.76s-.01-3.52-.07-4.76c-.05-1.15-.25-1.77-.41-2.19a3.63 3.63 0 0 0-.88-1.35 3.63 3.63 0 0 0-1.35-.88c-.42-.16-1.04-.36-2.19-.41-1.24-.06-1.61-.07-4.76-.07zm0 3.32a4.57 4.57 0 1 1 0 9.14 4.57 4.57 0 0 1 0-9.14zm0 7.54a2.97 2.97 0 1 0 0-5.94 2.97 2.97 0 0 0 0 5.94zm5.82-7.74a1.07 1.07 0 1 1-2.14 0 1.07 1.07 0 0 1 2.14 0z" />
-      </svg>
-    ),
-  },
-  {
-    label: 'Facebook',
-    href: 'https://www.facebook.com/profile.php?id=61591154635569',
-    icon: (
-      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <path d="M24 12.07C24 5.4 18.63 0 12 0S0 5.4 0 12.07c0 6.03 4.39 11.03 10.13 11.93v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.69 4.53-4.69 1.31 0 2.69.24 2.69.24v2.97h-1.52c-1.49 0-1.96.93-1.96 1.89v2.25h3.33l-.53 3.49h-2.8V24C19.61 23.1 24 18.1 24 12.07z" />
-      </svg>
-    ),
-  },
-];
-
-function SocialLinks() {
-  return (
-    <div className="lx-social-row">
-      {SOCIALS.map(s => (
-        <a key={s.label} className="lx-social" href={s.href} target="_blank" rel="noopener noreferrer" title={s.label} aria-label={s.label}>
-          {s.icon}
-        </a>
-      ))}
-    </div>
-  );
-}
-
-function Footer() {
-  return (
-    <footer style={{ borderTop: '1px solid var(--lx-card-border)', padding: '52px 28px 34px', background: 'var(--lx-bg-alt)' }}>
-      <div style={{ maxWidth: 1180, margin: '0 auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 44, marginBottom: 44 }}>
-          <div style={{ maxWidth: 280 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 14, cursor: 'pointer' }} onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
-              <Logo size={26} />
-              <BrandWordmark size={14} />
-            </div>
-            <p style={{ fontSize: 12.5, color: 'var(--shell-text-muted)', margin: 0, lineHeight: 1.8 }}>
-              OPSYRA, the Optimization Platform for Search Yield, Ranking &amp; Answers. AI-driven SEO intelligence
-              for the answer-engine era, built for founders, agencies, and content teams serious about AI search.
+            <p>
+              Profound’s three-assistant plan costs about {NUMBER_WORDS[times] ?? times} times as much as OPSYRA Growth,
+              and still leaves the content planning to you. OPSYRA bills in rupees, so there are no foreign card fees
+              and no currency swings.
             </p>
-            <SocialLinks />
+            <ul className="hp-ticks">
+              <li><Check size={16} strokeWidth={2.6} />Pay by UPI, card or NetBanking</li>
+              <li><Check size={16} strokeWidth={2.6} />A proper GST invoice</li>
+              <li><Check size={16} strokeWidth={2.6} />Cancel any time</li>
+            </ul>
+            <p className="hp-honest">
+              <strong>Honest note:</strong> if your company needs SOC 2 or single sign-on, Profound is the better
+              choice today, and we will tell you so.
+            </p>
           </div>
-
-          {/* Columns mirror the shared PageFooter so the homepage exposes the
-              same destinations. Every entry is a real <a href>, these used to
-              be <div onClick>, which meant the most-linked page on the site
-              passed no crawlable links to anything. */}
-          <div style={{ display: 'flex', gap: 64, flexWrap: 'wrap' }}>
-            <div>
-              <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>PRODUCT</div>
-              {[
-                { label: 'AEO Platform',          path: '/answer-engine-optimization-tool' },
-                { label: 'AI Visibility Tracker', path: '/ai-visibility-tracker' },
-                { label: 'Pricing',               path: '/pricing' },
-              ].map(l => (
-                <Link key={l.label} className="lx-foot-link" to={l.path}>{l.label}</Link>
-              ))}
-            </div>
-            <div>
-              <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>RESOURCES</div>
-              {[
-                { label: 'Blog',                  path: '/blog' },
-                { label: 'Best AEO Tools',        path: '/blog/best-aeo-tools' },
-                { label: 'Profound Alternatives', path: '/profound-alternatives' },
-                { label: 'OPSYRA vs Profound',    path: '/opsyra-vs-profound' },
-                { label: 'AEO Tools in India',   path: '/blog/aeo-tools-india' },
-                { label: 'What is AEO?',          path: '/blog/what-is-answer-engine-optimization' },
-              ].map(l => (
-                <Link key={l.label} className="lx-foot-link" to={l.path}>{l.label}</Link>
-              ))}
-            </div>
-            <div>
-              <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>COMPANY</div>
-              <Link className="lx-foot-link" to="/about">About</Link>
-              <Link className="lx-foot-link" to="/contact">Contact</Link>
-              <a className="lx-foot-link" href="mailto:support@opsyra.in">support@opsyra.in</a>
-            </div>
-            <div>
-              <div className="lx-mono" style={{ fontSize: 10, fontWeight: 700, color: 'var(--shell-text-faint)', letterSpacing: 2, marginBottom: 16 }}>LEGAL</div>
-              {[
-                { label: 'Terms & Conditions',      path: '/terms' },
-                { label: 'Privacy Policy',          path: '/privacy' },
-                { label: 'Cancellation & Refund',   path: '/refund-policy' },
-              ].map(l => (
-                <Link key={l.label} className="lx-foot-link" to={l.path}>{l.label}</Link>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div style={{ borderTop: '1px solid var(--lx-card-border)', paddingTop: 22, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <p style={{ fontSize: 11.5, color: 'var(--shell-text-faint)', margin: 0 }}>© 2026 OPSYRA. All rights reserved.</p>
-          <p className="lx-mono" style={{ fontSize: 10.5, color: 'var(--shell-text-faint)', margin: 0, letterSpacing: 1.2 }}>BUILT FOR THE AI SEARCH ERA</p>
+          <div className="hp-rv"><PriceBars /></div>
         </div>
       </div>
-    </footer>
+    </section>
+  );
+}
+
+/* ────────────────────────────────────────────────────────────────────────
+   Pricing
+   ──────────────────────────────────────────────────────────────────────── */
+function Pricing() {
+  return (
+    <section className="hp-sec" id="pricing">
+      <div className="hp-wrap">
+        <div className="hp-head hp-rv">
+          <Label>Pricing</Label>
+          <h2 className="hp-h2">Simple plans, in rupees</h2>
+          <p className="hp-p">Start free. Upgrade when you are ready. Cancel any time.</p>
+        </div>
+
+        <div className="hp-plans">
+          {PLANS.map(p => (
+            <div key={p.name} className={`hp-plan${p.pick ? ' is-pick' : ''} hp-rv`}>
+              {p.pick && <span className="hp-plan-badge">Recommended</span>}
+              <div className="hp-plan-name">{p.name}</div>
+              <div className="hp-plan-for">{p.for}</div>
+              <div className="hp-plan-price">{p.price}{p.per && <small>{p.per} + GST</small>}</div>
+              <div className="hp-plan-sub">{p.sub}</div>
+              <ul>{p.ticks.map(t => <li key={t}><Check size={15} strokeWidth={2.6} />{t}</li>)}</ul>
+              <Link to={p.to} className={`hp-btn ${p.pick ? 'hp-btn-dark' : 'hp-btn-line'}`}>
+                {p.cta} <ArrowRight size={15} strokeWidth={2.2} />
+              </Link>
+            </div>
+          ))}
+        </div>
+
+        <div className="hp-agency hp-rv">
+          <div className="hp-agency-l">
+            <span className="hp-agency-ic"><Building2 size={20} strokeWidth={1.9} /></span>
+            <div>
+              <strong>Running an agency?</strong>
+              <p>Agency plans cover 10 to 60 client websites, with your logo on every report and read-only logins for your clients.</p>
+            </div>
+          </div>
+          <Link to="/contact" className="hp-btn hp-btn-line">Talk to us <ArrowRight size={15} strokeWidth={2.2} /></Link>
+        </div>
+
+        <p className="hp-price-note">
+          <span>Prices are in Indian rupees, plus 18% GST at checkout. Paying yearly saves 20% on Starter and Growth.</span>
+          <Link to="/pricing" className="hp-link">Compare every feature <ArrowUpRight size={15} strokeWidth={2.2} /></Link>
+        </p>
+      </div>
+    </section>
+  );
+}
+
+/* ────────────────────────────────────────────────────────────────────────
+   Who it is for
+   ──────────────────────────────────────────────────────────────────────── */
+function Audience() {
+  return (
+    <section className="hp-sec is-white" id="who-its-for">
+      <div className="hp-wrap">
+        <div className="hp-head hp-rv">
+          <Label>Who it is for</Label>
+          <h2 className="hp-h2">Built for the people who run the business</h2>
+          <p className="hp-p">No SEO background needed. If you can follow a to-do list, you can use OPSYRA.</p>
+        </div>
+        <ul className="hp-aud hp-rv">
+          {AUDIENCES.map((a, i) => (
+            <li key={a.title}>
+              <b>0{i + 1}</b>
+              <h3>{a.title}</h3>
+              <p>{a.text}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+/* ────────────────────────────────────────────────────────────────────────
+   FAQ (the same entries seoRoutes emits as FAQPage schema)
+   ──────────────────────────────────────────────────────────────────────── */
+function Faq() {
+  return (
+    <section className="hp-sec" id="faq">
+      <div className="hp-wrap">
+        <div className="hp-faq">
+          <div className="hp-head is-center hp-rv">
+            <h2 className="hp-h2">Frequently asked questions</h2>
+            <p className="hp-p">
+              Something else on your mind? <Link to="/contact" className="hp-link">Contact us</Link>
+            </p>
+          </div>
+          <div className="hp-faq-list">
+            {HOME_FAQS.map(f => (
+              <details key={f.question} className="hp-faq-item">
+                <summary>
+                  <h3 className="hp-faq-q">{f.question}</h3>
+                  <Plus size={20} strokeWidth={2} className="hp-faq-ic" aria-hidden="true" />
+                </summary>
+                <p className="hp-faq-a">{f.answer}</p>
+              </details>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ────────────────────────────────────────────────────────────────────────
+   Final call to action
+   ──────────────────────────────────────────────────────────────────────── */
+function FinalCta() {
+  const [site, setSite] = useState('');
+  return (
+    <section className="hp-final hp-dark">
+      <div className="hp-wrap hp-rv">
+        <Label>Start today</Label>
+        <h2 className="hp-h2">See what AI says about your business</h2>
+        <p className="hp-p">Your free audit checks ChatGPT, Gemini and Perplexity and shows you what to fix first. No card needed.</p>
+        <UrlForm id="final-site" value={site} onChange={setSite} />
+        <p className="hp-final-alt">Prefer to talk first? <Link to="/contact">Contact us</Link></p>
+      </div>
+    </section>
   );
 }
 
@@ -1246,26 +1108,25 @@ function Footer() {
    Page
    ──────────────────────────────────────────────────────────────────────── */
 export default function LandingPage() {
-  const navigate = useNavigate();
-  const goAuth = () => navigate('/auth');
-
   return (
     <>
       <style>{CSS}</style>
       <Seo />
-      <div className="lx-root">
-        <ScrollChrome onAuth={goAuth} />
-        <Hero onAuth={goAuth} />
-        <Marquee />
-        <Stats />
-        <ShiftSection />
-        <PipelineSection />
-        <ScoringSection />
-        <ZoneMatrixSection />
-        <CapabilitiesSection />
-        <RoadmapSection />
-        <FinalCTA onAuth={goAuth} />
-        <Footer />
+      <div className="hp">
+        <SiteNav />
+        <main>
+          <Hero />
+          <AssistantStrip />
+          <WhyItMatters />
+          <HowItWorks />
+          <Features />
+          <Compare />
+          <Pricing />
+          <Audience />
+          <Faq />
+          <FinalCta />
+        </main>
+        <SiteFooter />
       </div>
     </>
   );

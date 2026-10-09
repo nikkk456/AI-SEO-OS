@@ -1,15 +1,16 @@
 /**
- * Cancellation & Refund Policy — public legal page (/refund-policy).
+ * Cancellation & Refund Policy: public legal page (/refund-policy).
  * OPSYRA sells digital SaaS subscriptions and one-time digital reports (no
  * physical goods), so there is nothing to physically "return"; this is the
  * return/refund policy Razorpay requires. Review with a legal professional.
  */
-import { LegalLayout, LEGAL } from './LegalLayout';
+import { LegalLayout } from './LegalLayout';
+import { LEGAL } from './legalInfo';
 
 export default function RefundPolicyPage() {
   return (
     <LegalLayout
-      tag="// LEGAL"
+      tag="Legal"
       title="Cancellation & Refund Policy"
       intro={`${LEGAL.brand} provides digital software-as-a-service and digital reports. As there are no physical goods to ship or return, this policy explains how cancellations and refunds work for our subscriptions and one-time purchases.`}
     >
@@ -61,14 +62,14 @@ export default function RefundPolicyPage() {
       <ul>
         <li>Email <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a> from your registered account email.</li>
         <li>Include your registered email, the plan/product, the transaction/payment ID, the date, and the reason for the request.</li>
-        <li>We aim to review and respond to refund requests within <strong>3–5 business days</strong>.</li>
+        <li>We aim to review and respond to refund requests within <strong>3 to 5 business days</strong>.</li>
       </ul>
 
       <h2>7. Refund processing &amp; timelines</h2>
       <p>
         Approved refunds are processed to the <strong>original payment method</strong> via Razorpay. Once
-        approved, we initiate the refund within <strong>5–7 business days</strong>. After it is initiated, it
-        typically takes a further <strong>5–10 business days</strong> for the amount to reflect in your account,
+        approved, we initiate the refund within <strong>5 to 7 business days</strong>. After it is initiated, it
+        typically takes a further <strong>5 to 10 business days</strong> for the amount to reflect in your account,
         depending on your bank or card issuer. Any applicable taxes already remitted will be handled in
         accordance with law.
       </p>

@@ -1,17 +1,18 @@
 /**
- * Terms & Conditions — public legal page (/terms).
+ * Terms & Conditions: public legal page (/terms).
  * Template tailored to OPSYRA: an India-based, subscription SaaS that performs
  * AI-driven SEO/AEO analysis and AI content generation, billed via Razorpay.
  * Review with a legal professional before relying on it.
  */
-import { LegalLayout, LEGAL } from './LegalLayout';
+import { LegalLayout } from './LegalLayout';
+import { LEGAL } from './legalInfo';
 
 export default function TermsPage() {
   return (
     <LegalLayout
-      tag="// LEGAL"
+      tag="Legal"
       title="Terms & Conditions"
-      intro={`These Terms govern your access to and use of ${LEGAL.brand} and the services available at ${LEGAL.site}. Please read them carefully — by creating an account or using the platform, you agree to be bound by them.`}
+      intro={`These Terms govern your access to and use of ${LEGAL.brand} and the services available at ${LEGAL.site}. Please read them carefully. By creating an account or using the platform, you agree to be bound by them.`}
     >
       <h2>1. About these Terms</h2>
       <p>
@@ -27,10 +28,10 @@ export default function TermsPage() {
 
       <h2>2. Definitions</h2>
       <ul>
-        <li><strong>“Account”</strong> — the registered account you create to access the Service.</li>
-        <li><strong>“Subscription”</strong> — a recurring paid plan (e.g. Starter, Growth, PRO) or a one-time paid product (e.g. an Audit report).</li>
-        <li><strong>“Your Website”</strong> — any website, domain, or web property you submit to the Service for analysis.</li>
-        <li><strong>“Output”</strong> — reports, audits, scores, recommendations, and AI-generated content the Service produces for you.</li>
+        <li><strong>“Account”</strong>: the registered account you create to access the Service.</li>
+        <li><strong>“Subscription”</strong>: a recurring paid plan (e.g. Starter, Growth, PRO) or a one-time paid product (e.g. an Audit report).</li>
+        <li><strong>“Your Website”</strong>: any website, domain, or web property you submit to the Service for analysis.</li>
+        <li><strong>“Output”</strong>: reports, audits, scores, recommendations, and AI-generated content the Service produces for you.</li>
       </ul>
 
       <h2>3. Eligibility</h2>
