@@ -1,49 +1,63 @@
 /**
- * 404 — prerendered to dist/404.html and served by nginx with a real 404 status.
+ * 404: prerendered to dist/404.html and served by nginx with a real 404 status.
  *
- * Until now every unknown path returned HTTP 200 with the SPA shell, because
- * the nginx fallback answers anything with index.html. That creates unlimited
- * soft-404 crawl space: a crawler that stumbles on a bad link finds an endless
- * supply of distinct URLs that all return "success", and burns crawl budget on
- * them instead of on real pages.
+ * Before this, every unknown path returned HTTP 200 with the SPA shell, which
+ * gives crawlers an endless supply of "successful" URLs to waste crawl budget
+ * on. A lost visitor still gets a way back to the pages that matter.
  */
 import { Link } from 'react-router-dom';
-import { shellTheme as T } from '../components/shell';
-import { SHARED_CSS, PageNav, PageFooter, SectionTag } from './_shared';
+import { ArrowRight } from 'lucide-react';
+import { Seo } from '../components/Seo';
+import { SitePage, Label } from '../components/SiteKit';
+import type { SeoMeta } from '../lib/seo';
+
+/** Same head as the prerendered 404.html (scripts/prerender.mjs), for in-app navigation. */
+const NOT_FOUND_META: SeoMeta = {
+  path: '/404',
+  title: 'Page not found | OPSYRA',
+  description: 'That page does not exist or has moved.',
+  noindex: true,
+};
+
+const POPULAR = [
+  { label: 'Pricing', to: '/pricing', text: 'Plans in rupees, from a free audit up' },
+  { label: 'What is AEO?', to: '/blog/what-is-answer-engine-optimization', text: 'The basics, explained simply' },
+  { label: 'AI Visibility Tracker', to: '/ai-visibility-tracker', text: 'See if ChatGPT, Gemini and Perplexity mention you' },
+  { label: 'Blog', to: '/blog', text: 'Plain-English guides to AI search' },
+];
+
+const CSS = `
+  .nf-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 760px; margin-top: 40px; }
+  .nf-list a { display: block; padding: 18px 20px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); text-decoration: none; transition: border-color .15s; }
+  .nf-list a:hover { border-color: var(--ink-4); }
+  .nf-list strong { display: block; margin-bottom: 2px; font-size: 16px; font-weight: 600; color: var(--ink); }
+  .nf-list span { font-size: 14px; color: var(--ink-3); }
+  @media (max-width: 560px) { .nf-list { grid-template-columns: 1fr; } }
+`;
 
 export default function NotFoundPage() {
   return (
-    <div style={{ background: T.bg, color: T.textPrimary, minHeight: '100vh', fontFamily: "'Space Grotesk', system-ui, sans-serif" }}>
-      <style>{SHARED_CSS}</style>
-      <PageNav />
-
-      <main style={{ padding: '90px 40px 110px', maxWidth: 760, margin: '0 auto' }}>
-        <SectionTag>// 404</SectionTag>
-        <h1 style={{ fontSize: 'clamp(30px,4vw,44px)', fontWeight: 700, letterSpacing: '-1.6px', lineHeight: 1.12, margin: '0 0 18px', color: 'var(--shell-text-strong)' }}>
-          That page does not exist
-        </h1>
-        <p style={{ fontSize: 16.5, lineHeight: 1.8, color: T.textSecondary, margin: '0 0 30px' }}>
-          The link may be out of date, or the page may have moved. Here is where most
-          people are heading:
-        </p>
-
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 40 }}>
-          <Link to="/" className="pg-cta" style={{ padding: '11px 24px', fontSize: 14, borderRadius: 8 }}>
-            Home
-          </Link>
-          <Link to="/blog" className="pg-ghost" style={{ padding: '11px 24px', fontSize: 14, borderRadius: 8 }}>
-            Blog
-          </Link>
-          <Link to="/pricing" className="pg-ghost" style={{ padding: '11px 24px', fontSize: 14, borderRadius: 8 }}>
-            Pricing
-          </Link>
-          <Link to="/answer-engine-optimization-tool" className="pg-ghost" style={{ padding: '11px 24px', fontSize: 14, borderRadius: 8 }}>
-            What is AEO?
-          </Link>
+    <SitePage>
+      <style>{CSS}</style>
+      <Seo meta={NOT_FOUND_META} />
+      <section className="st-hero" style={{ paddingBottom: 96 }}>
+        <div className="st-wrap">
+          <Label>Page not found</Label>
+          <h1 className="st-h1">That page does not exist</h1>
+          <p className="st-lead">The link may be out of date, or the page may have moved. Here is where most people are heading.</p>
+          <div className="st-actions">
+            <Link to="/" className="st-btn st-btn-dark">Go to the homepage <ArrowRight size={16} strokeWidth={2.2} /></Link>
+          </div>
+          <div className="nf-list">
+            {POPULAR.map(p => (
+              <Link key={p.to} to={p.to}>
+                <strong>{p.label}</strong>
+                <span>{p.text}</span>
+              </Link>
+            ))}
+          </div>
         </div>
-      </main>
-
-      <PageFooter />
-    </div>
+      </section>
+    </SitePage>
   );
 }

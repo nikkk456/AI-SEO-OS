@@ -12,32 +12,12 @@ import {
 import { posts } from './blog';
 import { solutions } from './solutions';
 import { authors, authorByName } from './authors';
+// Rendered visibly on the homepage too: one source, so markup matches content.
+import { HOME_FAQS } from './homeFaqs';
+import { PRICING_FAQS } from './pricingFaqs';
 
 /** Stable @id for a person, referenced from every article they wrote. */
 const personId = (slug: string) => `${SITE_URL}/#person-${slug}`;
-
-const HOME_FAQS = [
-  {
-    question: 'What is Answer Engine Optimization (AEO)?',
-    answer:
-      'Answer Engine Optimization means setting up your website so AI assistants such as ChatGPT, Perplexity, Gemini and Google AI Overviews can pull an answer from it and name you as the source. Normal SEO competes for a click on a link. AEO competes to be the website an AI quotes inside its answer.',
-  },
-  {
-    question: 'How is AEO different from SEO?',
-    answer:
-      'SEO gets a page ranked in a list of links. AEO gets a passage quoted inside a generated answer. So the thing you optimise changes from the page to the section, and winning changes from a click to being named as a source. The two share most of the technical basics but differ on content structure, structured data and getting mentioned elsewhere.',
-  },
-  {
-    question: 'How does OPSYRA measure AI visibility?',
-    answer:
-      'OPSYRA builds a fixed set of up to 18 buyer questions for your business, asks them to live AI engines including Perplexity and ChatGPT, and records whether your website was quoted, in what position, and which websites were quoted instead. Nothing is estimated. Every number comes from a real answer an engine gave.',
-  },
-  {
-    question: 'How much does OPSYRA cost?',
-    answer:
-      'OPSYRA starts at 1,499 rupees a month for a full audit of one website. Starter and Growth add missing topic analysis, the 12 week publishing plan and article generation. Prices include GST and are billed in Indian rupees.',
-  },
-];
 
 /** Static marketing and legal routes. */
 const staticRoutes: SeoMeta[] = [
@@ -45,7 +25,7 @@ const staticRoutes: SeoMeta[] = [
     path: '/',
     title: 'OPSYRA: AI SEO & Answer Engine Optimization (AEO) Platform',
     description:
-      'See how easily AI can quote each of your pages, find out whether ChatGPT and Perplexity actually name you, and get a 12 week plan to fix the gap.',
+      'OPSYRA checks if ChatGPT, Gemini and Perplexity recommend your business, fixes your pages and writes the content. Free audit, plans from ₹1,499/mo.',
     keywords:
       'AEO platform, answer engine optimization, generative engine optimization, AI SEO tool, AI visibility tracking, ChatGPT SEO, Perplexity SEO, Google AI Overviews',
     changefreq: 'weekly',
@@ -56,12 +36,14 @@ const staticRoutes: SeoMeta[] = [
     path: '/pricing',
     title: 'Pricing: AEO & AI SEO Plans from Rs 1,499/month | OPSYRA',
     description:
-      'OPSYRA pricing in INR, GST inclusive. Audit from Rs 1,499/mo, Starter Rs 3,499, Growth Rs 8,499, plus agency plans. See what each tier unlocks.',
+      'OPSYRA pricing in rupees: free audit, Audit ₹1,499/mo, Starter ₹3,499, Growth ₹8,499 and agency plans, all plus GST. See what each plan includes.',
     keywords: 'OPSYRA pricing, AEO tool pricing, AI SEO tool cost India, answer engine optimization pricing',
     changefreq: 'monthly',
     priority: '0.8',
     schema: [
       breadcrumbSchema([{ name: 'Home', path: '/' }, { name: 'Pricing', path: '/pricing' }]),
+      // Rendered visibly on /pricing from the same array.
+      faqSchema(PRICING_FAQS),
     ],
   },
   {

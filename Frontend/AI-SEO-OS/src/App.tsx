@@ -24,6 +24,7 @@ import ContactPage from './pages/ContactPage';
 import TermsPage from './pages/legal/TermsPage';
 import PrivacyPolicyPage from './pages/legal/PrivacyPolicyPage';
 import RefundPolicyPage from './pages/legal/RefundPolicyPage';
+import NotFoundPage from './pages/NotFoundPage';
 import { ScreenshotGuard } from './components/ScreenshotGuard';
 import { DevToolsGuard } from './components/DevToolsGuard';
 import { PromoBanner } from './components/PromoBanner';
@@ -135,7 +136,9 @@ function AppRoutes() {
       <Route path="/admin/promotions" element={<Navigate to="/admin/dashboard" replace />} />
       <Route path="/admin/websites/:id" element={isAdmin ? <AdminWebsitePage /> : <Navigate to="/admin" replace />} />
 
-      <Route path="*" element={<Navigate to="/" replace />} />
+      {/* Same page nginx serves as 404.html. Redirecting home here instead
+          would flash that page and then hide it once the app booted. */}
+      <Route path="*" element={<NotFoundPage />} />
     </Routes>
     </>
   );

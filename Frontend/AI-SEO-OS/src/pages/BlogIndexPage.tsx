@@ -1,98 +1,109 @@
 /**
- * /blog — the article index.
+ * /blog: the article index.
  *
- * This is the hub of the hub-and-spoke content model: it links to every post,
- * and every post links back here. That gives crawlers a single page from which
- * the entire article set is reachable in one hop, which is what gets new posts
- * discovered without waiting on a sitemap re-fetch.
+ * The hub of the hub-and-spoke content model: it links to every post, and every
+ * post links back here, so crawlers can reach the whole article set in one hop.
+ * The topic filter is client-side only; the prerendered HTML always lists every
+ * article.
  */
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { shellTheme as T } from '../components/shell';
-import { SHARED_CSS, PageNav, PageFooter, SectionTag } from './_shared';
+import { ArrowUpRight } from 'lucide-react';
 import { Seo } from '../components/Seo';
+import { SitePage, Crumbs, Label, CtaBand } from '../components/SiteKit';
 import { posts, formatDate } from '../lib/blog';
 
+const TOPICS = ['All', ...Array.from(new Set(posts.map(p => p.category)))];
+
+const CSS = `
+  .bl-topics { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
+  .bl-topic { height: 36px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); cursor: pointer; font: inherit; font-size: 14px; font-weight: 500; color: var(--ink-2); transition: border-color .15s, background .15s, color .15s; }
+  .bl-topic:hover { border-color: var(--ink-4); color: var(--ink); }
+  .bl-topic.is-on { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .bl-lead { display: block; margin-bottom: 16px; padding: 36px 40px 30px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); text-decoration: none; transition: border-color .15s; }
+  .bl-lead:hover { border-color: var(--ink-4); }
+  .bl-lead h2 { max-width: 760px; margin: 12px 0 12px; font-size: clamp(24px, 2.6vw, 32px); font-weight: 600; line-height: 1.2; letter-spacing: -.024em; color: var(--ink); text-wrap: balance; }
+  .bl-lead p { max-width: 680px; margin: 0; font-size: 16.5px; line-height: 1.6; color: var(--ink-2); }
+  .bl-lead-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); }
+  .bl-by { display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--ink-3); }
+  .bl-by strong { display: block; font-weight: 600; color: var(--ink); }
+  .bl-read { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; color: var(--ink); }
+  .bl-read svg { transition: transform .15s; }
+  .bl-lead:hover .bl-read svg { transform: translate(2px, -2px); }
+  @media (max-width: 860px) { .bl-lead { padding: 26px 24px 22px; } }
+`;
+
 export default function BlogIndexPage() {
-  const [lead, ...rest] = posts;
+  const [topic, setTopic] = useState('All');
+  const shown = topic === 'All' ? posts : posts.filter(p => p.category === topic);
+  const [lead, ...rest] = shown;
 
   return (
-    <div style={{ background: T.bg, color: T.textPrimary, minHeight: '100vh', fontFamily: "'Space Grotesk', system-ui, sans-serif" }}>
-      <style>{SHARED_CSS}</style>
+    <SitePage>
+      <style>{CSS}</style>
       <Seo />
-      <PageNav active="blog" />
 
-      <main>
-        {/* ── Header ─────────────────────────────────────────────── */}
-        <section style={{ padding: '72px 40px 44px', maxWidth: 1160, margin: '0 auto' }}>
-          <SectionTag>// FIELD NOTES</SectionTag>
-          <h1 style={{ fontSize: 'clamp(34px,4.4vw,52px)', fontWeight: 700, letterSpacing: '-2px', lineHeight: 1.08, margin: '0 0 18px', color: 'var(--shell-text-strong)' }}>
-            Answer Engine Optimization, tested rather than guessed
-          </h1>
-          <p style={{ fontSize: 17, lineHeight: 1.75, color: T.textSecondary, maxWidth: 680, margin: 0 }}>
-            Most AEO writing is speculation about what AI engines might reward. These are
-            notes from building an AEO platform: what we measured, what the crawlers
-            actually do, and which changes moved citations.
+      <section className="st-hero">
+        <div className="st-wrap">
+          <Crumbs items={[{ label: 'Home', to: '/' }, { label: 'Blog' }]} />
+          <Label>Blog</Label>
+          <h1 className="st-h1">Answer Engine Optimization, tested and explained</h1>
+          <p className="st-lead">
+            Practical guides to getting your business named by ChatGPT, Gemini and Perplexity. Everything here is
+            tested on real websites, including our own, and written for people who are not SEO experts.
           </p>
-        </section>
+          <div className="bl-topics" role="group" aria-label="Filter by topic">
+            {TOPICS.map(t => (
+              <button key={t} type="button" className={`bl-topic${t === topic ? ' is-on' : ''}`} aria-pressed={t === topic} onClick={() => setTopic(t)}>
+                {t}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
 
-        {/* ── Lead article ───────────────────────────────────────── */}
-        {lead && (
-          <section style={{ padding: '0 40px 40px', maxWidth: 1160, margin: '0 auto' }}>
-            <Link to={`/blog/${lead.slug}`} className="pg-card" style={{ display: 'block', textDecoration: 'none', padding: 34 }}>
-              <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 14, flexWrap: 'wrap' }}>
-                <span style={{ fontFamily: 'monospace', fontSize: 11, color: T.green, letterSpacing: '1.5px' }}>
-                  {lead.category.toUpperCase()}
-                </span>
-                <span style={{ fontSize: 12, color: T.textFaint }}>
-                  {formatDate(lead.datePublished)} · {lead.readingMinutes} min read
-                </span>
+      <section className="st-sec is-tight">
+        <div className="st-wrap">
+          {lead && (
+            <Link to={`/blog/${lead.slug}`} className="bl-lead st-rv">
+              {/* Posts are sorted newest first, so the lead card is the latest one. */}
+              <span className="st-tag">Latest · {lead.category}</span>
+              <h2>{lead.title}</h2>
+              <p>{lead.description}</p>
+              <div className="bl-lead-foot">
+                <div className="bl-by">
+                  <span className="st-avatar" aria-hidden="true">{lead.author.split(' ').map(n => n[0]).join('').slice(0, 2)}</span>
+                  <span>
+                    <strong>{lead.author}</strong>
+                    {formatDate(lead.datePublished)} · {lead.readingMinutes} min read
+                  </span>
+                </div>
+                <span className="bl-read">Read the article <ArrowUpRight size={17} strokeWidth={2.2} /></span>
               </div>
-              <h2 style={{ fontSize: 'clamp(24px,3vw,34px)', fontWeight: 700, letterSpacing: '-1.1px', lineHeight: 1.2, margin: '0 0 14px', color: 'var(--shell-text-strong)' }}>
-                {lead.title}
-              </h2>
-              <p style={{ fontSize: 15.5, lineHeight: 1.8, color: T.textSecondary, margin: '0 0 18px', maxWidth: 760 }}>
-                {lead.description}
-              </p>
-              <span style={{ fontSize: 13.5, color: T.green, fontWeight: 600 }}>Read the article →</span>
             </Link>
-          </section>
-        )}
+          )}
 
-        {/* ── The rest ───────────────────────────────────────────── */}
-        {rest.length > 0 && (
-          <section style={{ padding: '0 40px 80px', maxWidth: 1160, margin: '0 auto' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(320px,1fr))', gap: 22 }}>
+          {rest.length > 0 && (
+            <div className="st-grid c3">
               {rest.map(post => (
-                <Link key={post.slug} to={`/blog/${post.slug}`} className="pg-alt-card" style={{ display: 'block', textDecoration: 'none' }}>
-                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
-                    <span style={{ fontFamily: 'monospace', fontSize: 10, color: T.green, letterSpacing: '1.4px' }}>
-                      {post.category.toUpperCase()}
-                    </span>
-                    <span style={{ fontSize: 11.5, color: T.textFaint }}>
-                      {post.readingMinutes} min read
-                    </span>
-                  </div>
-                  <h2 style={{ fontSize: 19, fontWeight: 700, letterSpacing: '-.5px', lineHeight: 1.3, margin: '0 0 10px', color: 'var(--shell-text-strong)' }}>
-                    {post.title}
-                  </h2>
-                  <p style={{ fontSize: 14, lineHeight: 1.75, color: T.textSecondary, margin: '0 0 14px' }}>
-                    {post.description}
-                  </p>
-                  <span style={{ fontSize: 12, color: T.textFaint }}>{formatDate(post.datePublished)}</span>
+                <Link key={post.slug} to={`/blog/${post.slug}`} className="st-post st-rv">
+                  <span className="st-tag">{post.category}</span>
+                  <h2>{post.title}</h2>
+                  <p>{post.description}</p>
+                  <span className="st-post-meta">
+                    <span>{formatDate(post.datePublished)} · {post.readingMinutes} min read</span>
+                    <ArrowUpRight size={17} strokeWidth={2.2} />
+                  </span>
                 </Link>
               ))}
             </div>
-          </section>
-        )}
+          )}
 
-        {posts.length === 0 && (
-          <section style={{ padding: '0 40px 100px', maxWidth: 1160, margin: '0 auto' }}>
-            <p style={{ color: T.textMuted }}>No articles published yet.</p>
-          </section>
-        )}
-      </main>
+          {posts.length === 0 && <p className="st-p">No articles published yet.</p>}
+        </div>
+      </section>
 
-      <PageFooter />
-    </div>
+      <CtaBand title="Rather see it on your own website?" text="Your free audit checks whether ChatGPT, Gemini and Perplexity mention your business, and shows you what to fix first. No card needed." />
+    </SitePage>
   );
 }

@@ -56,7 +56,7 @@ export const PLAN_TIERS: PlanTierInfo[] = [
   {
     id: 'audit',
     name: 'Audit',
-    tagline: 'See your full AI-readiness report — every page, scored and explained.',
+    tagline: 'See your full AI-readiness report: every page, scored and explained.',
     monthly: 1499,
     annual: 1499,
     annualTotal: 17988,
@@ -64,7 +64,7 @@ export const PLAN_TIERS: PlanTierInfo[] = [
     rank: 1,
     monthlyOnly: true,
     bullets: [
-      'Full AEO audit — all pages',
+      'Full AEO audit of every page',
       'Per-page citability scores',
       'Zone Matrix + Citation Gaps',
       'AI Visibility report (1 run / period)',

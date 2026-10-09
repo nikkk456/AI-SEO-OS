@@ -1,14 +1,15 @@
 /**
- * Privacy Policy — public legal page (/privacy).
+ * Privacy Policy: public legal page (/privacy).
  * Aligned to India's DPDP Act, 2023 and the IT (SPDI) Rules, 2011 for an
  * India-based SaaS acting as a Data Fiduciary. Review with a legal professional.
  */
-import { LegalLayout, LEGAL } from './LegalLayout';
+import { LegalLayout } from './LegalLayout';
+import { LEGAL } from './legalInfo';
 
 export default function PrivacyPolicyPage() {
   return (
     <LegalLayout
-      tag="// LEGAL"
+      tag="Legal"
       title="Privacy Policy"
       intro={`This Privacy Policy explains what personal data ${LEGAL.brand} collects, why we collect it, how we use and protect it, and the rights you have over it.`}
     >
@@ -24,28 +25,28 @@ export default function PrivacyPolicyPage() {
       <h2>2. Information we collect</h2>
       <h3>a. Information you provide</h3>
       <ul>
-        <li><strong>Account data</strong> — your name and business email address (verified by OTP).</li>
-        <li><strong>Billing data</strong> — plan selection and billing details. Payments are processed by Razorpay; we receive transaction status and limited metadata, <strong>not</strong> your full card/bank details.</li>
-        <li><strong>Website data you submit</strong> — the domains/URLs you add for analysis and any settings you configure.</li>
-        <li><strong>Communications</strong> — messages you send us (e.g. support or contact requests).</li>
+        <li><strong>Account data</strong>: your name and business email address (verified by OTP).</li>
+        <li><strong>Billing data</strong>: plan selection and billing details. Payments are processed by Razorpay; we receive transaction status and limited metadata, <strong>not</strong> your full card/bank details.</li>
+        <li><strong>Website data you submit</strong>: the domains/URLs you add for analysis and any settings you configure.</li>
+        <li><strong>Communications</strong>: messages you send us (e.g. support or contact requests).</li>
       </ul>
       <h3>b. Information we collect automatically</h3>
       <ul>
-        <li><strong>Crawled content</strong> — publicly available page content and metadata from the websites you submit, gathered to perform audits and analysis.</li>
-        <li><strong>Usage &amp; device data</strong> — log data, IP address, browser/device type, and how you interact with the Platform.</li>
-        <li><strong>Cookies &amp; similar technologies</strong> — used for authentication, preferences (e.g. theme), and to keep the Service secure and working.</li>
-        <li><strong>Push subscriptions</strong> — if you opt in, the web-push token needed to send you notifications.</li>
+        <li><strong>Crawled content</strong>: publicly available page content and metadata from the websites you submit, gathered to perform audits and analysis.</li>
+        <li><strong>Usage &amp; device data</strong>: log data, IP address, browser/device type, and how you interact with the Platform.</li>
+        <li><strong>Cookies &amp; similar technologies</strong>: used for authentication, preferences (e.g. theme), and to keep the Service secure and working.</li>
+        <li><strong>Push subscriptions</strong>: if you opt in, the web-push token needed to send you notifications.</li>
       </ul>
       <h3>c. Information from third parties</h3>
       <ul>
-        <li><strong>Google Search Console</strong> — if you connect it, we access the search-performance data you authorise via OAuth. You can revoke this access at any time.</li>
-        <li><strong>Payment partner</strong> — transaction confirmations from Razorpay.</li>
+        <li><strong>Google Search Console</strong>: if you connect it, we access the search-performance data you authorise via OAuth. You can revoke this access at any time.</li>
+        <li><strong>Payment partner</strong>: transaction confirmations from Razorpay.</li>
       </ul>
 
       <h2>3. Why we use your data (purposes)</h2>
       <ul>
         <li>To create and manage your Account and verify your identity;</li>
-        <li>To provide the Service — crawl, audit, score, analyse, track AI visibility, and generate recommendations and content;</li>
+        <li>To provide the Service: crawl, audit, score, analyse, track AI visibility, and generate recommendations and content;</li>
         <li>To process payments, subscriptions, renewals, and invoices (with GST);</li>
         <li>To send service messages, security alerts, and (where you opt in) product notifications;</li>
         <li>To provide customer support and respond to your requests;</li>
@@ -75,11 +76,11 @@ export default function PrivacyPolicyPage() {
         appropriate confidentiality and data-protection obligations. These include:
       </p>
       <ul>
-        <li><strong>Razorpay</strong> — payment processing;</li>
-        <li><strong>OpenAI</strong> and <strong>Google (Gemini)</strong> — AI model processing for analysis and content generation;</li>
-        <li><strong>DataForSEO</strong> — search and keyword data;</li>
-        <li><strong>Email/notification providers</strong> — transactional email (e.g. OTP, welcome, alerts) and web push;</li>
-        <li><strong>Cloud hosting &amp; infrastructure</strong> — to host and operate the Platform.</li>
+        <li><strong>Razorpay</strong>: payment processing;</li>
+        <li><strong>OpenAI</strong> and <strong>Google (Gemini)</strong>: AI model processing for analysis and content generation;</li>
+        <li><strong>DataForSEO</strong>: search and keyword data;</li>
+        <li><strong>Email/notification providers</strong>: transactional email (e.g. OTP, welcome, alerts) and web push;</li>
+        <li><strong>Cloud hosting &amp; infrastructure</strong>: to host and operate the Platform.</li>
       </ul>
       <p>
         We <strong>do not sell</strong> your personal data. We may disclose data if required by law, to protect
@@ -102,8 +103,8 @@ export default function PrivacyPolicyPage() {
 
       <h2>9. Data security</h2>
       <p>
-        We implement reasonable technical and organisational safeguards — including encryption in transit,
-        access controls, and secure authentication — to protect personal data against unauthorised access,
+        We implement reasonable technical and organisational safeguards, including encryption in transit,
+        access controls, and secure authentication, to protect personal data against unauthorised access,
         alteration, disclosure, or destruction. No method of transmission or storage is 100% secure, but we work
         to protect your information and will notify affected users and authorities of a personal-data breach as
         required by law.
@@ -117,7 +118,7 @@ export default function PrivacyPolicyPage() {
         <li><strong>Erase</strong> your personal data where it is no longer required;</li>
         <li><strong>Withdraw consent</strong> for processing that relies on it;</li>
         <li><strong>Nominate</strong> another individual to exercise your rights in the event of death or incapacity;</li>
-        <li><strong>Grievance redressal</strong> — raise a complaint with us and, if unresolved, with the Data Protection Board of India.</li>
+        <li><strong>Grievance redressal</strong>: raise a complaint with us and, if unresolved, with the Data Protection Board of India.</li>
       </ul>
       <p>
         To exercise any of these rights, email us at <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a>. We may

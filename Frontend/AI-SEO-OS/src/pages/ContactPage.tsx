@@ -1,164 +1,73 @@
 /**
- * ContactPage — public "Contact us" page.
+ * ContactPage: the public "Contact us" page.
  *
- * Professional split layout: contact details on the left, a validated message
- * form on the right. Submitting POSTs to /api/v1/contact, which (via Brevo)
- * emails the team the enquiry and sends the visitor a thank-you. The form is
- * length-validated client-side (mirroring the server limits) with live
- * character counters and a hidden honeypot to deter bots. The support address
- * is also shown directly so visitors can always reach us without the form.
+ * Contact details on one side, a validated message form on the other.
+ * Submitting POSTs to /api/v1/contact, which (via Brevo) emails the team the
+ * enquiry and sends the visitor a thank-you. Fields are length-validated
+ * client-side (mirroring the server limits), and a hidden honeypot deters bots.
+ * The support address is always shown so nobody depends on the form.
  */
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { shellTheme as T } from '../components/shell';
-import { SHARED_CSS, SectionTag, PageNav, PageFooter, SUPPORT_EMAIL } from './_shared';
-import { Reveal, REVEAL_CSS } from '../lib/anim';
-import { submitContactForm } from '../lib/api';
-import { Mail, Clock, MessageSquare, ArrowRight, Check, ArrowLeft, Loader2, AlertCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { AlertCircle, ArrowLeft, ArrowRight, Building2, Check, Clock, Mail } from 'lucide-react';
 import { Seo } from '../components/Seo';
+import { SitePage, Crumbs, Label } from '../components/SiteKit';
+import { LogoMark } from '../components/LogoMark';
+import { SUPPORT_EMAIL } from './_shared';
+import { submitContactForm } from '../lib/api';
 
-/* Field limits — kept in lock-step with the backend Pydantic model. */
+/* Field limits, kept in lock-step with the backend Pydantic model. */
 const LIMITS = { name: 80, email: 160, company: 120, message: 2000 } as const;
 const MESSAGE_MIN = 10;
-
-/* ─────────────────────────────────────────────────────────────────────────
-   Styles, reuse the landing/pricing visual tokens
-   ───────────────────────────────────────────────────────────────────────── */
-const CSS = `
-  @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap');
-
-  .ct-root {
-    background: var(--lx-bg);
-    color: var(--shell-text-primary);
-    font-family: 'Space Grotesk', system-ui, sans-serif;
-    min-height: 100vh;
-    overflow-x: hidden;
-  }
-  .ct-mono { font-family: 'JetBrains Mono', monospace; }
-
-  :root {
-    --lx-bg:           #050608;
-    --lx-bg-alt:       #08090c;
-    --lx-grid:         rgba(255,255,255,.032);
-    --lx-glow-a:       rgba(0,217,126,.15);
-    --lx-glow-b:       rgba(34,211,238,.09);
-    --lx-glow-c:       rgba(167,139,250,.11);
-    --lx-card-bg:      rgba(255,255,255,.025);
-    --lx-card-border:  rgba(255,255,255,.07);
-    --lx-card-hover:   rgba(0,217,126,.38);
-    --lx-green-tint:   rgba(0,217,126,.07);
-    --lx-green-border: rgba(0,217,126,.22);
-    --lx-input-bg:     rgba(255,255,255,.03);
-    --lx-input-border: rgba(255,255,255,.10);
-    --lx-btn-glow:     0 0 0 1px rgba(0,217,126,.38), 0 8px 32px rgba(0,217,126,.3);
-    --lx-btn-glow-h:   0 0 0 1px rgba(0,217,126,.55), 0 12px 48px rgba(0,217,126,.46);
-  }
-  :root[data-theme="light"] {
-    --lx-bg:           #f7f9fc;
-    --lx-bg-alt:       #eef2f8;
-    --lx-grid:         rgba(15,23,42,.04);
-    --lx-glow-a:       rgba(16,185,129,.13);
-    --lx-glow-b:       rgba(14,165,233,.10);
-    --lx-glow-c:       rgba(139,92,246,.08);
-    --lx-card-bg:      rgba(255,255,255,.85);
-    --lx-card-border:  rgba(15,23,42,.08);
-    --lx-card-hover:   rgba(21,128,61,.4);
-    --lx-green-tint:   rgba(21,128,61,.06);
-    --lx-green-border: rgba(21,128,61,.25);
-    --lx-input-bg:     #ffffff;
-    --lx-input-border: rgba(15,23,42,.14);
-    --lx-btn-glow:     0 0 0 1px rgba(21,128,61,.32), 0 8px 28px rgba(21,128,61,.28);
-    --lx-btn-glow-h:   0 0 0 1px rgba(21,128,61,.5), 0 12px 40px rgba(21,128,61,.38);
-  }
-
-  ${REVEAL_CSS}
-
-  /* ── Background ─────────────────────────────────────────────────── */
-  .ct-orb {
-    position: absolute; border-radius: 50%; filter: blur(90px);
-    pointer-events: none; will-change: transform;
-  }
-  .ct-gridbg {
-    position: absolute; inset: 0; pointer-events: none;
-    background-image:
-      linear-gradient(var(--lx-grid) 1px, transparent 1px),
-      linear-gradient(90deg, var(--lx-grid) 1px, transparent 1px);
-    background-size: 56px 56px;
-    mask-image: radial-gradient(ellipse 90% 80% at 50% 10%, #000 30%, transparent 75%);
-    -webkit-mask-image: radial-gradient(ellipse 90% 80% at 50% 10%, #000 30%, transparent 75%);
-  }
-
-  /* ── Cards ──────────────────────────────────────────────────────── */
-  .ct-card {
-    border-radius: 20px; padding: 32px;
-    background: var(--lx-card-bg); border: 1px solid var(--lx-card-border);
-    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
-  }
-  :root[data-theme="light"] .ct-card { box-shadow: 0 2px 12px rgba(15,23,42,.06); }
-
-  .ct-info-row {
-    display: flex; gap: 14px; align-items: flex-start;
-    padding: 16px 0; border-bottom: 1px solid var(--lx-card-border);
-  }
-  .ct-info-row:last-child { border-bottom: none; }
-  .ct-info-icon {
-    flex-shrink: 0; width: 40px; height: 40px; border-radius: 11px;
-    display: flex; align-items: center; justify-content: center;
-    background: var(--lx-green-tint); border: 1px solid var(--lx-green-border);
-    color: var(--shell-green);
-  }
-
-  /* ── Form fields ────────────────────────────────────────────────── */
-  .ct-label {
-    display: block; font-size: 12px; font-weight: 600;
-    color: var(--shell-text-muted); margin-bottom: 7px; letter-spacing: .02em;
-  }
-  .ct-input, .ct-textarea, .ct-select {
-    width: 100%; box-sizing: border-box;
-    background: var(--lx-input-bg); border: 1px solid var(--lx-input-border);
-    border-radius: 11px; padding: 12px 14px; font-size: 14px;
-    color: var(--shell-text-primary); font-family: 'Space Grotesk', inherit;
-    transition: border-color .18s, box-shadow .18s;
-    outline: none;
-  }
-  .ct-textarea { resize: vertical; min-height: 130px; line-height: 1.6; }
-  .ct-input:focus, .ct-textarea:focus, .ct-select:focus {
-    border-color: var(--shell-green);
-    box-shadow: 0 0 0 3px var(--lx-green-tint);
-  }
-  .ct-input::placeholder, .ct-textarea::placeholder { color: var(--shell-text-faint); }
-  .ct-field-err { border-color: #f87171 !important; }
-  .ct-err-msg { font-size: 11.5px; color: #f87171; margin-top: 5px; }
-
-  /* ── Button ─────────────────────────────────────────────────────── */
-  .ct-btn-primary {
-    position: relative; overflow: hidden;
-    background: var(--shell-green); color: #03130b;
-    font-weight: 700; border: none; cursor: pointer;
-    font-family: 'Space Grotesk', inherit; border-radius: 12px;
-    box-shadow: var(--lx-btn-glow);
-    transition: transform .2s cubic-bezier(.16,1,.3,1), box-shadow .25s;
-    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  }
-  .ct-btn-primary:hover { transform: translateY(-2px); box-shadow: var(--lx-btn-glow-h); }
-  :root[data-theme="light"] .ct-btn-primary { color: #fff; }
-
-  .ct-mail-link {
-    color: var(--shell-green); text-decoration: none; font-weight: 600;
-    transition: opacity .15s;
-  }
-  .ct-mail-link:hover { opacity: .8; text-decoration: underline; }
-  .ct-btn-primary:disabled { transform: none; opacity: .75; }
-  @keyframes ct-spin { to { transform: rotate(360deg); } }
-`;
-
+/* Must match ALLOWED_TOPICS in apps/api/routes/contact.py; unknown values become "General enquiry". */
 const SUBJECTS = ['General enquiry', 'Sales & plans', 'Technical support', 'Billing', 'Partnership'];
 
-/* ─────────────────────────────────────────────────────────────────────────
-   Component
-   ───────────────────────────────────────────────────────────────────────── */
+const CSS = `
+  .ct-grid { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 24px; align-items: start; }
+  .ct-info { padding: 26px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+  .ct-row { display: flex; gap: 14px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+  .ct-row:first-of-type { padding-top: 4px; }
+  .ct-row:last-of-type { border-bottom: 0; padding-bottom: 4px; }
+  .ct-ic { width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: var(--soft); color: var(--ink); }
+  .ct-row h2 { margin: 0 0 2px; font-size: 13.5px; font-weight: 600; color: var(--ink-3); }
+  .ct-row p { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink); }
+  .ct-form { padding: 28px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+  .ct-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .ct-field { margin-bottom: 16px; }
+  .ct-field label { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 6px; font-size: 14px; font-weight: 600; color: var(--ink); }
+  .ct-field label span { font-weight: 400; color: var(--ink-3); }
+  .ct-input {
+    width: 100%; height: 46px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line-2); background: #fff;
+    font: inherit; font-size: 15px; color: var(--ink); outline: none; transition: border-color .15s, box-shadow .15s;
+  }
+  textarea.ct-input { height: auto; min-height: 140px; padding: 12px 14px; line-height: 1.6; resize: vertical; }
+  select.ct-input { cursor: pointer; }
+  .ct-input::placeholder { color: var(--ink-4); }
+  .ct-input:focus { border-color: var(--ink); box-shadow: 0 0 0 3px rgba(13,15,14,.08); }
+  .ct-input.is-err { border: 1.5px solid var(--ink); }
+  .ct-err { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13.5px; color: var(--ink); }
+  .ct-alert { display: flex; gap: 10px; margin-bottom: 16px; padding: 12px 14px; border-radius: 10px; background: var(--soft); border: 1px solid var(--line-2); border-left: 3px solid var(--ink); font-size: 14px; color: var(--ink); }
+  .ct-alert svg { flex-shrink: 0; margin-top: 1px; }
+  .ct-form .st-btn { width: 100%; }
+  .ct-fine { margin: 14px 0 0; text-align: center; font-size: 13px; color: var(--ink-3); }
+  .ct-done { padding: 20px 8px; text-align: center; }
+  .ct-done-ic { width: 52px; height: 52px; margin: 0 auto 18px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--green); color: #fff; }
+  .ct-done h2 { margin: 0 0 10px; font-size: 22px; font-weight: 600; color: var(--ink); }
+  .ct-done p { max-width: 420px; margin: 0 auto 22px; font-size: 15.5px; line-height: 1.6; color: var(--ink-2); }
+  .ct-done .st-btn { width: auto; }
+  .ct-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+  .st select option { background-color: #fff; color: #0d0f0e; }
+  .st select option:checked, .st select option:hover { background-color: #f0f1ee; color: #0d0f0e; }
+  @media (max-width: 860px) { .ct-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 520px) { .ct-two { grid-template-columns: 1fr; gap: 0; } .ct-form { padding: 22px 18px; } }
+`;
+
+function FieldError({ message }: { message?: string }) {
+  if (!message) return null;
+  return <div className="ct-err" role="alert"><AlertCircle size={14} strokeWidth={2.4} aria-hidden="true" />{message}</div>;
+}
+
 export default function ContactPage() {
-  const navigate = useNavigate();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [company, setCompany] = useState('');
@@ -220,220 +129,125 @@ export default function ContactPage() {
   };
 
   return (
-    <div className="ct-root">
-      <style>{SHARED_CSS + CSS}</style>
+    <SitePage>
+      <style>{CSS}</style>
       <Seo />
-      <PageNav active="contact" />
 
-      <section style={{ position: 'relative', padding: '96px 28px 88px', overflow: 'hidden' }}>
-        <div className="ct-orb" style={{ width: 640, height: 460, top: -120, left: '50%', transform: 'translateX(-50%)', background: 'var(--lx-glow-a)', opacity: .65 }} />
-        <div className="ct-orb" style={{ width: 380, height: 380, top: 120, left: '12%', background: 'var(--lx-glow-b)', opacity: .45 }} />
-        <div className="ct-orb" style={{ width: 340, height: 340, top: 80, right: '10%', background: 'var(--lx-glow-c)', opacity: .4 }} />
-        <div className="ct-gridbg" />
-
-        <div style={{ position: 'relative', maxWidth: 1060, margin: '0 auto' }}>
-          {/* Header */}
-          <Reveal dir="up">
-            <div style={{ textAlign: 'center', marginBottom: 56 }}>
-              <SectionTag>// CONTACT</SectionTag>
-              <h1 style={{ fontSize: 'clamp(34px, 5vw, 58px)', fontWeight: 800, letterSpacing: '-2.4px', margin: '0 0 18px', lineHeight: 1.04, color: T.textStrong }}>
-                Let's talk
-              </h1>
-              <p style={{ fontSize: 16, color: T.textMuted, margin: '0 auto', maxWidth: 520, lineHeight: 1.8 }}>
-                Questions about plans, a demo, or need a hand getting set up? Send us a note and the team will get back to you, usually within one business day.
-              </p>
-            </div>
-          </Reveal>
-
-          {/* Split layout */}
-          <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-
-            {/* Left, contact details */}
-            <Reveal dir="up" style={{ flex: '1 1 300px', maxWidth: 380 }}>
-              <div className="ct-card">
-                <div style={{ fontSize: 17, fontWeight: 700, color: T.textStrong, marginBottom: 4 }}>Get in touch</div>
-                <div style={{ fontSize: 13, color: T.textMuted, lineHeight: 1.65, marginBottom: 12 }}>
-                  Prefer email? Reach us directly, we read every message.
-                </div>
-
-                <div className="ct-info-row">
-                  <div className="ct-info-icon"><Mail size={18} /></div>
-                  <div>
-                    <div style={{ fontSize: 12, color: T.textMuted, marginBottom: 3 }}>Email us</div>
-                    <a href={`mailto:${SUPPORT_EMAIL}`} className="ct-mail-link" style={{ fontSize: 14.5 }}>{SUPPORT_EMAIL}</a>
-                  </div>
-                </div>
-
-                <div className="ct-info-row">
-                  <div className="ct-info-icon"><Clock size={18} /></div>
-                  <div>
-                    <div style={{ fontSize: 12, color: T.textMuted, marginBottom: 3 }}>Response time</div>
-                    <div style={{ fontSize: 14, color: T.textPrimary, fontWeight: 500 }}>Within 1 business day</div>
-                  </div>
-                </div>
-
-                <div className="ct-info-row">
-                  <div className="ct-info-icon"><MessageSquare size={18} /></div>
-                  <div>
-                    <div style={{ fontSize: 12, color: T.textMuted, marginBottom: 3 }}>Sales &amp; demos</div>
-                    <div style={{ fontSize: 14, color: T.textPrimary, fontWeight: 500 }}>Mention your site &amp; goals</div>
-                  </div>
-                </div>
-              </div>
-            </Reveal>
-
-            {/* Right, form / success */}
-            <Reveal dir="up" delay={80} style={{ flex: '1 1 460px', minWidth: 320 }}>
-              <div className="ct-card">
-                {sent ? (
-                  <div style={{ textAlign: 'center', padding: '24px 8px' }}>
-                    <div style={{
-                      width: 60, height: 60, borderRadius: 16, margin: '0 auto 20px',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      background: 'var(--lx-green-tint)', border: '1px solid var(--lx-green-border)',
-                    }}>
-                      <Check size={28} strokeWidth={2.5} style={{ color: T.green }} />
-                    </div>
-                    <div style={{ fontSize: 20, fontWeight: 800, color: T.textStrong, marginBottom: 10 }}>
-                      Thanks, your message is on its way
-                    </div>
-                    <p style={{ fontSize: 14, color: T.textMuted, lineHeight: 1.7, maxWidth: 400, margin: '0 auto 24px' }}>
-                      We've sent a confirmation to <strong style={{ color: T.textPrimary }}>{email}</strong> and our team
-                      will get back to you, usually within one business day. Prefer email? Reach us anytime at{' '}
-                      <a href={`mailto:${SUPPORT_EMAIL}`} className="ct-mail-link">{SUPPORT_EMAIL}</a>.
-                    </p>
-                    <button
-                      onClick={resetForm}
-                      className="ct-btn-primary"
-                      style={{ padding: '12px 28px', fontSize: 14 }}
-                    >
-                      <ArrowLeft size={15} strokeWidth={2.5} /> Send another message
-                    </button>
-                  </div>
-                ) : (
-                  <form onSubmit={onSubmit} noValidate>
-                    <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginBottom: 18 }}>
-                      <div style={{ flex: '1 1 180px' }}>
-                        <label className="ct-label" htmlFor="ct-name">Name *</label>
-                        <input
-                          id="ct-name" className={`ct-input${errors.name ? ' ct-field-err' : ''}`}
-                          value={name} onChange={e => setName(e.target.value)}
-                          placeholder="Jane Doe" autoComplete="name" maxLength={LIMITS.name}
-                        />
-                        {errors.name && <div className="ct-err-msg">{errors.name}</div>}
-                      </div>
-                      <div style={{ flex: '1 1 180px' }}>
-                        <label className="ct-label" htmlFor="ct-email">Email *</label>
-                        <input
-                          id="ct-email" type="email" className={`ct-input${errors.email ? ' ct-field-err' : ''}`}
-                          value={email} onChange={e => setEmail(e.target.value)}
-                          placeholder="you@company.com" autoComplete="email" maxLength={LIMITS.email}
-                        />
-                        {errors.email && <div className="ct-err-msg">{errors.email}</div>}
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginBottom: 18 }}>
-                      <div style={{ flex: '1 1 180px' }}>
-                        <label className="ct-label" htmlFor="ct-company">
-                          Company <span style={{ color: T.textFaint, fontWeight: 400 }}>(optional)</span>
-                        </label>
-                        <input
-                          id="ct-company" className={`ct-input${errors.company ? ' ct-field-err' : ''}`}
-                          value={company} onChange={e => setCompany(e.target.value)}
-                          placeholder="Acme Inc." autoComplete="organization" maxLength={LIMITS.company}
-                        />
-                        {errors.company && <div className="ct-err-msg">{errors.company}</div>}
-                      </div>
-                      <div style={{ flex: '1 1 180px' }}>
-                        <label className="ct-label" htmlFor="ct-subject">Topic</label>
-                        <select
-                          id="ct-subject" className="ct-select"
-                          value={subject} onChange={e => setSubject(e.target.value)}
-                        >
-                          {SUBJECTS.map(s => <option key={s} value={s}>{s}</option>)}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div style={{ marginBottom: 22 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                        <label className="ct-label" htmlFor="ct-message">How can we help? *</label>
-                        <span style={{ fontSize: 11, color: message.length > LIMITS.message ? '#f87171' : T.textFaint, fontVariantNumeric: 'tabular-nums' }}>
-                          {message.length}/{LIMITS.message}
-                        </span>
-                      </div>
-                      <textarea
-                        id="ct-message" className={`ct-textarea${errors.message ? ' ct-field-err' : ''}`}
-                        value={message} onChange={e => setMessage(e.target.value)}
-                        placeholder="Tell us a bit about your site and what you're looking for…"
-                        maxLength={LIMITS.message}
-                      />
-                      {errors.message && <div className="ct-err-msg">{errors.message}</div>}
-                    </div>
-
-                    {/* Honeypot, hidden from real users; bots fill it and get silently dropped. */}
-                    <div aria-hidden="true" style={{ position: 'absolute', left: '-9999px', width: 1, height: 1, overflow: 'hidden' }}>
-                      <label htmlFor="ct-website">Website</label>
-                      <input
-                        id="ct-website" type="text" tabIndex={-1} autoComplete="off"
-                        value={website} onChange={e => setWebsite(e.target.value)}
-                      />
-                    </div>
-
-                    {submitError && (
-                      <div style={{
-                        display: 'flex', alignItems: 'flex-start', gap: 9, marginBottom: 16,
-                        padding: '11px 14px', borderRadius: 11, fontSize: 13, lineHeight: 1.55,
-                        background: 'rgba(248,113,113,.09)', border: '1px solid rgba(248,113,113,.35)', color: '#f87171',
-                      }}>
-                        <AlertCircle size={16} strokeWidth={2.3} style={{ flexShrink: 0, marginTop: 1 }} />
-                        <span>{submitError}</span>
-                      </div>
-                    )}
-
-                    <button
-                      type="submit" className="ct-btn-primary" disabled={sending}
-                      style={{ width: '100%', padding: '14px 0', fontSize: 15, opacity: sending ? .75 : 1, cursor: sending ? 'wait' : 'pointer' }}
-                    >
-                      {sending ? (
-                        <>
-                          <Loader2 size={16} strokeWidth={2.5} style={{ animation: 'ct-spin 1s linear infinite' }} />
-                          Sending…
-                        </>
-                      ) : (
-                        <>
-                          Send message
-                          <ArrowRight size={16} strokeWidth={2.5} />
-                        </>
-                      )}
-                    </button>
-
-                    <p style={{ fontSize: 11.5, color: T.textFaint, textAlign: 'center', margin: '14px 0 0', lineHeight: 1.6 }}>
-                      By sending you agree to be contacted at the email provided. We never share your details.
-                    </p>
-                  </form>
-                )}
-              </div>
-            </Reveal>
-          </div>
-
-          {/* Secondary CTA */}
-          <Reveal dir="up">
-            <div style={{ textAlign: 'center', marginTop: 56 }}>
-              <span style={{ fontSize: 14, color: T.textMuted }}>Just exploring? </span>
-              <button
-                onClick={() => navigate('/pricing')}
-                style={{ background: 'none', border: 'none', color: T.green, fontWeight: 600, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' }}
-              >
-                See pricing →
-              </button>
-            </div>
-          </Reveal>
+      <section className="st-hero">
+        <div className="st-wrap">
+          <Crumbs items={[{ label: 'Home', to: '/' }, { label: 'Contact' }]} />
+          <Label>Contact</Label>
+          <h1 className="st-h1">Talk to us</h1>
+          <p className="st-lead">
+            Questions about plans, agency pricing or getting set up? Send us a note and we will get back to you,
+            usually within one business day.
+          </p>
         </div>
       </section>
 
-      <PageFooter />
-    </div>
+      <section className="st-sec is-tight">
+        <div className="st-wrap ct-grid">
+          <aside className="ct-info">
+            <div className="ct-row">
+              <span className="ct-ic"><Mail size={18} /></span>
+              <div>
+                <h2>Email us</h2>
+                <p><a href={`mailto:${SUPPORT_EMAIL}`} className="st-link">{SUPPORT_EMAIL}</a></p>
+              </div>
+            </div>
+            <div className="ct-row">
+              <span className="ct-ic"><Clock size={18} /></span>
+              <div>
+                <h2>Response time</h2>
+                <p>Usually within one business day</p>
+              </div>
+            </div>
+            <div className="ct-row">
+              <span className="ct-ic"><Building2 size={18} /></span>
+              <div>
+                <h2>Agencies</h2>
+                <p>Tell us how many client websites you manage, and we will set up the right plan with you.</p>
+              </div>
+            </div>
+            <div className="ct-row">
+              <span className="ct-ic"><ArrowRight size={18} /></span>
+              <div>
+                <h2>Rather try it first?</h2>
+                <p><Link to="/auth?plan=free" className="st-link">Start a free audit</Link>, no card needed.</p>
+              </div>
+            </div>
+          </aside>
+
+          <div className="ct-form">
+            {sent ? (
+              <div className="ct-done" role="status">
+                <div className="ct-done-ic"><Check size={26} strokeWidth={2.6} /></div>
+                <h2>Thanks, your message is on its way</h2>
+                <p>
+                  We have sent a confirmation to <strong>{email}</strong> and will get back to you, usually within one
+                  business day. You can also email us any time at{' '}
+                  <a href={`mailto:${SUPPORT_EMAIL}`} className="st-link">{SUPPORT_EMAIL}</a>.
+                </p>
+                <button type="button" onClick={resetForm} className="st-btn st-btn-line">
+                  <ArrowLeft size={15} strokeWidth={2.2} /> Send another message
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={onSubmit} noValidate>
+                <div className="ct-two">
+                  <div className="ct-field">
+                    <label htmlFor="ct-name">Name</label>
+                    <input id="ct-name" className={`ct-input${errors.name ? ' is-err' : ''}`} value={name} onChange={e => setName(e.target.value)} placeholder="Your name" autoComplete="name" maxLength={LIMITS.name} aria-invalid={!!errors.name} />
+                    <FieldError message={errors.name} />
+                  </div>
+                  <div className="ct-field">
+                    <label htmlFor="ct-email">Email</label>
+                    <input id="ct-email" type="email" className={`ct-input${errors.email ? ' is-err' : ''}`} value={email} onChange={e => setEmail(e.target.value)} placeholder="you@company.com" autoComplete="email" maxLength={LIMITS.email} aria-invalid={!!errors.email} />
+                    <FieldError message={errors.email} />
+                  </div>
+                </div>
+
+                <div className="ct-two">
+                  <div className="ct-field">
+                    <label htmlFor="ct-company">Company <span>Optional</span></label>
+                    <input id="ct-company" className={`ct-input${errors.company ? ' is-err' : ''}`} value={company} onChange={e => setCompany(e.target.value)} placeholder="Your company" autoComplete="organization" maxLength={LIMITS.company} aria-invalid={!!errors.company} />
+                    <FieldError message={errors.company} />
+                  </div>
+                  <div className="ct-field">
+                    <label htmlFor="ct-subject">Topic</label>
+                    <select id="ct-subject" className="ct-input" value={subject} onChange={e => setSubject(e.target.value)}>
+                      {SUBJECTS.map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="ct-field">
+                  <label htmlFor="ct-message">How can we help? <span>{message.length}/{LIMITS.message}</span></label>
+                  <textarea id="ct-message" className={`ct-input${errors.message ? ' is-err' : ''}`} value={message} onChange={e => setMessage(e.target.value)} placeholder="Tell us a little about your website and what you are looking for" maxLength={LIMITS.message} aria-invalid={!!errors.message} />
+                  <FieldError message={errors.message} />
+                </div>
+
+                {/* Honeypot: hidden from people; bots fill it and are silently dropped. */}
+                <div aria-hidden="true" className="ct-hp">
+                  <label htmlFor="ct-website">Website</label>
+                  <input id="ct-website" type="text" tabIndex={-1} autoComplete="off" value={website} onChange={e => setWebsite(e.target.value)} />
+                </div>
+
+                {submitError && (
+                  <div className="ct-alert" role="alert"><AlertCircle size={17} strokeWidth={2.2} aria-hidden="true" /><span>{submitError}</span></div>
+                )}
+
+                <button type="submit" className="st-btn st-btn-dark" disabled={sending}>
+                  {sending
+                    ? <><LogoMark size={16} mode="loop" color="currentColor" style={{ display: 'inline-block' }} />Sending…</>
+                    : <>Send message <ArrowRight size={16} strokeWidth={2.2} /></>}
+                </button>
+                <p className="ct-fine">By sending this, you agree that we can contact you at this email. We never share your details.</p>
+              </form>
+            )}
+          </div>
+        </div>
+      </section>
+    </SitePage>
   );
 }

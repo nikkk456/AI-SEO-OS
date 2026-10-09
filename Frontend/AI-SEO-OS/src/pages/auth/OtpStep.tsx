@@ -1,15 +1,16 @@
 /**
- * OtpStep — the email-verification step shared by the paid and free signup
- * flows. On mount it requests a 6-digit code for `email`; the user enters it and
- * on a successful verify we call `onVerified` (the parent then runs the actual
- * register + checkout / free crawl).
+ * OtpStep: the email-confirmation step shared by the paid and free signup
+ * flows. On mount it can request a 6-digit code for `email`; the user enters it
+ * and on a successful check we call `onVerified` (the parent then runs the
+ * actual register + checkout, or the free audit).
  *
- * Reuses the global `ax-*` auth styles, so it must be rendered inside AuthPage.
+ * Styled by the `au-*` classes AuthPage defines, so it renders inside that page.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { requestSignupOtp, verifySignupOtp } from '../../lib/api';
-import { LogoMark } from '../../components/LogoMark';
+import { AuthError, Busy } from './ui';
 
 interface OtpStepProps {
   email: string;
@@ -24,7 +25,7 @@ interface OtpStepProps {
   /**
    * Whether to request the first code on mount. Defaults to true. Pass false
    * when the parent already sent the code as part of validating the form (so
-   * the business-email check surfaces on the form, not on this screen) — we
+   * the business-email check surfaces on the form, not on this screen); we
    * then just start the resend cooldown without re-sending.
    */
   sendOnMount?: boolean;
@@ -41,7 +42,7 @@ export function OtpStep({ email, company, onVerified, onBack, busy, busyLabel, s
   const sentOnce = useRef(false);
 
   // Send the first code on mount (StrictMode-safe: only once). Skipped when the
-  // parent already sent it (sendOnMount=false) — the cooldown still runs.
+  // parent already sent it (sendOnMount=false); the cooldown still runs.
   useEffect(() => {
     if (!sendOnMount || sentOnce.current) return;
     sentOnce.current = true;
@@ -63,7 +64,7 @@ export function OtpStep({ email, company, onVerified, onBack, busy, busyLabel, s
       await requestSignupOtp({ email, company_name: company });
       setCooldown(RESEND_SECONDS);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not send the code.');
+      setError(e instanceof Error ? e.message : 'We could not send the code. Please try again.');
       if (initial) sentOnce.current = false; // allow a retry if the first send failed
     } finally {
       setSending(false);
@@ -79,7 +80,7 @@ export function OtpStep({ email, company, onVerified, onBack, busy, busyLabel, s
       await verifySignupOtp({ email, code });
       onVerified();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Verification failed.');
+      setError(err instanceof Error ? err.message : 'That code did not work. Please check it and try again.');
     } finally {
       setVerifying(false);
     }
@@ -88,62 +89,52 @@ export function OtpStep({ email, company, onVerified, onBack, busy, busyLabel, s
   const disabled = sending || verifying || busy;
 
   return (
-    <div style={{ animation: 'ax-rise .45s cubic-bezier(.16,1,.3,1) both' }}>
-      <div className="rx-step-head" style={{ marginBottom: 18 }}>
-        <h2 className="rx-step-title" style={{ fontSize: 19, fontWeight: 700, margin: '0 0 5px', color: 'var(--shell-text-strong)' }}>
-          Verify your email
-        </h2>
-        <p className="rx-step-sub" style={{ fontSize: 13, color: 'var(--shell-text-muted)', margin: 0, lineHeight: 1.55 }}>
-          We sent a 6-digit code to <strong style={{ color: 'var(--shell-text-primary)' }}>{email}</strong>.
-          Enter it below to continue.
-        </p>
-      </div>
+    <div>
+      <h1 className="au-title">Check your email</h1>
+      <p className="au-sub">
+        We sent a 6-digit code to <strong>{email}</strong>. Enter it below to continue.
+        It can take a minute to arrive, so check your spam folder too.
+      </p>
 
-      {error && (
-        <div className="ax-error">
-          <span className="ax-mono" style={{ fontWeight: 700, flexShrink: 0 }}>ERR</span>
-          <span>{error}</span>
-        </div>
-      )}
+      {error && <AuthError>{error}</AuthError>}
 
       <form onSubmit={submit}>
-        <div className="ax-field" style={{ marginBottom: 22 }}>
-          <label className="ax-label ax-mono">VERIFICATION CODE</label>
+        <div className="au-field">
+          <label htmlFor="au-otp">Your 6-digit code</label>
           <input
+            id="au-otp"
             autoFocus
             inputMode="numeric"
+            autoComplete="one-time-code"
             pattern="[0-9]*"
             maxLength={6}
-            className="ax-input"
-            placeholder="123456"
+            className="au-input au-code"
+            placeholder="000000"
             value={code}
             onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-            style={{ letterSpacing: 8, fontSize: 20, textAlign: 'center', fontWeight: 700 }}
           />
         </div>
 
-        <button type="submit" disabled={disabled || code.length < 6} className="ax-submit">
+        <button type="submit" disabled={disabled || code.length < 6} className="au-btn">
           {busy
-            ? <><LogoMark size={16} mode="loop" color="currentColor" style={{ display: 'inline-block', verticalAlign: '-3px', marginRight: 9 }} />{busyLabel || 'Continuing…'}</>
+            ? <Busy label={busyLabel || 'Just a moment…'} />
             : verifying
-              ? <><LogoMark size={16} mode="loop" color="currentColor" style={{ display: 'inline-block', verticalAlign: '-3px', marginRight: 9 }} />Verifying…</>
-              : 'Verify & continue  →'}
+              ? <Busy label="Checking your code…" />
+              : <>Verify and continue <ArrowRight size={16} strokeWidth={2.2} /></>}
         </button>
       </form>
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 18 }}>
-        <button type="button" className="ax-switch" onClick={onBack} disabled={disabled}>
-          ← Edit details
+      <div className="au-otp-row">
+        <button type="button" className="au-back" onClick={onBack} disabled={disabled}>
+          <ArrowLeft size={15} /> Edit details
         </button>
-        <button
-          type="button"
-          className="ax-switch"
-          onClick={() => sendCode()}
-          disabled={disabled || cooldown > 0}
-          style={{ opacity: cooldown > 0 ? 0.5 : 1 }}
-        >
-          {sending ? 'Sending…' : cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend code'}
-        </button>
+        {cooldown > 0
+          ? <span>Resend in {cooldown}s</span>
+          : (
+            <button type="button" className="au-link" onClick={() => sendCode()} disabled={disabled}>
+              {sending ? 'Sending…' : 'Resend code'}
+            </button>
+          )}
       </div>
     </div>
   );

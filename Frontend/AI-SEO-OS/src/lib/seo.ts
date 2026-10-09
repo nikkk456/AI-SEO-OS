@@ -131,10 +131,10 @@ export const softwareSchema: Record<string, unknown> = {
   url: `${SITE_URL}/`,
   publisher: { '@id': ORGANIZATION_ID },
   description:
-    'AI SEO and Answer Engine Optimization platform. Crawls a site, scores every page for AI citability, measures real citations in ChatGPT and Perplexity, and returns a 12-week content roadmap.',
+    'AI SEO and Answer Engine Optimization platform. Crawls a site, scores every page for AI citability, measures real citations in ChatGPT, Gemini and Perplexity, and returns a 12-week content roadmap.',
   featureList: [
     'AI citability scoring for every page',
-    'Measured AI visibility across ChatGPT, Perplexity and Google AI Overviews',
+    'Measured AI visibility across ChatGPT, Gemini and Perplexity',
     'AEO Zone Matrix and topical authority scoring',
     'Content gap analysis',
     '12-week content roadmap with keyword data',

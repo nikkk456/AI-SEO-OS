@@ -485,7 +485,7 @@ export async function openRazorpayCheckout(args: OpenCheckoutArgs): Promise<void
     description: 'Subscription activation',
     prefill: { name: args.name, email: args.email },
     notes: { company: args.companyName ?? '' },
-    theme: { color: '#00d97e' },
+    theme: { color: '#0d0f0e' },
     handler: (resp: {
       razorpay_payment_id: string;
       razorpay_subscription_id: string;
@@ -2593,7 +2593,7 @@ export async function openRazorpayOrderCheckout(args: OpenOrderCheckoutArgs): Pr
     name: 'OPSYRA',
     description: args.description,
     prefill: { name: args.name, email: args.email },
-    theme: { color: '#00d97e' },
+    theme: { color: '#0d0f0e' },
     handler: (resp: {
       razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string;
     }) => args.onSuccess(resp),
